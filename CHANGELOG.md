@@ -60,6 +60,8 @@ All notable changes to Ardur will be documented in this file.
   pytest output capture runs.
 
 ### Added
+- Support levels (Supported, Preview, Lab) for retained repository parts, with
+  source-linked limits and a source-derived inventory completeness test.
 - `ardur verify --seal FILE` checks a signed session attestation against the
   journal: its `receipt_chain_head` must name the final receipt, so a journal
   with receipts removed from, or added to, its end fails with

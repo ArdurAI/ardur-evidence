@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "f70b6b1d294efda06188ed0b53cdb1879b7a6d225664550cad47a06ed844fa94"
+source_sha256: "7b5347eeab6db5f66ee7857c8fa302125eff45f12c646a7f4b5f3bba946ced9c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -77,6 +77,8 @@ All notable changes to Ardur will be documented in this file.
   pytest output capture runs.
 
 ### Added
+- Support levels (Supported, Preview, Lab) for retained repository parts, with
+  source-linked limits and a source-derived inventory completeness test.
 - `ardur verify --seal FILE` checks a signed session attestation against the
   journal: its `receipt_chain_head` must name the final receipt, so a journal
   with receipts removed from, or added to, its end fails with
