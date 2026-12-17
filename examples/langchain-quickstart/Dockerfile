@@ -18,7 +18,7 @@
 # Keep the tag for readable dependency updates while the immutable multi-arch
 # index digest prevents a registry tag re-push from changing published builds.
 # biscuit-python 0.4.0 embeds PyO3 0.24.1, whose supported ceiling is 3.13.
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
