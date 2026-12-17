@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "050d51bef4c65bf0c3603d2b88e61ca66d6dd0e75b0d6ad764e6a19cb0b8e3db"
+source_sha256: "f70b6b1d294efda06188ed0b53cdb1879b7a6d225664550cad47a06ed844fa94"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,61 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Fixed
+- Publish passport public keys atomically with mode `0644` and create key
+  directories with mode `0700` even under restrictive umasks. Loading,
+  reporting and verification accept public-key symlinks to regular files,
+  including Kubernetes Secret volumes. Warn about unsafe key directories
+  and resolved target directories. Signing tries to remove group and other
+  write access from directly opened public keys you own. A failed repair
+  warns once per cached path and leaves private signing available. New key writes
+  refuse public-key symlinks and leave their targets untouched.
+- **Upgrade step.** Restart the Claude Code hook daemon before the next
+  call. An older process can still append incompatible receipts. Start a
+  fresh trace if a journal already contains mixed run nonces.
+- Offline reports bound display labels after verification and redaction,
+  including tool names, targets, denial reasons and policy outcomes.
+  Shortened labels show the character count and SHA-256 of the original,
+  omitting the digest when redaction changed the value or its display
+  contains `[REDACTED]`. Verification errors identify failed checks without
+  quoting evidence. Runtime correlation distinguishes markers from paths.
+- Claude Code blocks unnamed pre-tool calls. The Claude Code, Gemini CLI
+  and Codex app-server adapters request mode `0600` for new receipt journals
+  and refuse symlinks and special files at the journal filename. Existing
+  file permissions are unchanged. They refuse appends beyond 2 MiB per
+  token, 8,192 entries or 64 MiB per journal. A blocked append records
+  no receipt. Local wrappers must honor block responses.
+- The proxy denies calls if the receipt fails schema validation, contains
+  more than 1,024 policy outcomes or exceeds 2 MiB when signed. A refused
+  receipt grants no authority. Retry a rejected delegation with a fresh
+  request ID after correcting the cause.
+- Gemini CLI and Codex app-server event commands exit 2 for every
+  `block: true` response, including invalid input and path failures.
+- Hook journals warn on stderr at 90% of either limit. The Claude Code pre
+  hook also warns in `systemMessage` on a cached trace. Claude Code keeps
+  the last 32 slots and 2 MiB plus one newline for observations. Start a
+  new passport or trace when pre calls stop. Its state reader now accepts
+  64 MiB. Update offline readers and v0.1 schemas before sharing journals
+  above the previous 2,048-entry limit.
+- Resource denials identify the blocked resource and show up to three
+  allowed patterns. Each preview is redacted and limited to 120 characters.
+  Filesystem exception text stays out of the reason.
+- The native Linux hook client includes the C declaration for `time()`
+  so strict C99 builds can install it.
+- Hook receipts reuse the trace journal's run nonce across parallel calls,
+  child activity and daemon requests. By default Claude Code uses the
+  passport ID. Gemini CLI and the Codex app-server fixture prefer a
+  session ID when provided. Use a distinct trace for each independent run.
+- Hook timestamps record observation under the trace lock. Parent hashes
+  cover the complete preceding compact token, including tokens over 16 KiB.
+- Provider fixture journals now use a fresh nonce per invocation.
+- The personal-firewall demo now requires the offline journal verifier to pass.
+- The Go module and build workflows use Go 1.26.12. Updated the networking
+  and JOSE dependencies.
+- Clone instructions use the repository's actual `ardur-evidence` folder.
+- The sensor descriptor-failure test restores shared OS functions before
+  pytest output capture runs.
 
 ### Added
 - `ardur verify --seal FILE` checks a signed session attestation against the

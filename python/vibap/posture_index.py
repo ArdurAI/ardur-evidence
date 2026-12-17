@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
 
 import jwt
-from cryptography.hazmat.primitives import serialization
 
+from .passport import load_existing_public_key
 from .receipt import ReceiptChainError, verify_chain
 from .shareable_redaction import redact_local_path_text
 
@@ -174,11 +174,10 @@ def _receipt_files(receipts: Path) -> list[Path]:
 def _load_public_key_read_only(keys_dir: Path | None) -> tuple[Any | None, dict[str, Any] | None]:
     if keys_dir is None:
         return None, {"status": "not_verified", "reason": "keys_dir_not_provided"}
-    pub_path = keys_dir.expanduser() / "passport_public.pem"
-    if not pub_path.is_file():
-        return None, {"status": "not_verified", "reason": "passport_public_key_missing"}
     try:
-        return serialization.load_pem_public_key(pub_path.read_bytes()), None
+        return load_existing_public_key(keys_dir), None
+    except FileNotFoundError:
+        return None, {"status": "not_verified", "reason": "passport_public_key_missing"}
     except (OSError, ValueError) as exc:
         return None, {"status": "not_verified", "reason": f"passport_public_key_unreadable:{type(exc).__name__}"}
 

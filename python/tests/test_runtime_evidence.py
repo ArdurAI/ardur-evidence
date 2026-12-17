@@ -108,7 +108,9 @@ def _correlate(
     )
 
 
-def _signed_journal(tmp_path: Path) -> tuple[Path, Path, str]:
+def _signed_journal(
+    tmp_path: Path, target: str = "/usr/bin/curl"
+) -> tuple[Path, Path, str]:
     private_key = ec.generate_private_key(ec.SECP256R1())
     observed_epoch = int(datetime(2030, 1, 1, tzinfo=timezone.utc).timestamp())
     event = PolicyEvent(
@@ -119,7 +121,7 @@ def _signed_journal(tmp_path: Path) -> tuple[Path, Path, str]:
         tool_name="curl",
         arguments={"url": "https://private.example.test", "token": "fixture-private"},
         action_class="execute",
-        target="/usr/bin/curl",
+        target=target,
         resource_family="process",
         side_effect_class="process_launch",
         decision=Decision.PERMIT,
@@ -151,7 +153,47 @@ def _signed_journal(tmp_path: Path) -> tuple[Path, Path, str]:
     return journal, public_key, receipt.receipt_id
 
 
+def test_correlation_matches_long_target_but_never_its_marker(tmp_path: Path) -> None:
+    # Hash the exact UTF-8 string before any trimming or NFC normalization.
+    target = "a/" * 2500 + "e\u0301"
+    journal, key, receipt_id = _signed_journal(tmp_path, target)
+    report = verify_offline_path(
+        journal,
+        receipt_public_key=serialization.load_pem_public_key(key.read_bytes()),
+        chain_only=True,
+        redact=False,
+        include_correlation_fields=True,
+    )
+    marker = report["timeline"][0]["target"]
+    assert marker != target
+    path = tmp_path / "events.jsonl"
+    for candidate in (
+        target,
+        marker,
+        target + "x",
+        target + " ",
+        "a/" * 2500 + "é",
+        "\ud800",
+    ):
+        _write_jsonl(
+            path,
+            _normalized_event(
+                correlation={"receipt_id": receipt_id}, details={"path": candidate}
+            ),
+        )
+        result = _correlate(path, report)
+        reasons = result["associations"][0]["reason_codes"]
+        assert ("target_exact" in reasons) == (candidate == target)
+        assert marker not in json.dumps(result)
+
+
 def test_schemas_are_valid_and_embedded_copies_match_canonical() -> None:
+    from vibap.receipt import MAX_JOURNAL_ENTRIES
+
+    schema = runtime_evidence_correlation_report_v01_schema()
+    assert schema["properties"]["receipt_summaries"]["maxItems"] == MAX_JOURNAL_ENTRIES
+    summary = schema["$defs"]["receiptSummary"]["properties"]
+    assert summary["receipt_index"]["maximum"] == MAX_JOURNAL_ENTRIES - 1
     root = Path(__file__).resolve().parents[2]
     pairs = (
         (

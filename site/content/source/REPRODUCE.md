@@ -2,7 +2,7 @@
 title: "Reproducing AuditBench Harness Fixtures"
 description: "This document describes how to reproduce the deterministic AuditBench harness"
 source_path: "REPRODUCE.md"
-source_sha256: "4f7db0f54f5fecfa7beb82cf801db8b72427f33088b43a234731d258372a65ea"
+source_sha256: "528c0b253674281bd35b71051c7214866a9ab16d20c9d168a70724d54ed28cdd"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -54,12 +54,12 @@ rather than trivially agreeing.
 
 ## Reproducing the results
 
-**Prerequisites**: Go ≥ 1.26.6, `make`.
+**Prerequisites**: Go ≥ 1.26.12, `make`.
 
 ```sh
 # 1. Clone (or pull) the repository
 git clone https://github.com/ArdurAI/ardur-evidence.git
-cd ardur
+cd ardur-evidence
 
 # 2. Run the benchmark
 make bench

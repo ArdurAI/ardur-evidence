@@ -37,12 +37,12 @@ rather than trivially agreeing.
 
 ## Reproducing the results
 
-**Prerequisites**: Go ≥ 1.26.6, `make`.
+**Prerequisites**: Go ≥ 1.26.12, `make`.
 
 ```sh
 # 1. Clone (or pull) the repository
 git clone https://github.com/ArdurAI/ardur-evidence.git
-cd ardur
+cd ardur-evidence
 
 # 2. Run the benchmark
 make bench

@@ -152,7 +152,7 @@ key; the local demo additionally avoids manual bearer-token and Docker setup.
 ### Local governance loop
 
 ```bash
-git clone https://github.com/ArdurAI/ardur-evidence.git && cd ardur
+git clone https://github.com/ArdurAI/ardur-evidence.git && cd ardur-evidence
 ./scripts/setup-dev.sh --skip-go
 source python/.venv/bin/activate
 python scripts/run-no-key-mvp-demo.py

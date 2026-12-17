@@ -9,16 +9,20 @@ import json
 import os
 import posixpath
 import stat
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar, Mapping, Optional
+from typing import Any, BinaryIO, ClassVar, Iterator, Mapping, Optional
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from ._diagnostics import warn
 from .spend_budget import normalize_spend_budget
 
 ALGORITHM = "ES256"
@@ -121,13 +125,10 @@ def _try_chmod_0700_warn(target: Path) -> None:
     try:
         os.chmod(target, stat.S_IRWXU)
     except OSError as exc:
-        import sys
-
-        print(
+        warn(
             f"warning: could not chmod 0o700 on VIBAP home {target}: "
             f"{exc}. Private-key material may be world-readable. "
-            f"Set VIBAP_HOME to a chmod-capable filesystem.",
-            file=sys.stderr,
+            f"Set VIBAP_HOME to a chmod-capable filesystem."
         )
 
 
@@ -464,17 +465,78 @@ class MissionPassport:
         return data
 
 
+def keys_dir_path(keys_dir: str | Path | None = None) -> Path:
+    """Select the key directory without creating it, including for reports."""
+    return Path(keys_dir).expanduser() if keys_dir is not None else DEFAULT_KEYS_DIR
+
+
+def _mkdir_keys(target: Path) -> None:
+    # mkdir(parents=True) would apply the process umask to 0777 for parents.
+    if target.parent != target and not target.parent.exists():
+        _mkdir_keys(target.parent)
+    try:
+        target.mkdir(mode=0o700)
+    except FileExistsError:
+        if not target.is_dir():
+            raise
+    else:
+        # Only the winner of mkdir may restore owner bits masked by umask.
+        created = target.lstat()
+        if stat.S_IMODE(created.st_mode) != 0o700:
+            _restore_directory_mode(target, created)
+
+
+def _restore_directory_mode(target: Path, created: os.stat_result) -> None:
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(target, flags | os.O_RDONLY)
+    except PermissionError:
+        # The umask can remove even owner read access. Linux O_PATH pins
+        # the directory without read access, but cannot be fchmod'd.
+        if not hasattr(os, "O_PATH"):
+            # macOS supports no-follow chmod directly.
+            os.chmod(target, 0o700, follow_symlinks=False)
+            return
+        fd = os.open(target, flags | os.O_PATH)
+        path_only = True
+    else:
+        path_only = False
+    try:
+        if not os.path.samestat(created, os.fstat(fd)):
+            raise OSError("Key directory changed during creation")
+        if path_only:
+            os.chmod(f"/proc/self/fd/{fd}", 0o700)
+        else:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
+def _warn_keys_dir(target: Path) -> None:
+    info = target.stat()
+    if info.st_uid not in (0, os.geteuid()):
+        reason = "another user is the owner and can replace keys"
+    elif info.st_mode & 0o022:
+        reason = (
+            "sticky directory permits others to plant missing keys"
+            if info.st_mode & stat.S_ISVTX
+            else "other users can replace keys"
+        )
+    else:
+        return
+    warn(
+        f"Warning: key directory {str(target)!r}: {reason}. "
+        "Use a directory you own (chmod 700 on your private keys directory)."
+    )
+
+
 def resolve_keys_dir(keys_dir: str | Path | None = None) -> Path:
-    target = Path(keys_dir).expanduser() if keys_dir is not None else DEFAULT_KEYS_DIR
+    target = keys_dir_path(keys_dir)
     if target.exists() and not target.is_dir():
         raise KeyDirectoryError()
-    # If the target is under DEFAULT_HOME, materialise the home with 0o700
-    # first so the leaf mkdir(parents=True) doesn't create it with the
-    # process umask.
-    if _is_under_default_home(target):
-        _ensure_default_home_dir()
     try:
-        target.mkdir(parents=True, exist_ok=True)
+        _mkdir_keys(target)
+        _warn_keys_dir(target)
     except (FileExistsError, NotADirectoryError) as exc:
         raise KeyDirectoryError() from exc
     except OSError as exc:
@@ -488,7 +550,6 @@ def resolve_keys_dir(keys_dir: str | Path | None = None) -> Path:
 
 
 def _write_private_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)
@@ -500,18 +561,74 @@ def _write_private_bytes(path: Path, data: bytes) -> None:
             os.close(fd)
     actual_mode = path.stat().st_mode & 0o777
     if actual_mode != 0o600:
-        import sys
-
-        print(
+        warn(
             f"WARNING: {path} permissions are {actual_mode:o}, expected 600; "
-            f"private key may be readable by other users on this filesystem",
-            file=sys.stderr,
+            f"private key may be readable by other users on this filesystem"
         )
 
 
 def _write_public_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    # Publish a complete inode. replace never opens the destination, even
+    # if a symlink appears there after the generation preflight.
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fchmod(fd, 0o644)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def _open_public_key(path: Path, *, signing: bool = False) -> Iterator[BinaryIO]:
+    # Secret volumes publish keys through symlinks. Only a direct open
+    # with O_NOFOLLOW may ever be used to repair permissions.
+    linked = path.is_symlink()
+    repair = signing and not linked
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if repair:
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("passport_public.pem must be a regular file")
+        if linked:
+            # A volume can rotate after open. A missing warning path must
+            # not turn a successful read into a request to generate keys.
+            try:
+                parent = path.resolve(strict=True).parent
+                if not parent.samefile(path.parent):
+                    _warn_keys_dir(parent)
+            except (OSError, RuntimeError):
+                pass
+        if repair and info.st_uid == os.geteuid() and info.st_mode & 0o022:
+            try:
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) & ~0o022)
+            except OSError:
+                _warn_public_repair(path)
+            else:
+                warn("Removed group/other write access from passport_public.pem.")
+        yield handle
+
+
+@lru_cache(maxsize=128)
+def _warn_public_repair(path: Path) -> None:
+    warn(f"Warning: could not check or repair {str(path)!r}. Check public key permissions.")
+
+
+def _repair_signing_public_key(target: Path) -> None:
+    try:
+        with _open_public_key(target / "passport_public.pem", signing=True):
+            pass
+    except FileNotFoundError:
+        # Private-only signing has never required a public file.
+        pass
+    except (OSError, ValueError):
+        _warn_public_repair(target / "passport_public.pem")
 
 
 def generate_keypair(
@@ -522,13 +639,20 @@ def generate_keypair(
     priv_path = target_dir / "passport_private.pem"
     pub_path = target_dir / "passport_public.pem"
 
-    if priv_path.exists() and pub_path.exists() and not force:
+    try:
+        public_info = pub_path.lstat()
+    except FileNotFoundError:
+        public_info = None
+    if public_info and priv_path.exists() and not force:
         priv_key = serialization.load_pem_private_key(
             priv_path.read_bytes(), password=None
         )
-        pub_key = serialization.load_pem_public_key(pub_path.read_bytes())
+        with _open_public_key(pub_path, signing=True) as handle:
+            pub_key = serialization.load_pem_public_key(handle.read())
         return priv_key, pub_key
 
+    if public_info and not stat.S_ISREG(public_info.st_mode):
+        raise ValueError("passport_public.pem must be a regular file, not a symlink")
     priv_key = ec.generate_private_key(ec.SECP256R1())
     pub_key = priv_key.public_key()
 
@@ -555,6 +679,7 @@ def load_private_key(keys_dir: str | Path | None = None) -> ec.EllipticCurvePriv
     priv_path = target_dir / "passport_private.pem"
     if not priv_path.exists():
         return generate_keypair(keys_dir=target_dir)[0]
+    _repair_signing_public_key(target_dir)
     return serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
 
 
@@ -592,15 +717,20 @@ def load_existing_private_key(
     private_key = serialization.load_pem_private_key(private_bytes, password=None)
     if not isinstance(private_key, ec.EllipticCurvePrivateKey):
         raise ValueError("passport_private.pem must contain an EC private key")
+    _warn_keys_dir(target_dir)
+    _repair_signing_public_key(target_dir)
     return private_key
 
 
 def load_public_key(keys_dir: str | Path | None = None) -> ec.EllipticCurvePublicKey:
     target_dir = resolve_keys_dir(keys_dir)
     pub_path = target_dir / "passport_public.pem"
-    if not pub_path.exists():
+    try:
+        with _open_public_key(pub_path) as handle:
+            public_bytes = handle.read()
+    except FileNotFoundError:
         return generate_keypair(keys_dir=target_dir)[1]
-    return serialization.load_pem_public_key(pub_path.read_bytes())
+    return serialization.load_pem_public_key(public_bytes)
 
 
 def load_report_public_key(
@@ -644,7 +774,9 @@ def load_existing_public_key(
         raise KeyDirectoryError() from exc
     pub_path = target_dir / "passport_public.pem"
     try:
-        public_bytes = pub_path.read_bytes()
+        _warn_keys_dir(target_dir)
+        with _open_public_key(pub_path) as handle:
+            public_bytes = handle.read()
     except FileNotFoundError as exc:
         raise FileNotFoundError(
             "passport_public.pem is missing from the Mission Passport key directory"

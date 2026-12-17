@@ -171,6 +171,28 @@ def test_unmerged_cap_surfaces_are_never_silently_ignored(
     assert _error_code(captured) == code
 
 
+def test_child_receipt_refusal_never_executes(tmp_path, keypair, monkeypatch):
+    from vibap import receipt
+
+    proxy, parent, adapter = _parent_runtime(tmp_path, keypair)
+    handle = adapter.spawn(_request())
+    child_id = parent.delegated_children[0]["child_jti"]
+    monkeypatch.setattr(receipt, "MAX_JWS_BYTES", 512)
+    result = adapter.run_tool(
+        handle,
+        operation_id="read",
+        tool_name="read_file",
+        arguments={"path": "/workspace/file"},
+        executor=lambda: pytest.fail("unreceipted execution"),
+    )
+    assert result.decision == Decision.DENY and not result.executed
+    child = proxy.get_session(child_id)
+    assert child.tool_call_count == 0 and child.tool_call_count_by_class == {}
+    assert parent.delegated_budget_reserved == 3
+    _, claims = proxy.issue_attestation_for_session(child_id, keypair[0])
+    assert claims["permits"] == 0
+
+
 def test_child_parent_only_tool_is_signed_deny_before_executor(tmp_path, keypair):
     proxy, _parent, adapter = _parent_runtime(tmp_path, keypair)
     handle = adapter.spawn(_request())

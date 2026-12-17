@@ -109,7 +109,7 @@ from .codex_app_server_fixture import (
     build_shareable_report as build_codex_shareable_report,
     fixture_project_dir_failure_response as codex_fixture_project_dir_failure_response,
     _fixture_path_failure_response as codex_fixture_path_failure_response,
-    handle_host_event as handle_codex_host_event,
+    run_host_event as run_codex_host_event,
 )
 from .posture_index import (
     build_posture_index,
@@ -3983,8 +3983,8 @@ def cmd_offline_verification_fixture(args: argparse.Namespace) -> int:
 def cmd_gemini_cli_hook(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
-        _print_json(path_failure)
-        return 1
+        _print_json({**path_failure, "block": True})
+        return 2
     phase = args.phase or args.phase_pos or "pre"
     argv = ["--phase", phase]
     if args.keys_dir:
@@ -4303,29 +4303,14 @@ def _codex_app_server_event_input_failure_response(exc: Exception) -> dict:
     }
 
 
-def _load_codex_app_server_event_stdin(raw: str) -> dict:
-    if not raw.strip():
-        return {}
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError("Codex app-server host-event payload must be a JSON object")
-    return payload
-
-
 def cmd_codex_app_server_event(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
-        _print_json(path_failure)
-        return 1
-    raw = sys.stdin.read()
-    try:
-        payload = _load_codex_app_server_event_stdin(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        _print_json(_codex_app_server_event_input_failure_response(exc))
-        return 1
-    output = handle_codex_host_event(payload, keys_dir=args.keys_dir)
-    _print_json(output)
-    return 2 if output.get("block") else 0
+        _print_json({**path_failure, "block": True})
+        return 2
+    return run_codex_host_event(
+        args.keys_dir, input_failure=_codex_app_server_event_input_failure_response
+    )
 
 
 def cmd_codex_app_server_fixture(args: argparse.Namespace) -> int:

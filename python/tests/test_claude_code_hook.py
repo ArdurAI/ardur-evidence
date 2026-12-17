@@ -23,6 +23,7 @@ from vibap.claude_code_hook import (
     previous_receipt_hash,
     _summarize_child_receipts_unverified,
 )
+from vibap.offline_verification import verify_offline_path
 from vibap.passport import (
     MissionPassport,
     generate_keypair,
@@ -1158,6 +1159,10 @@ def test_subagent_lifecycle_receipts_and_report_exact_bound_attribution(
         if line.strip()
     ]
     assert len(lines) == 5
+    report = verify_offline_path(
+        receipts[0], receipt_public_key=_public_key, chain_only=True
+    )
+    assert report["result"] == "verified_chain_only"
     import jwt as pyjwt
 
     claims = [pyjwt.decode(line, options={"verify_signature": False}) for line in lines]
@@ -1415,6 +1420,10 @@ def test_parallel_pre_tool_use_processes_serialize_receipt_chain(tmp_path):
     from vibap.receipt import verify_chain
 
     verify_chain(lines, public_key, verify_expiry=False)
+    report = verify_offline_path(
+        receipts[0], receipt_public_key=public_key, chain_only=True
+    )
+    assert report["result"] == "verified_chain_only"
 
 
 def test_deny_path_returns_continue_false_with_stop_reason(tmp_path, monkeypatch):
@@ -2022,7 +2031,7 @@ def test_pre_daemon_first_end_to_end_unix_socket(tmp_path, monkeypatch):
 
     from vibap import claude_code_daemon as daemon_module
 
-    token, _ = _issue_test_passport(tmp_path)
+    token, private = _issue_test_passport(tmp_path)
     socket_parent = Path(f"/tmp/ardur-daemon-e2e-{os.getpid()}-{uuid.uuid4().hex[:8]}")
     socket_parent.mkdir(mode=0o700)
     socket_path = socket_parent / "hook.sock"
@@ -2041,7 +2050,7 @@ def test_pre_daemon_first_end_to_end_unix_socket(tmp_path, monkeypatch):
             observed["handled"] = daemon_module.serve_pre_tool_use_daemon(
                 socket_path=socket_path,
                 keys_dir=tmp_path,
-                max_requests=1,
+                max_requests=2,
             )
         except Exception as exc:  # pragma: no cover - surfaced via assertion
             failures.append(exc)
@@ -2073,15 +2082,31 @@ def test_pre_daemon_first_end_to_end_unix_socket(tmp_path, monkeypatch):
     assert output["continue"] is True
     assert "ardur:" in output["systemMessage"].lower()
 
+    second_output = daemon_module.dispatch_pre_tool_use(
+        {
+            "session_id": "daemon-e2e-session",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/tmp/daemon-second.txt"},
+            "tool_use_id": "daemon-second-call",
+        },
+        keys_dir=tmp_path,
+    )
+    assert second_output is not None and second_output["continue"] is True
+
     thread.join(timeout=5)
     assert not failures
     assert not thread.is_alive()
-    assert observed["handled"] == 1
-
+    assert observed["handled"] == 2
     if socket_path.exists():
         socket_path.unlink()
     if socket_parent.exists():
         socket_parent.rmdir()
+
+    (journal,) = (tmp_path / "chain").rglob("receipts.jsonl")
+    report = verify_offline_path(
+        journal, receipt_public_key=private.public_key(), chain_only=True
+    )
+    assert report["result"] == "verified_chain_only"
 
 
 def test_daemon_ignores_response_write_failures(tmp_path, monkeypatch):
