@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "7b5347eeab6db5f66ee7857c8fa302125eff45f12c646a7f4b5f3bba946ced9c"
+source_sha256: "fb5cea58c8ea6aa80fa81e46cf75d7c6c128162729b4f95528644b652a3ce925"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -22,6 +22,9 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Refresh the proxy and demo images to Python 3.13.18. The proxy also
+  updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
+  pip and its bundled dependencies after checking the installation.
 - Publish passport public keys atomically with mode `0644` and create key
   directories with mode `0700` even under restrictive umasks. Loading,
   reporting and verification accept public-key symlinks to regular files,

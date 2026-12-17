@@ -101,12 +101,18 @@ def test_proxy_image_is_digest_pinned_non_root_and_hash_locked() -> None:
     }
 
     assert re.search(
-        r"^ARG PYTHON_IMAGE=python:3\.13\.14-slim-trixie@sha256:[0-9a-f]{64}$",
+        r"^ARG PYTHON_IMAGE=python:3\.13\.18-slim-trixie@sha256:[0-9a-f]{64}$",
         dockerfile,
         flags=re.MULTILINE,
     )
     assert "--require-hashes" in dockerfile
-    assert "python -m pip check" in dockerfile
+    runtime = dockerfile.rsplit("FROM ", 1)[-1]
+    assert (
+        runtime.index("python -m pip install --no-cache-dir --no-deps")
+        < runtime.index("python -m pip check")
+        < runtime.index("python -m pip uninstall -y pip")
+        < runtime.index("rm -rf /usr/local/lib/python3.13/ensurepip")
+    )
     assert "USER 65532:65532" in dockerfile
     assert "VIBAP_HOME=/home/ardur/.ardur" in dockerfile
     assert 'VOLUME ["/home/ardur/.ardur"]' in dockerfile
@@ -116,6 +122,9 @@ def test_proxy_image_is_digest_pinned_non_root_and_hash_locked() -> None:
     assert "--index-url" not in lock
     assert "--trusted-host" not in lock
     assert direct_packages <= locked_packages
+    assert "pyjwt==2.15.1 \\" in lock
+    assert "pyasn1==0.6.5 \\" in lock
+    assert "spiffe==0.3.2 \\" in lock
     assert "rfc8785==0.1.4 \\" in lock
 
 

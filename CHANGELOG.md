@@ -5,6 +5,9 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Refresh the proxy and demo images to Python 3.13.18. The proxy also
+  updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
+  pip and its bundled dependencies after checking the installation.
 - Publish passport public keys atomically with mode `0644` and create key
   directories with mode `0700` even under restrictive umasks. Loading,
   reporting and verification accept public-key symlinks to regular files,

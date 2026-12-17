@@ -146,7 +146,7 @@ posture in §3.
   a signature update false-positived the core Windows `svchost.exe` as
   `W32/Wecorl.a` and quarantined it, sending enterprise fleets into reboot loops
   and killing networking (one school district: 5,000+ PCs)
-  ([Krebs on Security](https://krebsonsecurity.com/2010/04/mcafee-false-detection-locks-up-windows-xp/);
+  ([Microsoft](https://techcommunity.microsoft.com/blog/AskPerf/mcafee-false-positive-detection-of-w32wecorl-a-when-using-5958-dat-file/374578);
   [The Register](https://www.theregister.com/2010/04/21/mcafee_false_positive/)).
   A false positive that only *watched* would have been a non-event. The same false
   positive wired to an *action* was a global outage.
@@ -338,7 +338,7 @@ one-time pass.**
 - [iximiuz Labs — tracepoints vs kprobes vs fprobes](https://labs.iximiuz.com/tutorials/ebpf-tracing-46a570d1)
 - [Tetragon events documentation (field event rates)](https://tetragon.io/docs/concepts/events/)
 - [Vectra 2023 State of Threat Detection (4,484 alerts/day, 83% FP)](https://www.vectra.ai/resources/2023-state-of-threat-detection)
-- [Krebs on Security — McAfee DAT 5958 false positive (2010)](https://krebsonsecurity.com/2010/04/mcafee-false-detection-locks-up-windows-xp/)
+- [Microsoft — McAfee DAT 5958 false positive (2010)](https://techcommunity.microsoft.com/blog/AskPerf/mcafee-false-positive-detection-of-w32wecorl-a-when-using-5958-dat-file/374578)
 - [The Register — McAfee false positive bricks enterprise PCs (2010)](https://www.theregister.com/2010/04/21/mcafee_false_positive/)
 - [CrowdStrike — Channel File 291 Root Cause Analysis (2024)](https://www.crowdstrike.com/wp-content/uploads/2024/08/Channel-File-291-Incident-Root-Cause-Analysis-08.06.2024.pdf)
 - [Wikipedia — 2024 CrowdStrike-related IT outages (8.5M hosts)](https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages)
