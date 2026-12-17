@@ -1,5 +1,7 @@
 # Docs
 
+See [Support levels](support-levels.md) for each part's label, user path and main limit.
+
 These docs describe the public product direction and the engineering boundaries
 that are stable enough to document. Runnable code and proof paths are present
 for the Claude Code MVP path; package-manager release readiness and broader host

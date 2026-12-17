@@ -1,8 +1,8 @@
 ---
 title: "Docs"
-description: "These docs describe the public product direction and the engineering boundaries"
+description: "See [Support levels](support-levels.md) for each part's label, user path and main limit."
 source_path: "docs/README.md"
-source_sha256: "b14043e12f4c77d187fa2a4da20756522a62fe4bfc304de413444fa10b442f27"
+source_sha256: "9e4e9ba56f5d7014af5e2384b8d449a75deffa84987ada5f8b9d66d53e0b1759"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,8 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/README.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+See [Support levels](/__ardur_internal__/source/docs/support-levels/) for each part's label, user path and main limit.
 
 These docs describe the public product direction and the engineering boundaries
 that are stable enough to document. Runnable code and proof paths are present

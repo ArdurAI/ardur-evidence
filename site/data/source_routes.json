@@ -313,6 +313,7 @@
     "docs/specs/tool-server-preflight-v0.1.md": "source/docs/specs/tool-server-preflight-v0.1/",
     "docs/specs/transparency-anchor-v0.1.md": "source/docs/specs/transparency-anchor-v0.1/",
     "docs/specs/verifier-contract-v0.1.md": "source/docs/specs/verifier-contract-v0.1/",
+    "docs/support-levels.md": "source/docs/support-levels/",
     "examples/README.md": "source/examples/readme/",
     "examples/ardur-personal-desktop/README.md": "source/examples/ardur-personal-desktop/readme/",
     "examples/ardur-personal-extension/README.md": "source/examples/ardur-personal-extension/readme/",

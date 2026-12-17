@@ -3,8 +3,9 @@
 > **Renamed on 2026-09-29.** This repository was `ArdurAI/ardur`. It is being
 > refocused as **Ardur Evidence**: the signed execution-receipt format and the
 > offline verifier (`ardur-verify`). The name *Ardur* now refers to the
-> [Ardur app](https://github.com/ArdurAI/ardur-bot). Parts of this repository
-> that are not about evidence are being archived. See the
+> [Ardur app](https://github.com/ArdurAI/ardur-bot). All parts of this repository
+> are retained, and each one is labelled Supported, Preview, or Lab: see
+> [Support levels](docs/support-levels.md) and the
 > [Naming Note](#naming-note).
 
 Ardur governs AI-agent tool calls that pass through a configured adapter or
@@ -118,6 +119,19 @@ independence. No real annotation study, headline corpus, or comparative result
 is claimed.
 
 [Research](RESEARCH.md) · [Status](STATUS.md) · [Coverage Map](docs/coverage-map.md) · [Roadmap](ROADMAP.md) · [Media](MEDIA.md) · [Articles](docs/articles/README.md) · [Docs](docs/README.md) · [Reference](docs/reference/README.md) · [Phase 1 Demo Packet](docs/guides/phase1-demo-packet.md) · [Read the Phase 1 Evidence Bundle](docs/guides/read-phase1-evidence-bundle.md) · [Evidence Site Source](site/README.md)
+
+## Support levels
+
+Labels describe what gets maintained first. Every part is still pre-release,
+including the Supported ones.
+
+| Level | What to expect | What is in it |
+| --- | --- | --- |
+| Supported | Documented, covered by required checks; bugs come first | Receipts, offline checker, Claude Code plugin, mission passports, built-in rules |
+| Preview | Works on its documented path; may change | Proxy, `ardur run`, Cedar, budgets, approvals, Gemini CLI hook, Linux kernel lane, Kubernetes |
+| Lab | Research and fixtures; do not depend on it | Personal Hub, benchmarks, agent recognition, draft profiles, Codex fixture |
+
+See [Support levels](docs/support-levels.md) for the full list and limits.
 
 ## Verification Snapshot
 

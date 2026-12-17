@@ -2,7 +2,7 @@
 title: "Ardur Evidence"
 description: "Ardur governs AI-agent tool calls that pass through a configured adapter or"
 source_path: "README.md"
-source_sha256: "c19f7186505e96301e023f6706b6a68aa0723c0c62349abfcbd7b126ba758c03"
+source_sha256: "b6b99b2ccdbcaf6004f2ebc593339bd51f898822b1dc41312bed444c20f4cd72"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["orientation", "runtime-boundary"]
@@ -20,8 +20,9 @@ This page is generated from the public repository source file. Edit the source f
 > **Renamed on 2026-09-29.** This repository was `ArdurAI/ardur`. It is being
 > refocused as **Ardur Evidence**: the signed execution-receipt format and the
 > offline verifier (`ardur-verify`). The name *Ardur* now refers to the
-> [Ardur app](https://github.com/ArdurAI/ardur-bot). Parts of this repository
-> that are not about evidence are being archived. See the
+> [Ardur app](https://github.com/ArdurAI/ardur-bot). All parts of this repository
+> are retained, and each one is labelled Supported, Preview, or Lab: see
+> [Support levels](/__ardur_internal__/source/docs/support-levels/) and the
 > [Naming Note](#naming-note).
 
 Ardur governs AI-agent tool calls that pass through a configured adapter or
@@ -135,6 +136,19 @@ independence. No real annotation study, headline corpus, or comparative result
 is claimed.
 
 [Research](/__ardur_internal__/source/research/) · [Status](/__ardur_internal__/source/status/) · [Coverage Map](/__ardur_internal__/source/docs/coverage-map/) · [Roadmap](/__ardur_internal__/source/roadmap/) · [Media](/__ardur_internal__/source/media-notes/) · [Articles](/__ardur_internal__/source/docs/articles/readme/) · [Docs](/__ardur_internal__/source/docs/readme/) · [Reference](/__ardur_internal__/source/docs/reference/readme/) · [Phase 1 Demo Packet](/__ardur_internal__/source/docs/guides/phase1-demo-packet/) · [Read the Phase 1 Evidence Bundle](/__ardur_internal__/source/docs/guides/read-phase1-evidence-bundle/) · [Evidence Site Source](/__ardur_internal__/source/site/readme/)
+
+## Support levels
+
+Labels describe what gets maintained first. Every part is still pre-release,
+including the Supported ones.
+
+| Level | What to expect | What is in it |
+| --- | --- | --- |
+| Supported | Documented, covered by required checks; bugs come first | Receipts, offline checker, Claude Code plugin, mission passports, built-in rules |
+| Preview | Works on its documented path; may change | Proxy, `ardur run`, Cedar, budgets, approvals, Gemini CLI hook, Linux kernel lane, Kubernetes |
+| Lab | Research and fixtures; do not depend on it | Personal Hub, benchmarks, agent recognition, draft profiles, Codex fixture |
+
+See [Support levels](/__ardur_internal__/source/docs/support-levels/) for the full list and limits.
 
 ## Verification Snapshot
 
