@@ -2,7 +2,7 @@
 title: "Public Import Discipline"
 description: "We had a private research repo with three years of history, a paper,"
 source_path: "docs/articles/06-public-import-discipline.md"
-source_sha256: "43020b1889fc49cc13c68d2ca3346061e1ef4d836b09864aa96c6b38f885ab1a"
+source_sha256: "eb22b4c4cb96e9dd51c56ebf3624cb4ca3cc6cc970aa5a8203046cbaa418e5c7"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["article"]
@@ -159,7 +159,7 @@ The graduation gates we run before promoting a `dev` commit to
    (the runtime's embedded copy). A CI gate fails the build on
    drift between them.
 4. **Tests.** Python on 3.10 and 3.13; Go at the version pinned
-   in `go.mod` (currently 1.26.6).
+   in `go.mod` (currently 1.26.12).
 5. **CodeQL** for both Python and Go.
 6. **A 24-hour cool-off re-read** of the diff by the maintainer
    before the merge. The graduation gate isn't just CI — it's
