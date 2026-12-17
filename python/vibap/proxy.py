@@ -66,6 +66,13 @@ from .approvals import ApprovalRateTracker
 from .attestation import issue_attestation, verify_attestation
 from .canonical_json import canonical_json_bytes
 from .denial import DenialReason
+from .hook_scope import (
+    OutsideScope,
+    expand_path,
+    home_reference,
+    path_input,
+    simple_shell_output,
+)
 from .lineage_budget import (
     FileLineageBudgetLedger,
     LineageBudgetConflictError,
@@ -417,6 +424,7 @@ _DEFAULT_PATH_HINTS = frozenset(
         "script",
         "cmd",
         "file_path",
+        "notebook_path",
         # Phase-3.1b M-1 (external-review-G F1): `pattern` was previously a PATH hint,
         # but grep / ripgrep / find / SQL LIKE wrappers all use `pattern`
         # for a REGEX / GLOB / LIKE expression, not a filesystem path.
@@ -934,6 +942,33 @@ def _looks_like_resource(value: Any) -> bool:
     return False
 
 
+def _shell_home_tokens(command: str) -> list[str]:
+    """Supplement the slash scan with simple shell home operands."""
+    import shlex
+
+    if len(command) > _RESOURCE_TOKEN_MAX_LEN:
+        return []
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        if simple_shell_output(command):
+            return []
+        operands = []
+        for word in lexer:
+            if word.startswith('"$') and word.endswith('"'):
+                word = word[1:-1]
+            if word.startswith("~") and "/" not in word and word != "~":
+                # Bare ~user expands only in shell syntax. Keep file names
+                # such as ~draft literal in typed path fields.
+                word += "/"
+            if home_reference(word):
+                operands.append(word)
+        return operands
+    except ValueError:
+        return []  # Incomplete quoting. Keep the original scan.
+
+
 def _iter_resource_values(
     arguments: Any,
     key: str | None = None,
@@ -1125,6 +1160,12 @@ def _check_resource_scope(
     # NFD-producing filesystems (macOS HFS+) without a pre-match mismatch.
     # Computing once per call, not per token, keeps the cost proportional
     # to scope size rather than candidate count.
+    unrestricted = patterns == [UNRESTRICTED_RESOURCE_SCOPE_PATTERN]
+    if not unrestricted:
+        try:
+            patterns = [expand_path(p, pattern=True) for p in patterns]
+        except (OutsideScope, ValueError, OSError):
+            return False, "cannot resolve home directory in resource_scope"
     nfc_patterns = [unicodedata.normalize("NFC", p) for p in patterns]
 
     def _is_absolute_pattern(p: str) -> bool:
@@ -1260,19 +1301,42 @@ def _check_resource_scope(
     # orchestrator returned (True, "") — a governance bypass dressed up
     # as "no candidates found".
     exhausted: dict[str, bool] = {"v": False}
+    path_hints, prose_hints = _resolve_hint_sets()
     for key, raw_value in _iter_resource_values(arguments, exhausted=exhausted):
         tokens = _extract_path_tokens(raw_value, key, exhausted=exhausted)
-        # Empty token list = this value produced nothing path-shaped worth
-        # checking (e.g. prose with grammatical 'and/or'). Skip without
-        # denying. The tokenizer is the single point that decides what
-        # counts as a resource reference.
+        field = (key or "").lower()
+        # Keep the original resource scan for embedded paths in prose.
+        # Only path fields and standalone path-shaped values expand homes.
+        shell = field in {"command", "cmd", "script"}
+        path_field = field in path_hints and not shell
+        expand = not unrestricted and field not in prose_hints and (
+            field in path_hints
+            or (
+                field not in {"pattern", "new_source", "data"}
+                and not any(c.isspace() for c in raw_value)
+            )
+        )
+        if expand and shell and ("~" in raw_value or "$" in raw_value):
+            operands = _shell_home_tokens(raw_value)
+            tokens.extend(word for word in operands if word not in tokens)
+        if expand and path_field:
+            try:
+                path_input(raw_value, "proxy")
+            except OutsideScope:
+                return _scope_denial(raw_value, "ambiguous path spelling")
+            if home_reference(raw_value) and raw_value not in tokens:
+                tokens.append(raw_value)
         for token in tokens:
             if scope_missing:
                 return False, (
                     "resource_scope is missing or empty; declare at least one "
                     "pattern or use ['**'] to explicitly allow all resources"
                 )
-            normalized, error_reason = _sanitize_value(token)
+            try:
+                expanded = expand_path(token) if expand else token
+            except (OutsideScope, ValueError, OSError):
+                return _scope_denial(token, "cannot resolve home directory")
+            normalized, error_reason = _sanitize_value(expanded)
             if error_reason is not None:
                 return _scope_denial(
                     token, f"rejected: {error_reason}. Allowed resource_scope"

@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .claude_code_hook import MissionLoadError, load_active_passport
 from .denial import DenialReason
+from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
     append_receipt_unlocked,
@@ -854,7 +855,9 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str, list[Any]]:
+def _evaluate_native_policy(
+    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None = None
+) -> tuple[str, list[Any]]:
     from .policy_backend import compose_decisions, get_backend, timed_evaluate
 
     backend = get_backend("native")
@@ -865,6 +868,7 @@ def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str,
         principal=event.actor,
         target=event.target,
         context={
+            "hook_scope": hook_scope,
             "passport": dict(claims),
             "session": {},
             "policy_metadata": {
@@ -1070,7 +1074,13 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_codex_host_event_schema"],
         }
 
-    final, decisions = _evaluate_native_policy(event, claims)
+    final, decisions = _evaluate_native_policy(
+        event,
+        claims,
+        HookScope("codex", tool_args, host_event.get("cwd"))
+        if host_event.get("tool_source_class", "built_in") == "built_in"
+        else None,
+    )
     if final == "Deny":
         denier = next((d for d in decisions if getattr(d, "decision", None) == "Deny"), None)
         reasons = list(getattr(denier, "reasons", ()) or ["denied by composed policy"])

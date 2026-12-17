@@ -36,6 +36,7 @@ class NativeBackend:
             target,
             dict(session_state),
             dict(policy_metadata) if isinstance(policy_metadata, dict) else None,
+            hook_scope=context.get("hook_scope"),
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if reasons:

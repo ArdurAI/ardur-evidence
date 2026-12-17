@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "66807bd7bca520a863c6b249578ad2ef32dbc92d383ba50c339b973d63074db4"
+source_sha256: "9d31a70a7c50e24321161b6f0aff145dfc771e7339debd3fae249e90312b8939"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -39,6 +39,66 @@ This page distinguishes documented product boundaries from implementation bugs.
 - nested attestation primitives exist, but framework-level end-to-end evidence
   still needs expansion
 - fast HMAC is intentionally not a cross-organization non-repudiation tier
+
+## Local hook resource checks
+
+For simple absolute POSIX project scopes, the hook resolves named paths
+before dispatch. A hard link inside a project can share file contents with
+a name outside it. The original scan still applies to multiply linked files.
+A permit establishes neither inode ownership nor protection against a later
+path swap.
+
+For restricted scopes, the Claude Code hook trims path and selector inputs
+using ECMAScript whitespace and line terminators, including U+FEFF. The
+Gemini and Codex adapters deny ambiguous padding on file paths. Leading
+format characters that remain after trimming are rejected. The working
+directory retains its exact spelling. An implicit search needs an existing
+in-scope directory. A symlinked parent can be checked by its resolved path.
+
+Home expansion applies across the proxy, including direct callers. Path
+fields, standalone path-shaped tokens and scope patterns recognise `~`,
+`~/...`, `~name/...` (letters A–Z or a–z, digits, dot, underscore or
+hyphen), and a leading `$HOME` or `${HOME}` component. An unknown account
+stays a relative name subject to the same scope and link checks. The
+local account database and home must agree with the host. When `HOME` is
+unset and a scope pattern uses `~` for the current home, every call is denied,
+even if it has no path or matches another grant. The sole grant `["**"]` skips
+home resolution and the implicit directory check. Other input checks still apply.
+
+Prose and data fields keep their existing resource scan without home
+expansion. This can still reject embedded paths. Other environment variables
+and embedded dollar signs remain literal.
+
+Glob and Grep selector checks are best effort. The hook checks the fixed
+prefix, then walks up to 4,096 directory entries. It treats a directory
+segment containing `[` or `{` as matching every name and folds case on
+macOS. This can reject a selector the host would match more narrowly.
+A final name can be listed even when its link points outside.
+
+Recursive `**` descends real directories and checks explicit directory
+steps at each depth. For `**/name` with a literal leaf, `**/*` or a terminal
+`**`, an outside directory link encountered during descent causes denial.
+For filtered searches such as `**/*.ts`, unrelated links do not veto the
+whole project. The check does not enumerate linked trees to find matches.
+A host following such links may reach a match the hook missed.
+
+An outside directory link detected before the cap still denies. If the walk
+runs out of entries or cannot finish, the original scan decides. This avoids
+denying a project just because a dependency tree is large. That scan can
+miss links beyond the cap or reject harmless inputs. A permit does not
+establish that every match was checked.
+
+The shell check recognizes literal output and a narrow single-file read,
+optionally after one successful directory change. It assumes ordinary shell
+builtins and the host's reported working directory. It cannot observe shell
+startup changes, aliases, later expansion or subprocess effects. Other commands
+retain the generic resource scan. It checks unquoted `~` and `~name`, plus
+unquoted or double-quoted `$HOME` and `${HOME}`, with or without a path
+suffix. Simple `echo` and `printf` output can print these names. Assignment
+words such as `dd if=~/x`, complex quoting and substitutions can escape this
+check. The scan can block harmless text and cannot
+prove shell confinement. Generic proxy calls, including those made through
+`ardur run`, cannot establish a built-in tool schema from a name alone.
 
 ## Evidence limits
 
