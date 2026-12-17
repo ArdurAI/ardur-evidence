@@ -2,7 +2,7 @@
 title: "Epic B — The \"CrowdStrike Tax\": Cost & Reliability Budget of Always-On Host-Wide Agent Detection"
 description: "Status: **research document only** (2026-07-03). Read-only pass; no code changed."
 source_path: "docs/research/epic-b-performance-fp-budget.md"
-source_sha256: "cb6bd5219e8df21d30a7ed1f79e25defd802554bd82d210a6e6cc63289a7b7d4"
+source_sha256: "46a05650bb5e7b26aa1707979a5a869fce2e03b9147a74bf2eac08281b5b1252"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -163,7 +163,7 @@ posture in §3.
   a signature update false-positived the core Windows `svchost.exe` as
   `W32/Wecorl.a` and quarantined it, sending enterprise fleets into reboot loops
   and killing networking (one school district: 5,000+ PCs)
-  ([Krebs on Security](https://krebsonsecurity.com/2010/04/mcafee-false-detection-locks-up-windows-xp/);
+  ([Microsoft](https://techcommunity.microsoft.com/blog/AskPerf/mcafee-false-positive-detection-of-w32wecorl-a-when-using-5958-dat-file/374578);
   [The Register](https://www.theregister.com/2010/04/21/mcafee_false_positive/)).
   A false positive that only *watched* would have been a non-event. The same false
   positive wired to an *action* was a global outage.
@@ -355,7 +355,7 @@ one-time pass.**
 - [iximiuz Labs — tracepoints vs kprobes vs fprobes](https://labs.iximiuz.com/tutorials/ebpf-tracing-46a570d1)
 - [Tetragon events documentation (field event rates)](https://tetragon.io/docs/concepts/events/)
 - [Vectra 2023 State of Threat Detection (4,484 alerts/day, 83% FP)](https://www.vectra.ai/resources/2023-state-of-threat-detection)
-- [Krebs on Security — McAfee DAT 5958 false positive (2010)](https://krebsonsecurity.com/2010/04/mcafee-false-detection-locks-up-windows-xp/)
+- [Microsoft — McAfee DAT 5958 false positive (2010)](https://techcommunity.microsoft.com/blog/AskPerf/mcafee-false-positive-detection-of-w32wecorl-a-when-using-5958-dat-file/374578)
 - [The Register — McAfee false positive bricks enterprise PCs (2010)](https://www.theregister.com/2010/04/21/mcafee_false_positive/)
 - [CrowdStrike — Channel File 291 Root Cause Analysis (2024)](https://www.crowdstrike.com/wp-content/uploads/2024/08/Channel-File-291-Incident-Root-Cause-Analysis-08.06.2024.pdf)
 - [Wikipedia — 2024 CrowdStrike-related IT outages (8.5M hosts)](https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages)

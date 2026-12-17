@@ -57,8 +57,12 @@ RUN python -m pip install \
     rm /tmp/runtime-requirements.lock
 
 COPY --from=wheel-builder /wheels/ardur-*.whl /tmp/
+# The proxy needs neither pip's vendored libraries nor ensurepip's bundled wheel.
 RUN python -m pip install --no-cache-dir --no-deps /tmp/ardur-*.whl && \
     python -m pip check && \
+    python -m pip uninstall -y pip && \
+    rm -f /usr/local/bin/pip && \
+    rm -rf /usr/local/lib/python3.13/ensurepip && \
     rm /tmp/ardur-*.whl && \
     mkdir -p /home/ardur/.ardur/keys /home/ardur/.ardur/sessions /home/ardur/.ardur/tls && \
     chown -R 65532:65532 /home/ardur
