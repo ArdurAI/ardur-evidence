@@ -17,6 +17,15 @@ from vibap.proxy import Decision, _check_resource_scope, _sanitize_value
 
 
 class TestResourceScopeSecurity:
+    def test_denial_bounds_both_resource_and_scope(self):
+        path = "outside/" + "x" * 2000
+        patterns = ["allowed/*", "folder/" + "y" * 4000, "other/*"] + ["more/*"] * 100
+        ok, reason = _check_resource_scope({"file_path": path}, resource_scope=patterns)
+        assert not ok
+        assert f"resource '{path[:117]}...' is outside resource_scope" in reason
+        assert "allowed/*" in reason and "(+100 more)" in reason
+        assert len(reason) < 1024
+
     def test_absent_scope_denies_resource_bearing_arguments(self):
         ok, reason = _check_resource_scope(
             {"file_path": "/etc/passwd"},
@@ -150,8 +159,7 @@ class TestResourceScopeSecurity:
         )
 
         assert not ok
-        assert "hr" in reason
-        assert "outside resource_scope" in reason
+        assert reason == "resource 'hr' is outside resource_scope ['sales/*']"
 
     def test_deep_percent_encoded_traversal_is_rejected(self):
         normalized, error = _sanitize_value(

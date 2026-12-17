@@ -37,7 +37,7 @@
     },
     "receipt_summaries": {
       "type": "array",
-      "maxItems": 2048,
+      "maxItems": 8192,
       "items": {
         "$ref": "#/$defs/receiptSummary"
       }
@@ -349,7 +349,7 @@
         "receipt_index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2047
+          "maximum": 8191
         },
         "evidence_status": {
           "type": "string",

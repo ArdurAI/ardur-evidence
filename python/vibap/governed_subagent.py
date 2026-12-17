@@ -1445,8 +1445,8 @@ class GovernedSubagentAdapter:
                 fingerprint,
                 status="denied",
                 decision=decision.value,
-                receipt_id=receipt_id,
                 finished_at=time.time(),
+                **({"receipt_id": receipt_id} if receipt_id is not None else {}),
             )
             return decision, reason, receipt_id
         self._operation_transition(

@@ -317,9 +317,37 @@ def run_personal_firewall_demo(
         )
         _validate_report(report)
 
+        journal = Path(env["ARDUR_CC_HOOK_DIR"]) / TRACE_ID / "receipts.jsonl"
+        offline = _run_json(
+            [
+                *cli,
+                "verify",
+                str(journal),
+                "--chain-only",
+                "--receipt-public-key",
+                str(keys / "passport_public.pem"),
+                "--json",
+            ],
+            cwd=project,
+            env=env,
+            deadline=deadline,
+            label="offline journal verification",
+        )
+        summary = offline.get("summary")
+        if (
+            offline.get("result") != "verified_chain_only"
+            or not isinstance(summary, dict)
+            or summary.get("receipt_count") != 4
+            or summary.get("permit_count") != 1
+            or summary.get("deny_count") != 3
+        ):
+            raise PersonalFirewallDemoError("offline journal verification failed")
+
     if temp_root is None or temp_root.exists():
         raise PersonalFirewallDemoError("temporary demo state was not removed")
     elapsed_s = time.monotonic() - started
+    if elapsed_s > timeout_s:
+        raise PersonalFirewallDemoError("demo exceeded its deadline")
     result = {
         "ok": True,
         "schema_version": "ardur.personal_firewall_demo.v0.1",
@@ -366,8 +394,12 @@ def run_personal_firewall_demo(
             "DENY  secret-like argument: matched the personal secret-like argument policy"
         )
         print("DENY  external network: external network tools are disabled by default")
-        print("PASS  four signed decisions verified in one hash-linked receipt chain")
+        print(
+            "PASS  four signed decisions verified offline in one hash-linked chain (chain only)"
+        )
         print(f"COST  {result['cost_boundary']['detail']}")
-        print(f"VERIFY  {result['verification']['command']}")
+        print(
+            "VERIFY  ardur verify <journal> --chain-only --receipt-public-key <public-key>"
+        )
         print(f"BOUNDARY  {result['evidence_boundary']}")
     return result

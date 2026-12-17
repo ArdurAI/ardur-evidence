@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import jwt
+import pytest
 
 from vibap.claude_code_hook import (
     handle_post_tool_use,
@@ -571,7 +572,10 @@ def test_child_policy_registry_rejects_wildcard_nested_authority(tmp_path):
         raise AssertionError("wildcard child policy must fail closed")
 
 
-def test_unknown_failed_operation_quarantines_bound_child(tmp_path, monkeypatch):
+@pytest.mark.parametrize("tool_name", ["Read", ""], ids=["read", "nameless"])
+def test_unknown_failed_operation_quarantines_bound_child(
+    tmp_path, monkeypatch, tool_name
+):
     keys, workspace = _configure_runtime(tmp_path, monkeypatch)
     assert (
         handle_pre_tool_use(_agent_pre(tool_use_id="agent-failure-gap"), keys_dir=keys)[
@@ -586,7 +590,7 @@ def test_unknown_failed_operation_quarantines_bound_child(tmp_path, monkeypatch)
             "session_id": "claude-session-1",
             "hook_event_name": "PostToolUseFailure",
             "agent_id": "failed-child",
-            "tool_name": "Read",
+            "tool_name": tool_name,
             "tool_use_id": "unknown-operation",
             "tool_input": {"file_path": str(workspace / "README.md")},
             "error": "tool failed",
@@ -605,6 +609,15 @@ def test_unknown_failed_operation_quarantines_bound_child(tmp_path, monkeypatch)
         keys_dir=keys,
     )
     assert "quarantined" in _deny_reason(denied).lower()
+    if not tool_name:
+        from vibap.offline_verification import verify_offline_path
+        from vibap.passport import load_existing_public_key
+
+        journal = next((tmp_path / "home" / "chains").rglob("receipts.jsonl"))
+        report = verify_offline_path(
+            journal, receipt_public_key=load_existing_public_key(keys), chain_only=True
+        )
+        assert report["result"] == "verified_chain_only"
 
 
 def test_bound_child_missing_tool_use_id_is_evidenced_and_quarantined(

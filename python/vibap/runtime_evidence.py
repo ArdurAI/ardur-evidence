@@ -28,6 +28,7 @@ from ._specs import (
     runtime_evidence_event_v01_schema,
 )
 from .canonical_json import canonical_json_bytes
+from .offline_verification import LITERAL_PREFIX, SHORTENED_PREFIX, shortened_label
 
 
 EVENT_SCHEMA_VERSION = "ardur.runtime_evidence_event.v0.1"
@@ -750,17 +751,33 @@ def _command_token(value: str) -> str:
     return parts[0] if parts else ""
 
 
+def _matches_shortened_target(value: Any, target: str) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return shortened_label(value) == target
+    except UnicodeEncodeError:
+        # An unpaired surrogate cannot equal a signed UTF-8 value.
+        return False
+
+
 def _target_matches(
     event: RuntimeEvent, receipt: Mapping[str, Any]
 ) -> tuple[bool, bool]:
     target = _string(receipt.get("target"), max_length=8192) or ""
     tool = _string(receipt.get("tool"), max_length=2048) or ""
-    values = [
-        _string(event.details.get("path"), max_length=8192),
-        _string(event.details.get("destination"), max_length=8192),
-        _string(event.details.get("workspace"), max_length=8192),
-    ]
-    target_match = bool(target and target in {value for value in values if value})
+    if tool.startswith(SHORTENED_PREFIX):
+        tool = ""
+    tool = tool.removeprefix(LITERAL_PREFIX)
+    values = (event.details.get(k) for k in ("path", "destination", "workspace"))
+    if target.startswith(SHORTENED_PREFIX):
+        # Match the complete candidate against the signed value's digest.
+        # Never use a display marker as a path or executable name.
+        target_match = any(_matches_shortened_target(value, target) for value in values)
+        target = ""
+    else:
+        target = target.removeprefix(LITERAL_PREFIX)
+        target_match = bool(target and target in {_string(value) for value in values})
     command = _string(event.details.get("command"), max_length=8192) or ""
     command_token = _command_token(command)
     command_name = Path(command_token).name.casefold() if command_token else ""

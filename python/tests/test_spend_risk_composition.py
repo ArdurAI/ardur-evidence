@@ -328,6 +328,25 @@ def test_risk_gate_denies_while_spend_budget_has_capacity(
     assert spend_snapshot["scopes"] == {}
 
 
+def test_receipt_refusal_releases_both_ledgers(
+    tmp_path, private_key, session_keys_dir, monkeypatch
+):
+    from vibap import receipt
+
+    proxy, session = _combined_proxy(tmp_path, private_key, session_keys_dir)
+    with monkeypatch.context() as patch:
+        patch.setattr(receipt, "MAX_JWS_BYTES", 512)
+        decision, reason = proxy.evaluate_tool_call(
+            session, _TOOL, _arguments(), risk_request_id="risk-refused",
+            spend_request=_spend_request("spend-refused"),
+        )
+    assert (decision, reason) == (Decision.DENY, "receipt_refused")
+    _assert_exact_zero_authority(proxy, session)
+    assert session.tool_call_count == 0 and session.tool_call_count_by_class == {}
+    _, claims = proxy.issue_attestation_for_session(session.jti, private_key)
+    assert claims["permits"] == 0
+
+
 def test_exception_after_both_reservations_releases_both_ledgers(
     tmp_path: Path,
     private_key,

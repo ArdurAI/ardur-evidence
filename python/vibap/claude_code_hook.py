@@ -26,6 +26,15 @@ from typing import Any, Mapping
 
 import jwt
 
+from ._diagnostics import warn
+from .hook_run_nonce import (
+    JournalFullError,
+    append_receipt_unlocked,
+    chain_parent_unlocked,
+    check_pre_capacity,
+    journal_opener,
+    last_token_unlocked,
+)
 from .passport import (
     DEFAULT_HOME,
     _ensure_default_home_dir,
@@ -34,6 +43,7 @@ from .passport import (
     resolve_keys_dir,
     verify_passport,
 )
+from .receipt import MAX_INPUT_BYTES, MAX_JOURNAL_ENTRIES
 
 
 PASSPORT_ENV_VAR = "ARDUR_MISSION_PASSPORT"
@@ -44,8 +54,8 @@ CHAIN_FILENAME = "receipts.jsonl"
 SUBAGENT_REGISTRY_FILENAME = "subagents.jsonl"
 CLAUDE_CODE_VISIBILITY_FULL = "full"
 HOOK_INPUT_MAX_CHARS = 1024 * 1024
-HOOK_STATE_MAX_BYTES = 16 * 1024 * 1024
-HOOK_STATE_MAX_RECEIPTS = 8192
+HOOK_STATE_MAX_BYTES = MAX_INPUT_BYTES
+HOOK_STATE_MAX_RECEIPTS = MAX_JOURNAL_ENTRIES
 HOOK_SESSION_CACHE_MAX_ENTRIES = 128
 
 
@@ -148,6 +158,7 @@ class _VerifiedSessionCacheEntry:
     chain_size: int
     tool_call_count: int
     by_class: dict[str, int]
+    capacity_warned: bool = False
 
 
 _VERIFIED_SESSION_CACHE: "OrderedDict[str, _VerifiedSessionCacheEntry]" = OrderedDict()
@@ -195,14 +206,19 @@ def _append_receipt_unlocked(
     signed_jwt: str,
     *,
     receipt_obj: Any | None = None,
-) -> None:
-    with open(state.file, "a", encoding="utf-8") as f:
-        f.write(signed_jwt.strip() + "\n")
-    from .transparency import queue_receipt_anchor_best_effort
-
-    queue_receipt_anchor_best_effort(signed_jwt, state.file)
+) -> str:
+    notice = append_receipt_unlocked(
+        state.file, signed_jwt, pre=getattr(receipt_obj, "step_id", "").endswith(":pre")
+    )
     if receipt_obj is not None:
         _advance_verified_session_cache_unlocked(state, signed_jwt, receipt_obj)
+        if notice:
+            cached = _VERIFIED_SESSION_CACHE.get(str(state.file.resolve(strict=False)))
+            if cached is not None:
+                if cached.capacity_warned:
+                    return ""
+                cached.capacity_warned = True
+    return notice
 
 
 def _append_subagent_event_unlocked(
@@ -221,28 +237,8 @@ def previous_receipt_hash(state: ChainState) -> str | None:
     unchained receipts.
     """
     with _locked(state):
-        return _previous_receipt_hash_unlocked(state)
-
-
-def _previous_receipt_hash_unlocked(state: ChainState) -> str | None:
-    if not state.file.exists():
-        return None
-    with open(state.file, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        if size == 0:
-            return None
-        # Read the last 16KB to find the last full line. Receipt JWTs
-        # are bounded well below this; if a single receipt exceeds 16KB
-        # something has gone wrong upstream.
-        read_size = min(size, 16 * 1024)
-        f.seek(-read_size, os.SEEK_END)
-        tail = f.read(read_size).decode("utf-8", errors="replace")
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
-    if not lines:
-        return None
-    last_jwt = lines[-1]
-    return "sha-256:" + hashlib.sha256(last_jwt.encode("utf-8")).hexdigest()
+        token = last_token_unlocked(state.file)
+        return "sha-256:" + hashlib.sha256(token).hexdigest() if token else None
 
 
 class MissionLoadError(RuntimeError):
@@ -575,7 +571,9 @@ def _build_policy_event(
     """
     from .proxy import Decision, PolicyEvent, _receipt_step_id
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The step time is the serialized hook observation under the trace lock,
+    # It can differ from tool start time or arrival in another process.
+    timestamp = _utc_timestamp()
     base_step_id = _receipt_step_id(
         str(claims.get("jti", "")),
         timestamp,
@@ -724,7 +722,7 @@ def _verified_pretool_session_state_unlocked(
     raw = b""
     tokens = []
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(state.file, flags)
     except FileNotFoundError:
         fd = None
@@ -740,6 +738,9 @@ def _verified_pretool_session_state_unlocked(
         ]
         if len(tokens) > HOOK_STATE_MAX_RECEIPTS:
             raise ValueError("Claude Code receipt chain has too many receipts")
+        # Decline before allocating child authority. The locked append checks
+        # the exact signed size, which isn't known at admission time.
+        check_pre_capacity(len(tokens) + 1, len(raw))
 
     passport_digest = _hook_session_passport_digest(public_key, passport_claims)
     chain_hasher = hashlib.sha256(raw)
@@ -854,6 +855,7 @@ def _advance_verified_session_cache_unlocked(
         chain_size=cached.chain_size + len(line),
         tool_call_count=tool_call_count,
         by_class=by_class,
+        capacity_warned=cached.capacity_warned,
     )
     _VERIFIED_SESSION_CACHE.move_to_end(cache_key)
 
@@ -898,61 +900,6 @@ def _policy_decision_dicts(decisions: list[Any]) -> list[dict[str, Any]]:
     return result
 
 
-def _strip_hash_prefix(hash_value: str | None) -> str | None:
-    """Strip the ``sha-256:`` prefix that ``previous_receipt_hash`` prepends.
-
-    ``previous_receipt_hash`` returns ``"sha-256:<hex>"`` for human readability,
-    but the receipt schema and ``verify_chain`` expect a bare 64-char hex digest.
-    This shim bridges the two conventions without changing the public API of
-    either helper.
-    """
-    if hash_value is None:
-        return None
-    if hash_value.startswith("sha-256:"):
-        return hash_value[len("sha-256:") :]
-    return hash_value
-
-
-def _emit_chained_receipt(
-    *,
-    decision_enum: Any,
-    event: Any,
-    decisions: list,
-    reason: str,
-    trace_id: str,
-    keys_dir: Path | None,
-    hook_input: Mapping[str, Any] | None = None,
-    measurements: Mapping[str, Any] | None = None,
-    subagent_record: Mapping[str, Any] | None = None,
-    budget_remaining: Mapping[str, int] | None = None,
-) -> Any:
-    """Build, sign, and append one receipt to the per-trace chain.
-
-    Shared by the PreToolUse allow and deny paths so the chain semantics —
-    parent-hash linking, signed-JWT serialisation, file-locked append —
-    are written once. PostToolUse inlines this sequence rather than using
-    the helper, because it must mutate ``receipt_obj.result_hash`` between
-    ``build_receipt`` and ``sign_receipt`` to land the digest inside the
-    signed payload.
-    """
-    private_key = load_private_key(keys_dir=keys_dir)
-    state = resolve_chain_state(trace_id=trace_id)
-    with _locked(state):
-        return _emit_chained_receipt_unlocked(
-            state=state,
-            private_key=private_key,
-            decision_enum=decision_enum,
-            event=event,
-            decisions=decisions,
-            reason=reason,
-            trace_id=trace_id,
-            hook_input=hook_input,
-            measurements=measurements,
-            subagent_record=subagent_record,
-            budget_remaining=budget_remaining,
-        )
-
-
 def _emit_chained_receipt_unlocked(
     *,
     state: ChainState,
@@ -966,11 +913,13 @@ def _emit_chained_receipt_unlocked(
     measurements: Mapping[str, Any] | None = None,
     subagent_record: Mapping[str, Any] | None = None,
     budget_remaining: Mapping[str, int] | None = None,
-) -> Any:
+) -> tuple[Any, str]:
     """Append one receipt while the caller holds the trace lock."""
-    from .receipt import build_receipt, sign_receipt
+    from .receipt import build_receipt, sign_journal_receipt
 
-    parent_hash = _strip_hash_prefix(_previous_receipt_hash_unlocked(state))
+    parent_hash, event.run_nonce = chain_parent_unlocked(
+        state.file, private_key, trace_id
+    )
     if decisions:
         event.policy_decisions = _policy_decision_dicts(decisions)
     receipt_obj = build_receipt(
@@ -989,13 +938,13 @@ def _emit_chained_receipt_unlocked(
         tool_name=str(getattr(event, "tool_name", "")),
         metadata=measurements,
     )
-    signed = sign_receipt(receipt_obj, private_key)
+    signed = sign_journal_receipt(receipt_obj, private_key)
+    notice = _append_receipt_unlocked(state, signed, receipt_obj=receipt_obj)
     if subagent_record is not None:
         record = dict(subagent_record)
         record["receipt_id"] = receipt_obj.receipt_id
         _append_subagent_event_unlocked(state, record)
-    _append_receipt_unlocked(state, signed, receipt_obj=receipt_obj)
-    return receipt_obj
+    return receipt_obj, notice
 
 
 def _binding_policy_decision(*, allowed: bool, reason: str) -> dict[str, Any]:
@@ -1040,7 +989,7 @@ def _emit_pre_tool_deny_unlocked(
         denial_reason=_legacy_denial_reason(Decision.DENY, reason_text),
         budget_delta=event.budget_delta,
     )
-    _emit_chained_receipt_unlocked(
+    _, notice = _emit_chained_receipt_unlocked(
         state=state,
         private_key=private_key,
         decision_enum=Decision.DENY,
@@ -1052,7 +1001,10 @@ def _emit_pre_tool_deny_unlocked(
         measurements=measurements,
         budget_remaining=budget_remaining,
     )
-    return _pre_tool_use_deny_output(f"ardur: blocked - {reason_text}")
+    output = _pre_tool_use_deny_output(f"ardur: blocked - {reason_text}")
+    if notice:
+        output["systemMessage"] = notice
+    return output
 
 
 def handle_pre_tool_use(
@@ -1086,7 +1038,9 @@ def handle_pre_tool_use(
     except MissionLoadError as exc:
         return _pre_tool_use_deny_output(f"ardur: {exc}")
 
-    tool_name = str(hook_input.get("tool_name", ""))
+    tool_name = hook_input.get("tool_name")
+    if not isinstance(tool_name, str) or not tool_name.strip():
+        return _pre_tool_use_deny_output("ardur: missing or invalid tool name")
     tool_input_dict = _coerce_mapping(hook_input.get("tool_input"))
     arguments = map_tool_call(tool_name=tool_name, tool_input=tool_input_dict)
 
@@ -1251,7 +1205,7 @@ def handle_pre_tool_use(
                         measurements=child_metadata,
                     )
                 authorized_child = (binding.handle, operation_id)
-                receipt_obj = _emit_chained_receipt_unlocked(
+                receipt_obj, notice = _emit_chained_receipt_unlocked(
                     state=state,
                     private_key=private_key,
                     decision_enum=Decision.PERMIT,
@@ -1267,6 +1221,7 @@ def handle_pre_tool_use(
                     "continue": True,
                     "systemMessage": (
                         f"ardur: child allowed (receipt {receipt_obj.receipt_id})"
+                        + (f" {notice}" if notice else "")
                     ),
                 }
 
@@ -1386,7 +1341,7 @@ def handle_pre_tool_use(
                     budget_remaining=budget_remaining,
                 )
 
-            receipt_obj = _emit_chained_receipt_unlocked(
+            receipt_obj, notice = _emit_chained_receipt_unlocked(
                 state=state,
                 private_key=private_key,
                 decision_enum=Decision.PERMIT,
@@ -1397,7 +1352,7 @@ def handle_pre_tool_use(
                 hook_input=hook_input,
                 budget_remaining=budget_remaining,
             )
-    except Exception:  # noqa: BLE001 - hook boundary must deny on policy/chain failure
+    except Exception as exc:  # noqa: BLE001 - deny on policy/chain failure
         if runtime is not None and authorized_child is not None:
             handle, operation = authorized_child
             with suppress(Exception):
@@ -1416,12 +1371,15 @@ def handle_pre_tool_use(
                     reserved_handle,
                     terminal_code="AGENT_PRETOOL_RECEIPT_UNCERTAIN",
                 )
+        if isinstance(exc, JournalFullError):
+            return _pre_tool_use_deny_output(f"ardur: blocked - {exc}")
         return _pre_tool_use_deny_output(
             "ardur: blocked - signed receipt chain is unavailable or invalid"
         )
     return {
         "continue": True,
-        "systemMessage": f"ardur: allowed (receipt {receipt_obj.receipt_id})",
+        "systemMessage": f"ardur: allowed (receipt {receipt_obj.receipt_id})"
+        + (f" {notice}" if notice else ""),
     }
 
 
@@ -1474,7 +1432,7 @@ def handle_post_tool_use(
     )
     from .claude_code_telemetry import map_tool_call
     from .proxy import Decision
-    from .receipt import build_receipt, sign_receipt
+    from .receipt import build_receipt, sign_journal_receipt
 
     try:
         parent_token, parent_claims = load_active_passport_token(keys_dir=keys_dir)
@@ -1482,16 +1440,15 @@ def handle_post_tool_use(
         # No mission means no trace context to chain into. Silent no-op.
         return {"continue": True}
 
-    tool_name = str(hook_input.get("tool_name", ""))
+    raw_name = hook_input.get("tool_name")
+    tool_name = raw_name if isinstance(raw_name, str) else ""
     tool_input_dict = _coerce_mapping(hook_input.get("tool_input"))
     tool_response = _coerce_mapping(hook_input.get("tool_response"))
     arguments = map_tool_call(tool_name=tool_name, tool_input=tool_input_dict)
 
     trace_id = _trace_id_from_claims(parent_claims)
 
-    # Build receipt directly so we can populate result_hash BEFORE
-    # sign_receipt. The shared _emit_chained_receipt helper signs and
-    # appends in one shot, but we need result_hash in the signed payload.
+    # Populate result_hash before signing the post-call receipt.
     private_key = load_private_key(keys_dir=keys_dir)
     state = resolve_chain_state(trace_id=trace_id)
     with _locked(state):
@@ -1562,6 +1519,12 @@ def handle_post_tool_use(
                     binding_state="unverified_child_post",
                     reason="post-tool child authority binding was not resolved",
                 )
+        # Preserve child settlement even when the observation cannot be signed.
+        if not tool_name.strip():
+            return {
+                "continue": True,
+                "systemMessage": "ardur: missing or invalid tool name",
+            }
         event = _build_policy_event(
             claims=claims,
             tool_name=tool_name,
@@ -1571,9 +1534,9 @@ def handle_post_tool_use(
             # share an identifier even if they hash the same base inputs.
             phase="post",
         )
-        # Keep parent lookup/sign/append atomic for the same parallel-hook
-        # reason documented in _emit_chained_receipt.
-        parent_hash = _strip_hash_prefix(_previous_receipt_hash_unlocked(state))
+        parent_hash, event.run_nonce = chain_parent_unlocked(
+            state.file, private_key, trace_id
+        )
         receipt_obj = build_receipt(
             Decision.PERMIT,
             event,
@@ -1592,7 +1555,7 @@ def handle_post_tool_use(
             metadata=metadata,
         )
         receipt_obj.result_hash = _result_hash(tool_response)
-        signed = sign_receipt(receipt_obj, private_key)
+        signed = sign_journal_receipt(receipt_obj, private_key)
         _append_receipt_unlocked(state, signed, receipt_obj=receipt_obj)
     return {"continue": True}
 
@@ -1608,16 +1571,13 @@ def handle_post_tool_use_failure(
     from .claude_code_telemetry import map_tool_call
     from .governed_subagent import GovernedSubagentError
     from .proxy import Decision
-    from .receipt import build_receipt, sign_receipt
+    from .receipt import build_receipt, sign_journal_receipt
 
     try:
         parent_token, parent_claims = load_active_passport_token(keys_dir=keys_dir)
     except MissionLoadError:
         return {"continue": True}
 
-    tool_name = str(hook_input.get("tool_name", ""))
-    tool_input_dict = dict(hook_input.get("tool_input", {}) or {})
-    arguments = map_tool_call(tool_name=tool_name, tool_input=tool_input_dict)
     trace_id = _trace_id_from_claims(parent_claims)
     private_key = load_private_key(keys_dir=keys_dir)
     state = resolve_chain_state(trace_id=trace_id)
@@ -1667,6 +1627,15 @@ def handle_post_tool_use_failure(
             else:
                 binding_state = "unverified_child_failure"
 
+    # A malformed failure must still quarantine a bound child above.
+    tool_name = hook_input.get("tool_name")
+    if not isinstance(tool_name, str) or not tool_name.strip():
+        return {
+            "continue": True,
+            "systemMessage": "ardur: missing or invalid tool name",
+        }
+    tool_input_dict = _coerce_mapping(hook_input.get("tool_input"))
+    arguments = map_tool_call(tool_name=tool_name, tool_input=tool_input_dict)
     raw_duration = hook_input.get("duration_ms")
     duration_ms: float | None = None
     if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool):
@@ -1688,15 +1657,17 @@ def handle_post_tool_use_failure(
             "duration_ms": duration_ms,
         }
     )
-    event = _build_policy_event(
-        claims=claims,
-        tool_name=tool_name,
-        arguments=arguments,
-        trace_id=trace_id,
-        phase="post-failure",
-    )
     with _locked(state):
-        parent_hash = _strip_hash_prefix(_previous_receipt_hash_unlocked(state))
+        event = _build_policy_event(
+            claims=claims,
+            tool_name=tool_name,
+            arguments=arguments,
+            trace_id=trace_id,
+            phase="post-failure",
+        )
+        parent_hash, event.run_nonce = chain_parent_unlocked(
+            state.file, private_key, trace_id
+        )
         receipt_obj = build_receipt(
             Decision.PERMIT,
             event,
@@ -1713,7 +1684,7 @@ def handle_post_tool_use_failure(
             metadata=metadata,
         )
         receipt_obj.result_hash = _hash_text(error_text)
-        signed = sign_receipt(receipt_obj, private_key)
+        signed = sign_journal_receipt(receipt_obj, private_key)
         _append_receipt_unlocked(state, signed, receipt_obj=receipt_obj)
     return {
         "hookSpecificOutput": {
@@ -1840,7 +1811,7 @@ def _summarize_child_receipts_unverified(
     tools: dict[str, int] = {}
     violations = 0
     receipt_count = 0
-    with state.file.open("r", encoding="utf-8") as receipt_lines:
+    with open(state.file, encoding="utf-8", opener=journal_opener) as receipt_lines:
         for line in receipt_lines:
             token = line.strip()
             if not token:
@@ -1913,7 +1884,6 @@ def _handle_subagent_lifecycle(
         return {"continue": True}
 
     trace_id = _trace_id_from_claims(claims)
-    observed_at = _utc_timestamp()
     event_name = str(
         hook_input.get("hook_event_name", "")
         or ("SubagentStart" if lifecycle == "start" else "SubagentStop")
@@ -1948,55 +1918,59 @@ def _handle_subagent_lifecycle(
             reason=str(exc),
         )
 
-    child_summary = (
-        _summarize_child_receipts_unverified(
-            state=state,
-            agent_id=agent_id,
+    with _locked(state):
+        child_summary = (
+            _summarize_child_receipts_unverified(
+                state=state,
+                agent_id=agent_id,
+            )
+            if lifecycle == "stop"
+            else None
         )
-        if lifecycle == "stop"
-        else None
-    )
-    child_grant_id: str | None = None
-    if outcome.handle is not None:
-        try:
-            child_grant_id = str(runtime.child_policy(outcome.handle).get("jti", ""))
-        except (ClaudeChildBindingError, GovernedSubagentError, ValueError):
-            child_grant_id = None
-    ardur_child_id, metadata = _subagent_lifecycle_metadata(
-        hook_input,
-        claims=claims,
-        trace_id=trace_id,
-        lifecycle=lifecycle,
-        observed_at=observed_at,
-        binding_state=outcome.state,
-        binding_reason=outcome.reason,
-        policy_fingerprint=outcome.policy_fingerprint,
-        child_grant_id=child_grant_id,
-        child_receipt_summary=child_summary,
-    )
-    arguments = _lifecycle_arguments(hook_input, lifecycle=lifecycle)
-    event = _build_policy_event(
-        claims=claims,
-        tool_name=event_name,
-        arguments=arguments,
-        trace_id=trace_id,
-        phase=f"subagent-{lifecycle}",
-    )
-    _emit_chained_receipt(
-        decision_enum=Decision.PERMIT,
-        event=event,
-        decisions=[],
-        reason=f"subagent {lifecycle} observed; authority {outcome.state}",
-        trace_id=trace_id,
-        keys_dir=keys_dir,
-        hook_input=hook_input,
-        measurements=metadata,
-        subagent_record=_subagent_registry_record(
-            metadata,
+        child_grant_id: str | None = None
+        if outcome.handle is not None:
+            try:
+                child_grant_id = str(
+                    runtime.child_policy(outcome.handle).get("jti", "")
+                )
+            except (ClaudeChildBindingError, GovernedSubagentError, ValueError):
+                child_grant_id = None
+        arguments = _lifecycle_arguments(hook_input, lifecycle=lifecycle)
+        event = _build_policy_event(
+            claims=claims,
+            tool_name=event_name,
+            arguments=arguments,
+            trace_id=trace_id,
+            phase=f"subagent-{lifecycle}",
+        )
+        _, metadata = _subagent_lifecycle_metadata(
+            hook_input,
+            claims=claims,
+            trace_id=trace_id,
             lifecycle=lifecycle,
-            observed_at=observed_at,
-        ),
-    )
+            observed_at=event.timestamp,
+            binding_state=outcome.state,
+            binding_reason=outcome.reason,
+            policy_fingerprint=outcome.policy_fingerprint,
+            child_grant_id=child_grant_id,
+            child_receipt_summary=child_summary,
+        )
+        _emit_chained_receipt_unlocked(
+            state=state,
+            private_key=private_key,
+            decision_enum=Decision.PERMIT,
+            event=event,
+            decisions=[],
+            reason=f"subagent {lifecycle} observed; authority {outcome.state}",
+            trace_id=trace_id,
+            hook_input=hook_input,
+            measurements=metadata,
+            subagent_record=_subagent_registry_record(
+                metadata,
+                lifecycle=lifecycle,
+                observed_at=event.timestamp,
+            ),
+        )
     if lifecycle == "start":
         if outcome.state == "bound" and outcome.handle is not None:
             additional_context = f"Ardur child authority bound: {outcome.handle}."
@@ -2211,7 +2185,7 @@ def main(argv: list[str] | None = None) -> int:
 
     fail_safe = _fail_safe_output(args.phase)
     if isinstance(args.keys_dir, str) and not args.keys_dir.strip():
-        sys.stderr.write(
+        warn(
             json.dumps(
                 _claude_code_hook_keys_dir_invalid_response(phase=args.phase),
                 sort_keys=True,
@@ -2227,7 +2201,7 @@ def main(argv: list[str] | None = None) -> int:
     except (json.JSONDecodeError, HookInputNotObjectError) as exc:
         # Diagnostic detail goes to stderr so operators can troubleshoot;
         # stdout carries the protocol-valid fail-safe response.
-        sys.stderr.write(
+        warn(
             json.dumps(
                 _claude_code_hook_input_failure_response(exc, phase=args.phase),
                 sort_keys=True,
@@ -2237,7 +2211,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(fail_safe))
         return 0
     except ValueError as exc:
-        sys.stderr.write(f"ardur: invalid hook input: {exc}\n")
+        warn(f"ardur: invalid hook input: {exc}\n")
         print(json.dumps(fail_safe))
         return 0
 
@@ -2252,7 +2226,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         output = handler(hook_input, keys_dir=keys_dir)
     except Exception as exc:  # pylint: disable=broad-except
-        sys.stderr.write(f"ardur: hook handler crashed: {exc}\n")
+        warn(f"ardur: hook handler crashed: {exc}\n")
         print(json.dumps(fail_safe))
         return 0
     try:

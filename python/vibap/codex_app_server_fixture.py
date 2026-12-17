@@ -21,12 +21,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .claude_code_hook import MissionLoadError, load_active_passport
 from .denial import DenialReason
-from .passport import DEFAULT_HOME, _ensure_default_home_dir, load_report_public_key, load_private_key, resolve_keys_dir
-from .receipt import build_receipt, sign_receipt, verify_chain
+from .hook_run_nonce import (
+    JournalFullError,
+    append_receipt_unlocked,
+    chain_parent_unlocked,
+    stamp_observation,
+)
+from .passport import DEFAULT_HOME, _ensure_default_home_dir, keys_dir_path, load_report_public_key, load_private_key, resolve_keys_dir
+from .receipt import build_receipt, sign_journal_receipt, verify_chain
 from .shareable_redaction import path_aliases, redact_local_paths
 
 PASSPORT_ENV_VAR = "ARDUR_MISSION_PASSPORT"
@@ -240,31 +246,6 @@ def _locked(state: ChainState):
             yield
         finally:
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-
-
-def _append_receipt_unlocked(state: ChainState, signed_jwt: str) -> None:
-    with open(state.file, "a", encoding="utf-8") as f:
-        f.write(signed_jwt.strip() + "\n")
-    from .transparency import queue_receipt_anchor_best_effort
-
-    queue_receipt_anchor_best_effort(signed_jwt, state.file)
-
-
-def _previous_receipt_hash_unlocked(state: ChainState) -> str | None:
-    if not state.file.exists():
-        return None
-    with open(state.file, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        if size == 0:
-            return None
-        read_size = min(size, 16 * 1024)
-        f.seek(-read_size, os.SEEK_END)
-        tail = f.read(read_size).decode("utf-8", errors="replace")
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
-    if not lines:
-        return None
-    return hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
 
 
 def _redact_sensitive_values(value: Any) -> Any:
@@ -935,7 +916,10 @@ def _emit_chained_receipt(
     private_key = load_private_key(keys_dir=keys_dir)
     state = resolve_chain_state(trace_id=trace_id)
     with _locked(state):
-        parent_hash = _previous_receipt_hash_unlocked(state)
+        parent_hash, event.run_nonce = chain_parent_unlocked(
+            state.file, private_key, trace_id
+        )
+        stamp_observation(event, _utc_timestamp(), phase="codex-app-server")
         receipt_obj = build_receipt(
             decision_enum,
             event,
@@ -947,8 +931,8 @@ def _emit_chained_receipt(
         metadata["verdict"] = receipt_obj.verdict
         metadata["receipt_id"] = receipt_obj.receipt_id
         _set_receipt_metadata(receipt_obj, arguments, metadata)
-        signed = sign_receipt(receipt_obj, private_key)
-        _append_receipt_unlocked(state, signed)
+        signed = sign_journal_receipt(receipt_obj, private_key)
+        append_receipt_unlocked(state.file, signed)
     return receipt_obj
 
 
@@ -1006,6 +990,13 @@ def handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None = Non
     ``status=unknown`` are blocking outputs for local wrappers that choose to
     fail closed.
     """
+    try:
+        return _handle_host_event(host_event, keys_dir=keys_dir)
+    except JournalFullError as exc:
+        return {"status": "deny", "block": True, "message": f"ardur: blocked - {exc}"}
+
+
+def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> dict[str, Any]:
     from .proxy import Decision, PolicyEvent
 
     try:
@@ -1271,7 +1262,7 @@ def build_shareable_report(
 ) -> dict[str, Any]:
     ardur_home = Path(home or os.environ.get("VIBAP_HOME", str(DEFAULT_HOME))).expanduser().resolve(strict=False)
     chains = Path(chain_dir or os.environ.get(CHAIN_DIR_ENV_VAR, str(DEFAULT_CHAIN_DIR))).expanduser().resolve(strict=False)
-    signing_keys = resolve_keys_dir(keys_dir)
+    signing_keys = keys_dir_path(keys_dir)
     roots: dict[str, str | Path | None] = {
         "CODEX_HOME": ardur_home,
         "ARDUR_CODEX_CHAIN": chains,
@@ -1370,6 +1361,34 @@ def _print_json(payload: Mapping[str, Any]) -> None:
     print(json.dumps(dict(payload), indent=2, sort_keys=True))
 
 
+def run_host_event(
+    keys_dir: str | Path | None,
+    *,
+    input_failure: Callable[[Exception], dict[str, Any]] | None = None,
+) -> int:
+    """Both event entry points must emit a block on unexpected failure."""
+    try:
+        try:
+            payload = _load_json_stdin()
+        except ValueError as exc:
+            if input_failure is None:
+                raise
+            _print_json({**input_failure(exc), "block": True})
+            return 2
+        output = handle_host_event(payload, keys_dir=keys_dir)
+        _print_json(output)
+        return 2 if output.get("block") else 0
+    except Exception:
+        _print_json(
+            {
+                "status": "deny",
+                "block": True,
+                "message": "ardur: blocked - host event could not be processed safely",
+            }
+        )
+        return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run local Ardur Codex app-server fixture helpers")
     parser.add_argument("phase_pos", nargs="?", choices=["event", "fixture", "report"], help="helper phase")
@@ -1383,9 +1402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     phase = args.phase or args.phase_pos or "event"
 
     if phase == "event":
-        output = handle_host_event(_load_json_stdin(), keys_dir=args.keys_dir)
-        _print_json(output)
-        return 2 if output.get("block") else 0
+        return run_host_event(args.keys_dir)
     if phase == "fixture":
         try:
             fixture = build_local_fixture(

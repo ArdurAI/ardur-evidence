@@ -2,7 +2,7 @@
 title: "ardur` CLI Reference"
 description: "The `ardur` console entry point ships with the Python package. After installing"
 source_path: "docs/reference/cli.md"
-source_sha256: "1e1a497b325df899827f417f2f1d6e7d4a9117e784e51c4c9b4c0ac994891855"
+source_sha256: "7c7e41a7ce2f422069fc1107cff7edfa45124652af6184cc09830cf660852722"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -1606,6 +1606,14 @@ Claude or provider proof.
 
 ### `ardur claude-code-hook`
 
+**Upgrading a running hook daemon**
+Pause hook traffic and restart the daemon with the upgraded installation
+before resuming. Both clients can reach an older process that still writes
+the previous nonce format. Verify the journal with `ardur verify` before
+reusing the trace. If verification reports mixed run nonces, preserve the
+old journal and use a fresh passport and trace. Restarting cannot repair
+previous receipts.
+
 Implements the Claude Code hook executable invoked by
 `plugins/claude-code/hooks/`. Not intended for human invocation; called by
 Claude Code with hook-specific stdin payloads (`pre`, `post`, `subagent-start`,
@@ -1768,7 +1776,7 @@ ardur gemini-cli-hook [pre|--phase pre] [--keys-dir DIR]
 ```
 
 If stdin is malformed JSON or parses to a non-object JSON value, the command
-fails closed with exit code `1` and prints a JSON response with `ok: false`,
+fails closed with exit code `2` and prints `block: true`, `ok: false`,
 matching `error` and `condition` fields, a concise `detail`, and
 placeholder-only `next_steps`. The recovery hints point to local commands such
 as `ardur gemini-cli-fixture --project-dir <your-project>` and
@@ -1796,7 +1804,7 @@ schemas or other coverage gaps instead of silently treating insufficient
 evidence as safe success.
 
 If `--keys-dir` is empty or whitespace-only, the command fails closed with exit
-code `1` and prints a JSON response with `ok: false`, matching
+code `2` and prints a JSON response with `block: true`, `ok: false`, matching
 `error`/`error_code`/`condition` values of `path_arg_invalid`, a concise
 `message`, a `detail`, and placeholder-only `next_steps` such as
 `ardur gemini-cli-hook pre --keys-dir <keys-dir>`. The failure path keeps
@@ -1898,6 +1906,8 @@ and print a JSON result.
 ardur codex-app-server-event [--keys-dir DIR]
 ```
 
+Malformed or non-object input returns `block: true` and exit code `2`.
+
 If stdin is a valid JSON object but no active Mission Passport is available,
 the command fails closed with exit code `2` and stdout JSON containing
 `status: "deny"`, `block: true`, matching `condition`/`error` fields set to
@@ -1918,7 +1928,7 @@ unmapped Codex host-event schemas or other coverage gaps instead of treating
 insufficient evidence as safe success.
 
 If `--keys-dir` is empty or whitespace-only, the command fails closed with exit
-code `1` and prints a JSON response with `ok: false`, matching
+code `2` and prints a JSON response with `block: true`, `ok: false`, matching
 `error`/`error_code`/`condition` values of `path_arg_invalid`, a concise
 `message`, a `detail`, and placeholder-only `next_steps` such as
 `ardur codex-app-server-event --keys-dir <keys-dir>`. The failure path keeps

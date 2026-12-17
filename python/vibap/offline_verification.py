@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +27,14 @@ from ._specs import (
 from .attestation import verify_attestation
 from .key_fingerprint import KeyFingerprintError
 from .key_fingerprint import public_key_fingerprint as _public_key_fingerprint
-from .receipt import ReceiptChainError, verify_chain
+from .receipt import (
+    MAX_INPUT_BYTES,
+    MAX_JOURNAL_ENTRIES,
+    MAX_JWS_BYTES,
+    ReceiptChainError,
+    token_failure_reason,
+    verify_chain,
+)
 from .receiver_attestation import (
     ASSURANCE_RECEIVER_ATTESTED,
     ReceiverAttestationError,
@@ -59,10 +67,24 @@ _ANCHOR_BACKEND_CLASSES = {
     BACKEND_LOCAL_SIGNED: ANCHOR_CLASS_SELF_HOSTED_LOG,
     BACKEND_REKOR_V1: ANCHOR_CLASS_PUBLIC_LOG_PROTOCOL,
 }
-MAX_INPUT_BYTES = 64 * 1024 * 1024
-MAX_JOURNAL_ENTRIES = 2048
-MAX_JWS_BYTES = 2 * 1024 * 1024
 REDACTION_MARKER = "[REDACTED]"
+# The telemetry exporter also consumes these labels at a stricter limit.
+_EVENT_LABELS = (
+    "timestamp",
+    "receipt_id",
+    "actor",
+    "verifier_id",
+    "grant_id",
+    "trace_id",
+    "tool",
+    "action_class",
+    "resource_family",
+    "side_effect_class",
+    "sensitivity",
+)
+_REPORT_LABELS = ("step_id", "reason_code", "target", "reason", "content_class")
+LITERAL_PREFIX = "[ardur:literal] "
+SHORTENED_PREFIX = "[ardur:shortened "
 # A hash-linked chain proves that no receipt was removed from its middle or its
 # start, but a journal cut short after any receipt is still a valid chain. Only
 # a signed session seal that names the final receipt can expose that.
@@ -86,7 +108,6 @@ _PRIVATE_KEY_RE = re.compile(
     re.DOTALL,
 )
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-_BIDI_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 
 
 class OfflineVerificationError(ValueError):
@@ -110,7 +131,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     for key, item in pairs:
         if key in value:
             raise OfflineVerificationError(
-                "duplicate_json_key", f"JSON object repeats key {key!r}"
+                "duplicate_json_key", "JSON object keys must be unique"
             )
         value[key] = item
     return value
@@ -201,6 +222,20 @@ def _load_jsonl_journal(text: str, source_sha256: str) -> OfflineInput:
     return OfflineInput("journal", tuple(entries), source_sha256)
 
 
+def _schema_failure(exc: ValidationError) -> str:
+    # Instance values, extra property names and keys of open maps are untrusted.
+    # Only fixed schema fields and array indices belong in diagnostics.
+    path = [
+        str(part) if isinstance(part, int) or part in exc.absolute_schema_path else "*"
+        for part in exc.absolute_path
+    ]
+    if exc.validator == "required":
+        # The missing field belongs to the schema, not the untrusted instance.
+        missing = next(name for name in exc.validator_value if name not in exc.instance)
+        path.append(missing)
+    return f"{'.'.join(path) or 'root'} ({exc.validator})"
+
+
 def _validate_bundle(value: Any) -> tuple[dict[str, Any], ...]:
     if not isinstance(value, dict):
         raise OfflineVerificationError(
@@ -209,11 +244,10 @@ def _validate_bundle(value: Any) -> tuple[dict[str, Any], ...]:
     try:
         Draft202012Validator(offline_verification_bundle_v01_schema()).validate(value)
     except ValidationError as exc:
-        location = ".".join(str(part) for part in exc.absolute_path) or "root"
         raise OfflineVerificationError(
             "bundle_schema_invalid",
-            f"offline bundle schema violation at {location}: {exc.message}",
-        ) from exc
+            f"offline bundle schema violation at {_schema_failure(exc)}",
+        ) from None
     return tuple(copy.deepcopy(value["journal"]))
 
 
@@ -229,11 +263,10 @@ def _validate_report(value: dict[str, Any]) -> dict[str, Any]:
     try:
         Draft202012Validator(offline_verification_report_v01_schema()).validate(value)
     except ValidationError as exc:
-        location = ".".join(str(part) for part in exc.absolute_path) or "root"
         raise OfflineVerificationError(
             "report_schema_invalid",
-            f"offline verification report schema violation at {location}: {exc.message}",
-        ) from exc
+            f"offline verification report schema violation at {_schema_failure(exc)}",
+        ) from None
     return value
 
 
@@ -268,7 +301,7 @@ def load_offline_input(path: str | Path) -> OfflineInput:
             ):
                 raise OfflineVerificationError(
                     "unsupported_bundle_schema",
-                    f"unsupported offline bundle schema {value.get('schema_version')!r}",
+                    "unsupported offline bundle schema_version",
                 )
     return _load_jsonl_journal(text, source_sha256)
 
@@ -334,6 +367,97 @@ def _redact_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _redact_value(item) for key, item in value.items()}
     return value
+
+
+def shortened_label(original: str, *, redacted: bool = False) -> str:
+    """Commit to the complete UTF-8 value unless that enables credential guessing."""
+    digest = (
+        "omitted-redacted"
+        if redacted
+        else hashlib.sha256(original.encode("utf-8")).hexdigest()
+    )
+    return f"{SHORTENED_PREFIX}chars={len(original)} sha256={digest}]"
+
+
+# Unicode 17 DerivedCoreProperties, Default_Ignorable_Code_Point. Use only
+# for marker recognition, so variation selectors survive in the actual label.
+_DEFAULT_IGNORABLE = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f"
+    r"\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f"
+    r"\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    r"\U000e0000-\U000e0fff]"
+)
+
+
+def _report_label(original: str, displayed: str, limit: int) -> str:
+    """Bound a display field after redaction, reserving markers at every sink."""
+    # A leading control or bidi override can disappear at the CLI/HTML sink.
+    prefix = displayed if displayed.isascii() else _DEFAULT_IGNORABLE.sub("", displayed)
+    literal = LITERAL_PREFIX if _display(prefix).startswith("[ardur:") else ""
+    if len(original) <= limit and len(literal) + len(displayed) <= limit:
+        return literal + displayed
+    return shortened_label(
+        original, redacted=displayed != original or REDACTION_MARKER in displayed
+    )
+
+
+def _project_measurements(
+    values: dict[str, Any], aliases: dict[str, str]
+) -> dict[str, Any]:
+    """Reserve a report-local namespace so distinct buckets never collapse."""
+    result = {}
+    for key, value in values.items():
+        if key.startswith("ardur:field:") or not re.fullmatch(
+            r"[A-Za-z0-9._:-]{1,64}", key
+        ):
+            key = aliases.setdefault(key, f"ardur:field:{len(aliases)}")
+        result[key] = value
+    return result
+
+
+def _project_entry(
+    entry: dict[str, Any], aliases: dict[str, str], *, redact: bool
+) -> dict[str, Any]:
+    """Bound only display values, after all checks on the original evidence."""
+    item = _redact_value(entry) if redact else copy.deepcopy(entry)
+
+    def labels(
+        raw: dict[str, Any],
+        shown: dict[str, Any],
+        names: tuple[str, ...],
+        limit: int = 4096,
+    ) -> None:
+        for name in names:
+            value = raw.get(name)
+            if isinstance(value, str):
+                shown[name] = (
+                    _report_label(value, shown[name], limit) if value else None
+                )
+
+    labels(entry, item, _EVENT_LABELS, 2048)
+    labels(entry, item, _REPORT_LABELS)
+    labels(entry["invocation_digest"], item["invocation_digest"], ("value",))
+    for raw, shown in zip(
+        entry["policy_outcomes"], item["policy_outcomes"], strict=True
+    ):
+        labels(raw, shown, ("backend", "decision"), 2048)
+        labels(raw, shown, ("reason",))
+        labels(raw, shown, ("rule_id",), 256)
+    for section, fields in (
+        ("transparency", ("anchor_id", "log_id")),
+        ("receiver", ("assurance_tier", "attestation_id", "receiver_id")),
+    ):
+        labels(entry["evidence"][section], item["evidence"][section], fields)
+    authority = item["authority"]
+    authority["why"] = [
+        _report_label(raw, shown, 512)
+        for raw, shown in zip(entry["authority"]["why"], authority["why"], strict=True)
+    ]
+    authority["budget_remaining"] = _project_measurements(
+        authority["budget_remaining"], aliases
+    )
+    item["cost_outcomes"] = _project_measurements(item["cost_outcomes"], aliases)
+    return item
 
 
 def _verdict_label(verdict: str) -> str:
@@ -700,8 +824,9 @@ def _verify_session_seal(
         )
     except jwt.PyJWTError as exc:
         raise OfflineVerificationError(
-            "session_seal_invalid", f"the session seal failed verification: {exc}"
-        ) from exc
+            "session_seal_invalid",
+            f"the session seal failed verification: {token_failure_reason(exc)}",
+        ) from None
     head = seal_claims.get("receipt_chain_head")
     if not isinstance(head, Mapping):
         raise OfflineVerificationError(
@@ -727,6 +852,45 @@ def _verify_session_seal(
             index=len(tokens) - 1,
         )
     return {"checked": True, "chain_head_matches": True}
+
+
+def _sidecar_failure(exc: Exception) -> str:
+    # Some verifier errors carry paths, signed values or parser diagnostics.
+    # Emit only our fixed labels, never the remainder of an exception message.
+    message = str(exc)
+    for label in (
+        "inclusion proof does not match the signed checkpoint",
+        "checkpoint signature is invalid",
+        "anchor id does not match the exact receipt JWT",
+        "anchor log index disagrees with the inclusion proof",
+        "log integrated the receipt before its claimed issuance time",
+        "receipt exceeded the maximum registration delay",
+        "receipt is not anchored",
+        "unsupported anchored backend",
+        "transparency-log signature is invalid",
+        "local transparency entry does not bind the anchor subject",
+        "receiver statement signature verification failed",
+        "receiver statement header is malformed",
+        "receiver statement key id does not match the envelope",
+        "receiver statement identity does not match the envelope",
+        "receiver statement does not bind the exact receipt JWT",
+        "receiver statement falls outside the receipt attestation window",
+        "receiver statement was issued after the receipt validity window",
+        "receiver authority summary does not match the receipt",
+        "receiver attestation_id does not match the signed statement",
+    ):
+        if message.startswith(label):
+            return label
+    for prefix in (
+        "inclusion proof",
+        "checkpoint",
+        "Rekor",
+        "receiver statement",
+        "receipt_subject",
+    ):
+        if message.startswith(prefix):
+            return f"invalid {prefix}"
+    return "invalid evidence structure or binding"
 
 
 def verify_offline_input(
@@ -801,8 +965,12 @@ def verify_offline_input(
             iat_future_skew_s=None,
             iat_past_skew_s=None,
         )
-    except (ReceiptChainError, TypeError, ValueError) as exc:
-        raise OfflineVerificationError("receipt_chain_invalid", str(exc)) from exc
+    except ReceiptChainError as exc:
+        raise OfflineVerificationError("receipt_chain_invalid", str(exc)) from None
+    except (TypeError, ValueError):
+        raise OfflineVerificationError(
+            "receipt_chain_invalid", "invalid receipt chain"
+        ) from None
     _validate_claim_sequence(claims)
     session_seal_report = (
         _verify_session_seal(
@@ -847,9 +1015,9 @@ def verify_offline_input(
             except (AnchorVerificationError, TypeError, ValueError) as exc:
                 raise OfflineVerificationError(
                     "anchor_verification_failed",
-                    f"anchor failed at index {index}: {exc}",
+                    f"anchor verification failed at index {index}: {_sidecar_failure(exc)}",
                     index=index,
-                ) from exc
+                ) from None
             try:
                 receiver_report = verify_receiver_envelope(
                     receiver,
@@ -861,9 +1029,9 @@ def verify_offline_input(
             except (ReceiverAttestationError, TypeError, ValueError) as exc:
                 raise OfflineVerificationError(
                     "receiver_verification_failed",
-                    f"receiver attestation failed at index {index}: {exc}",
+                    f"receiver attestation failed at index {index}: {_sidecar_failure(exc)}",
                     index=index,
-                ) from exc
+                ) from None
             assurance_tier = receiver_report.get("assurance_tier")
             if (
                 item["verdict"] == "compliant"
@@ -1021,7 +1189,15 @@ def verify_offline_input(
         ],
         "verified_at": verified_at,
     }
-    return _validate_report(_redact_value(report) if redact else report)
+    aliases: dict[str, str] = {}
+    report["timeline"] = [
+        _project_entry(item, aliases, redact=redact) for item in timeline
+    ]
+    if aliases:
+        report["limitations"].append(
+            "ardur:field: names are report-local aliases for budget or cost keys"
+        )
+    return _validate_report(report)
 
 
 def verify_offline_path(
@@ -1035,7 +1211,8 @@ def verify_offline_path(
 
 def _display(value: Any) -> str:
     rendered = _CONTROL_RE.sub(" ", str(value))
-    rendered = _BIDI_CONTROL_RE.sub("", rendered)
+    if not rendered.isascii():
+        rendered = "".join(c for c in rendered if unicodedata.category(c) != "Cf")
     return " ".join(rendered.split())
 
 

@@ -1203,16 +1203,16 @@ def _check_resource_scope(
             return True, None
         try:
             resolved_candidate = _canonical_local_path(candidate)
-        except (OSError, ValueError) as exc:
-            return False, f"canonical path resolution failed: {exc}"
+        except (OSError, ValueError):
+            return False, "canonical path resolution failed"
 
         for _pattern, (root, includes_descendants) in matched_local_patterns:
             resolved_root = resolved_scope_roots.get(root)
             if resolved_root is None:
                 try:
                     resolved_root = _canonical_local_path(root)
-                except (OSError, ValueError) as exc:
-                    return False, f"scope root resolution failed: {exc}"
+                except (OSError, ValueError):
+                    return False, "scope root resolution failed"
                 resolved_scope_roots[root] = resolved_root
             if resolved_candidate == resolved_root:
                 return True, None
@@ -1222,8 +1222,20 @@ def _check_resource_scope(
                 return True, None
         return False, "resolves outside resource_scope after canonical path checking"
 
-    def _preview(s: str) -> str:
-        return s if len(s) <= 120 else s[:117] + "..."
+    def _preview(value: str) -> str:
+        # Redact before clipping so a cut through a credential cannot
+        # leave a fragment that the report redactor no longer recognizes.
+        from .offline_verification import redact_text
+
+        text = redact_text(value)
+        text = text if len(text) <= 120 else text[:117] + "..."
+        return "".join(c if c.isprintable() else "?" for c in text)
+
+    def _scope_denial(token: str, detail: str) -> tuple[bool, str]:
+        shown = [_preview(pattern) for pattern in patterns[:3]]
+        omitted = len(patterns) - len(shown)
+        suffix = f" (+{omitted} more)" if omitted else ""
+        return False, f"resource '{_preview(token)}' {detail} {shown}{suffix}"
 
     # cwd anchor: when a candidate is relative and cwd is declared, we
     # resolve candidate-relative-to-cwd before the fallback coercions. The
@@ -1262,7 +1274,9 @@ def _check_resource_scope(
                 )
             normalized, error_reason = _sanitize_value(token)
             if error_reason is not None:
-                return False, (f"resource '{_preview(token)}' rejected: {error_reason}")
+                return _scope_denial(
+                    token, f"rejected: {error_reason}. Allowed resource_scope"
+                )
 
             token_is_absolute = (
                 normalized.startswith("/")
@@ -1323,14 +1337,12 @@ def _check_resource_scope(
                         matched_candidate = coerced
 
             if matched_candidate is None:
-                return False, (
-                    f"resource '{_preview(token)}' is outside resource_scope {patterns}"
-                )
+                return _scope_denial(token, "is outside resource_scope")
 
             resolved_ok, resolved_reason = _resolved_local_match(matched_candidate)
             if not resolved_ok:
-                return False, (
-                    f"resource '{_preview(token)}' rejected: {resolved_reason}"
+                return _scope_denial(
+                    token, f"rejected: {resolved_reason}. Allowed resource_scope"
                 )
 
     if exhausted["v"]:
@@ -1727,6 +1739,10 @@ class PassportStateUnavailableError(RuntimeError):
         self.error_code = error_code
 
 
+class _ReceiptRefused(PermissionError):
+    """The proposed decision could not be represented by a journal receipt."""
+
+
 class _MissionPolicyResolutionError(RuntimeError):
     def __init__(
         self, decision: Decision, reason: str, denial_reason: DenialReason
@@ -1865,7 +1881,7 @@ class GovernanceSession:
                     backend = get_backend(backend_name)
                 except KeyError:
                     policy_decision = PolicyDecision(
-                        backend=backend_name,
+                        backend=backend_name or "unknown",
                         label=policy_label,
                         decision="Deny",
                         reasons=(f"unknown policy backend: {backend_name}",),
@@ -2452,6 +2468,10 @@ class GovernanceProxy:
         last.reason = new_reason
         last.denial_reason = new_denial_reason
         session.tool_call_count -= 1
+        counts = session.tool_call_count_by_class
+        counts[last.side_effect_class] -= 1
+        if not counts[last.side_effect_class]:
+            del counts[last.side_effect_class]
 
     def _synthetic_policy_event(
         self,
@@ -2844,7 +2864,7 @@ class GovernanceProxy:
         # runtime level — but moving this import out of module scope removes
         # the static topology cycle that the linter flags. Cost is one
         # ``sys.modules`` cache lookup per call to this method.
-        from .receipt import build_receipt, sign_receipt
+        from .receipt import build_receipt, sign_journal_receipt
 
         signed_policy_decisions = self._signed_policy_decisions(
             event, decision, audit_reason
@@ -2883,7 +2903,7 @@ class GovernanceProxy:
             reason=audit_reason,
             budget_remaining=budget_remaining,
         )
-        signed_jwt = sign_receipt(receipt, self.receipt_private_key)
+        signed_jwt = sign_journal_receipt(receipt, self.receipt_private_key)
         session.last_receipt_id = receipt.receipt_id
         session.last_receipt_full_hash = hashlib.sha256(
             signed_jwt.encode("ascii")
@@ -4161,7 +4181,9 @@ class GovernanceProxy:
         tool_name: str,
         arguments: dict[str, Any],
         policy_claims: dict[str, Any],
-    ) -> tuple[Decision, str, PolicyEvent]:
+        risk: _RiskPreflight,
+        spend: SpendReservationResult | None,
+    ) -> tuple[Decision, str, PolicyEvent, dict[str, Any] | None]:
         ts = time.time()
         approval_policy = policy_claims.get("approval_policy")
         need_rate = (
@@ -4191,7 +4213,7 @@ class GovernanceProxy:
                     DenialReason.TELEMETRY_MISSING,
                     verifier_id=self.verifier_id,
                 )
-                return decision, reason, target.events[-1]
+                return decision, reason, target.events[-1], None
             operator_id = self._approval_operator_id(policy_claims, arguments)
             if operator_id is None:
                 decision, reason = (
@@ -4207,7 +4229,7 @@ class GovernanceProxy:
                     DenialReason.APPROVAL_OPERATOR_UNAVAILABLE,
                     verifier_id=self.verifier_id,
                 )
-                return decision, reason, target.events[-1]
+                return decision, reason, target.events[-1], None
             if not tracker.check(operator_id, ts):
                 decision, reason = (
                     Decision.INSUFFICIENT_EVIDENCE,
@@ -4222,7 +4244,7 @@ class GovernanceProxy:
                     DenialReason.APPROVAL_FATIGUE_THRESHOLD,
                     verifier_id=self.verifier_id,
                 )
-                return decision, reason, target.events[-1]
+                return decision, reason, target.events[-1], None
 
         decision, reason, event = target.check_and_record(
             tool_name,
@@ -4230,20 +4252,38 @@ class GovernanceProxy:
             policy_claims=policy_claims,
             verifier_id=self.verifier_id,
         )
-        if decision == Decision.PERMIT:
-            decision, reason = self._apply_memory_post_permit(
-                target,
-                tool_name,
-                arguments,
+        if decision != Decision.PERMIT:
+            return decision, reason, event, None
+
+        # Sign before a memory write or approval charge. Stage the chain head
+        # until memory policy confirms the call, which can still downgrade it.
+        event.measurements = copy.deepcopy(risk.measurements)
+        event.risk_budget_remaining = dict(risk.remaining)
+        if spend is not None:
+            event.budget_delta = self._spend_reservation_delta(spend)
+        staged = copy.copy(target)
+        try:
+            entry = self._build_receipt_log_entry(
+                staged, event, decision, reason, policy_claims
             )
-            event = target.events[-1]
-        if (
-            decision == Decision.PERMIT
-            and tracker is not None
-            and operator_id is not None
-        ):
+        except ValueError as exc:
+            self._downgrade_last_permit(
+                target, Decision.DENY, "receipt_refused", DenialReason.POLICY_DENIED
+            )
+            event.budget_delta = None
+            event.risk_budget_remaining = {}
+            self._persist_session(target)
+            raise _ReceiptRefused("receipt_refused") from exc
+
+        decision, reason = self._apply_memory_post_permit(target, tool_name, arguments)
+        if decision != Decision.PERMIT:
+            event.budget_delta = None
+            return decision, reason, event, None
+        if tracker is not None and operator_id is not None:
             tracker.record_approval(operator_id, ts)
-        return decision, reason, event
+        target.last_receipt_id = staged.last_receipt_id
+        target.last_receipt_full_hash = staged.last_receipt_full_hash
+        return decision, reason, event, entry
 
     def evaluate_tool_call(
         self,
@@ -4275,6 +4315,8 @@ class GovernanceProxy:
                 )
             except BaseException as compensation_exc:
                 raise compensation_exc from exc
+            if isinstance(exc, _ReceiptRefused):
+                return Decision.DENY, "receipt_refused"
             raise
 
     def _evaluate_tool_call(
@@ -4465,13 +4507,15 @@ class GovernanceProxy:
                                         )
                                         event = target.events[-1]
                                     else:
-                                        decision, reason, event = (
-                                            self._evaluate_ordinary_tool_policy(
-                                                target,
-                                                tool_name,
-                                                arguments_snapshot,
-                                                policy_claims,
-                                            )
+                                        (
+                                            decision, reason, event, receipt_entry,
+                                        ) = self._evaluate_ordinary_tool_policy(
+                                            target,
+                                            tool_name,
+                                            arguments_snapshot,
+                                            policy_claims,
+                                            risk_preflight,
+                                            spend_reservation,
                                         )
                             if decision != Decision.PERMIT:
                                 released, spend_close = (
@@ -4501,14 +4545,17 @@ class GovernanceProxy:
                                 )
                         event.measurements = copy.deepcopy(risk_preflight.measurements)
                         event.risk_budget_remaining = dict(risk_preflight.remaining)
+                if receipt_entry is None:
+                    try:
+                        receipt_entry = self._build_receipt_log_entry(
+                            target, event, decision, reason, receipt_policy_claims
+                        )
+                    except ValueError as exc:
+                        # Leave a released risk reservation in the outbox for
+                        # its own lifecycle receipt, never an incomplete link.
+                        event.risk_lifecycle_id = None
                         self._persist_session(target)
-                receipt_entry = self._build_receipt_log_entry(
-                    target,
-                    event,
-                    decision,
-                    reason,
-                    receipt_policy_claims,
-                )
+                        raise _ReceiptRefused("receipt_refused") from exc
                 if event.risk_lifecycle_id is not None:
                     event.risk_receipt_entry = copy.deepcopy(receipt_entry)
                 self._persist_session(target)
@@ -6252,7 +6299,6 @@ class GovernanceProxy:
                     raise PermissionError(
                         "child delegation would over-reserve parent budget"
                     )
-                parent_session.delegated_budget_reserved = reservation.reserved_total
                 child_record = {
                     "delegation_request_id": request_id,
                     "delegation_request": request_metadata,
@@ -6279,12 +6325,6 @@ class GovernanceProxy:
                     "parent_calls_remaining_at_delegation": reservation.remaining_before,
                     "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 }
-                parent_session.delegated_children = [
-                    child
-                    for child in parent_session.delegated_children
-                    if child.get("delegation_request_id") != request_id
-                ]
-                parent_session.delegated_children.append(child_record)
                 parent_calls_remaining = reservation.remaining_before
                 timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 audit_reason = (
@@ -6343,14 +6383,28 @@ class GovernanceProxy:
                         "idempotent": reservation.idempotent,
                     },
                 )
+                try:
+                    receipt_entry = self._build_receipt_log_entry(
+                        parent_session,
+                        event,
+                        Decision.PERMIT,
+                        audit_reason,
+                        parent_session.passport_claims,
+                    )
+                except ValueError as exc:
+                    if not reservation.idempotent:
+                        self.lineage_budget_ledger.reject(
+                            parent_jti=parent_jti, request_id=request_id
+                        )
+                    raise _ReceiptRefused("receipt_refused") from exc
+                parent_session.delegated_budget_reserved = reservation.reserved_total
+                parent_session.delegated_children = [
+                    child
+                    for child in parent_session.delegated_children
+                    if child.get("delegation_request_id") != request_id
+                ]
+                parent_session.delegated_children.append(child_record)
                 parent_session.events.append(event)
-                receipt_entry = self._build_receipt_log_entry(
-                    parent_session,
-                    event,
-                    Decision.PERMIT,
-                    audit_reason,
-                    parent_session.passport_claims,
-                )
                 self._persist_session(parent_session)
                 self._log_receipt(receipt_entry)
         self._log(
@@ -7477,6 +7531,8 @@ def serve_proxy(
                                 delegation_request_id=delegation_request_id,
                             )
                         )
+                    except _ReceiptRefused:
+                        self._send_json(403, {"decision": "DENY", "error": "receipt_refused"})
                     except LineageBudgetConflictError as exc:
                         # Controlled string (not a path/secret leak), but log
                         # full detail for operator triage parity with the
@@ -7485,7 +7541,7 @@ def serve_proxy(
                             "LineageBudgetConflictError in /delegate",
                             exc_info=exc,
                         )
-                        self._send_json(409, {"error": str(exc)})
+                        self._send_json(409, {"decision": "DENY", "error": str(exc)})
                     except ValueError:
                         parent_jti = str(
                             verify_passport(parent_token, proxy.public_key)["jti"]

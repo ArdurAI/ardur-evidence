@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import jwt
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
@@ -75,6 +76,7 @@ def _fixture(
     delta_remaining_after: tuple[int | None, ...] = (None, 8, 7),
     bad_parent_at: int | None = None,
     reuse_receipt_as_log_key: bool = False,
+    origin: str = "fixture.ardur.dev/offline",
 ) -> dict[str, Any]:
     receipt_key = ec.generate_private_key(ec.SECP256R1())
     receiver_key = ec.generate_private_key(ec.SECP256R1())
@@ -86,7 +88,7 @@ def _fixture(
     log = LocalSignedLogBackend(
         tmp_path / "transparency.jsonl",
         log_key,
-        origin="fixture.ardur.dev/offline",
+        origin=origin,
         clock=lambda: timestamps[-1] + 30,
     )
     shim = ReceiverAttestationShim(
@@ -700,6 +702,9 @@ def test_failed_inclusion_proof_is_specific(tmp_path: Path) -> None:
     with pytest.raises(OfflineVerificationError) as caught:
         _verify(fixture)
     assert caught.value.code == "anchor_verification_failed"
+    assert str(caught.value).endswith(
+        ": inclusion proof does not match the signed checkpoint"
+    )
     assert caught.value.index == 1
 
 
@@ -728,6 +733,9 @@ def test_receiver_signature_failure_is_specific(tmp_path: Path) -> None:
     with pytest.raises(OfflineVerificationError) as caught:
         _verify(fixture)
     assert caught.value.code == "receiver_verification_failed"
+    assert str(caught.value).endswith(
+        ": receiver statement signature verification failed"
+    )
     assert caught.value.index == 2
 
 
@@ -1280,6 +1288,42 @@ def test_anchor_class_covers_every_backend_the_verifier_accepts() -> None:
     assert offline._ANCHOR_BACKEND_CLASSES[BACKEND_REKOR_V1] == "public-log-protocol"
 
 
+def test_receipt_error_names_rule_without_echoing_claim() -> None:
+    from vibap.receipt import _require_enum
+
+    with pytest.raises(jwt.InvalidTokenError) as caught:
+        _require_enum({"action_class": "private-value"}, "action_class", {"read"})
+    assert "private-value" not in str(caught.value)
+    assert "action_class" in str(caught.value) and "enum" in str(caught.value)
+
+
+def test_report_error_names_rule_without_echoing_target() -> None:
+    fixture_dir, keys = _committed_report_inputs()
+    report = offline.verify_offline_path(
+        fixture_dir / "offline-verification-v0.1.json", **keys
+    )
+    report["timeline"][0]["target"] = "private-command" * 400
+    with pytest.raises(OfflineVerificationError) as caught:
+        offline._validate_report(report)
+    message = str(caught.value)
+    assert "private-command" not in message
+    assert "timeline.0.target" in message and "maxLength" in message
+    del report["timeline"][0]["target"]
+    with pytest.raises(OfflineVerificationError) as caught:
+        offline._validate_report(report)
+    assert "timeline.0.target (required)" in str(caught.value)
+
+
+def test_bundle_error_names_rule_without_echoing_receipt(tmp_path: Path) -> None:
+    bundle = _fixture(tmp_path)["bundle"]
+    bundle["journal"][0]["receipt_jwt"] = "private-receipt"
+    with pytest.raises(OfflineVerificationError) as caught:
+        offline._validate_bundle(bundle)
+    message = str(caught.value)
+    assert "private-receipt" not in message
+    assert "journal.0.receipt_jwt" in message and "pattern" in message
+
+
 def test_report_schema_is_closed_against_an_unexpected_field() -> None:
     fixture_dir, keys = _committed_report_inputs()
     report = offline.verify_offline_path(
@@ -1333,6 +1377,12 @@ def test_public_and_embedded_report_schemas_are_identical() -> None:
         ).read_text(encoding="utf-8")
     )
     assert public == embedded
+    properties = public["properties"]
+    assert properties["timeline"]["maxItems"] == offline.MAX_JOURNAL_ENTRIES
+    summary = properties["summary"]["properties"]
+    assert (
+        summary["authority_narrowing_steps"]["maxItems"] == offline.MAX_JOURNAL_ENTRIES
+    )
 
 
 def test_public_and_embedded_schemas_are_identical() -> None:
@@ -1348,6 +1398,7 @@ def test_public_and_embedded_schemas_are_identical() -> None:
         ).read_text(encoding="utf-8")
     )
     assert public == embedded
+    assert public["properties"]["journal"]["maxItems"] == offline.MAX_JOURNAL_ENTRIES
 
 
 # --- --output validation (empty / whitespace / existing-file / symlink) ---
@@ -1620,3 +1671,158 @@ def test_module_main_oserror_does_not_leak_path(tmp_path: Path) -> None:
     assert "Errno" not in combined
     assert str(tmp_path) not in combined
     assert str(bad_output) not in combined
+
+
+@pytest.mark.parametrize("case", ["labels", "empty", "budget", "keys", "redaction"])
+def test_signed_projection_limits(tmp_path, case):
+    from vibap.receipt import RFC8785JSONEncoder
+
+    fixture = _fixture(tmp_path)
+    key = fixture["receipt_key"]
+    tokens = []
+    for index, row in enumerate(fixture["bundle"]["journal"]):
+        claims = jwt.decode(
+            row["receipt_jwt"],
+            key.public_key(),
+            algorithms=["ES256"],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+        long = "x" * 5000
+        if case == "labels":
+            for name in (
+                "receipt_id",
+                "step_id",
+                "actor",
+                "grant_id",
+                "resource_family",
+            ):
+                claims[name] += long
+            claims["verifier_id"] = claims["iss"] = claims["trace_id"] = long
+            claims["invocation_digest"]["value"] = long
+            claims["policy_decisions"][0].update(
+                backend=long, decision=long, reason=long
+            )
+            if index == 1:
+                claims["internal_denial_code"] = long
+        elif case == "empty":
+            claims["policy_decisions"][0]["reason"] = ""
+        elif case == "budget":
+            claims["budget_remaining"] = {f"bucket_{i}": 10 - index for i in range(100)}
+        elif case == "keys":
+            claims["budget_remaining"] = {long: 4, long + "y": 3}
+            claims["measurements"] = {"cost_" + long: 1, "usd space": 3}
+        else:
+            claims["reason"] = claims["policy_decisions"][0]["reason"] = (
+                "password=a " * 372
+            )
+        if tokens:
+            parent = hashlib.sha256(tokens[-1].encode()).hexdigest()
+            claims.update(parent_receipt_hash=parent, parent_receipt_id=parent[:16])
+        tokens.append(
+            jwt.encode(claims, key, algorithm="ES256", json_encoder=RFC8785JSONEncoder)
+        )
+    path = tmp_path / "signed.jsonl"
+    path.write_text("\n".join(tokens) + "\n")
+    report = offline.verify_offline_path(
+        path,
+        receipt_public_key=key.public_key(),
+        chain_only=True,
+        include_correlation_fields=True,
+    )
+    item = report["timeline"][1]
+    if case == "keys":
+        assert sorted(item["authority"]["budget_remaining"].values()) == [3, 4]
+        assert sorted(item["cost_outcomes"].values()) == [1, 3]
+    elif case == "budget":
+        assert item["authority"]["narrowing_proven"]
+    elif case == "redaction":
+        assert (
+            "omitted-redacted" in item["reason"] == item["policy_outcomes"][0]["reason"]
+        )
+    elif case == "empty":
+        assert item["policy_outcomes"][0]["reason"] is None
+    else:
+        assert long not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    ["expired", "invalid signature", "key ID mismatch", "missing required claim"],
+)
+def test_chain_failure_cause(tmp_path, cause):
+    from vibap.receipt import ReceiptChainError, verify_chain
+
+    fixture = _fixture(tmp_path)
+    key = fixture["receipt_key"]
+    claims = {"private-detail": "never-echo"}
+    headers = {}
+    if cause != "missing required claim":
+        claims = jwt.decode(
+            fixture["bundle"]["journal"][0]["receipt_jwt"],
+            key.public_key(),
+            algorithms=["ES256"],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+        claims["exp"] = 1 if cause == "expired" else 4102444800
+        claims["reason"] = "never-echo"
+    if cause == "key ID mismatch":
+        headers["kid"] = "never-echo"
+    signer = fixture["receiver_key"] if cause == "invalid signature" else key
+    token = jwt.encode(claims, signer, algorithm="ES256", headers=headers)
+    with pytest.raises(ReceiptChainError) as caught:
+        verify_chain([token], key.public_key())
+    assert str(caught.value) == f"receipt signature/schema invalid at index 0: {cause}"
+
+
+@pytest.mark.parametrize(
+    "cause", ["invalid signature", "missing required claim", "key ID mismatch"]
+)
+def test_chain_cli_prints_only_fixed_cause(tmp_path, capsys, cause):
+    fixture = _fixture(tmp_path)
+    key = fixture["receipt_key"]
+    keys = _write_public_keys(fixture, tmp_path)
+    claims = {"private-detail": "never-echo"}
+    if cause != "missing required claim":
+        claims = jwt.decode(
+            fixture["bundle"]["journal"][0]["receipt_jwt"],
+            key.public_key(),
+            algorithms=["ES256"],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+        claims["reason"] = "never-echo"
+    signer = fixture["receiver_key"] if cause == "invalid signature" else key
+    token = jwt.encode(claims, signer, algorithm="ES256", headers={"kid": "never-echo"})
+    path = tmp_path / "journal.jsonl"
+    path.write_text(token + "\n")
+    assert (
+        cli_main(
+            [
+                "verify",
+                str(path),
+                "--chain-only",
+                "--json",
+                "--receipt-public-key",
+                str(keys["receipt"]),
+            ]
+        )
+        != 0
+    )
+    captured = capsys.readouterr()
+    assert cause in json.loads(captured.out)["message"]
+    assert all(
+        x not in captured.out + captured.err
+        for x in ("private-detail", "never-echo", token, "Traceback")
+    )
+
+
+def test_long_verified_log_reference(tmp_path):
+    origin = "log-" + "a" * 5000
+    fixture = _fixture(tmp_path, origin=origin)
+    report = _verify(fixture)
+    digest = hashlib.sha256(origin.encode()).hexdigest()
+    assert report["summary"]["anchored_count"] == 3
+    assert report["summary"]["receiver_attested_count"] == 2
+    for entry in report["timeline"]:
+        assert entry["evidence"]["transparency"]["log_id"] == (
+            f"[ardur:shortened chars={len(origin)} sha256={digest}]"
+        )

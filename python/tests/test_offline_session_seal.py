@@ -215,6 +215,7 @@ def test_seal_signed_by_another_key_is_rejected(
             session_seal=_seal(other, chain[-1]),
         )
     assert caught.value.code == "session_seal_invalid"
+    assert str(caught.value).endswith(": invalid signature")
 
 
 def test_old_expired_seal_still_verifies_for_archival_replay(
@@ -237,6 +238,7 @@ def test_old_expired_seal_still_verifies_for_archival_replay(
     with pytest.raises(offline.OfflineVerificationError) as caught:
         _verify(journal, key, session_seal=old_seal, verify_expiry=True)
     assert caught.value.code == "session_seal_invalid"
+    assert str(caught.value).endswith(": expired")
 
 
 def test_real_proxy_session_journal_and_seal_verify_together(

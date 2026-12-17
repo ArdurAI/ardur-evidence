@@ -410,10 +410,11 @@ def test_gemini_hook_cli_returns_structured_input_error_next_steps(
         timeout=20,
     )
 
-    assert completed.returncode == 1
+    assert completed.returncode == 2
     assert completed.stderr == ""
     output = json.loads(completed.stdout)
     output_text = json.dumps(output, sort_keys=True)
+    assert output["block"] is True
     assert output["ok"] is False
     assert output["error"] == condition
     assert output["condition"] == condition
@@ -644,7 +645,7 @@ def test_gemini_hook_rejects_oversize_stdin(monkeypatch, capsys):
     rc = hook_module.main(["pre"])
 
     captured = capsys.readouterr()
-    assert rc == 1
+    assert rc == 2
     output = json.loads(captured.out)
     assert output["ok"] is False
     assert output["condition"] == "gemini_cli_hook_input_oversize"

@@ -51,6 +51,10 @@ RECEIPT_KIND_ACTION = "action"
 DEFAULT_RECEIPT_TTL_S = 300
 DEFAULT_EVIDENCE_LEVEL = "self_signed"
 DEFAULT_REPLAY_CACHE_MAX_ENTRIES = 4096
+MAX_JWS_BYTES = 2 * 1024 * 1024
+MAX_JOURNAL_ENTRIES = 8192
+MAX_INPUT_BYTES = 64 * 1024 * 1024
+MAX_POLICY_OUTCOMES = 1024
 
 # Round 3 (2026-04-28) lifted the bounded-iat-skew implementation into
 # :func:`vibap.passport.assert_iat_in_window` so AAT/MD/passport/status-list
@@ -223,8 +227,12 @@ def _digest_object(scope: str, payload: dict[str, Any]) -> dict[str, str]:
     }
 
 
+class _ReceiptSchemaError(jwt.InvalidTokenError):
+    """A field and rule safe to include in a chain diagnostic."""
+
+
 def _schema_violation(message: str) -> NoReturn:
-    raise jwt.InvalidTokenError(f"receipt schema violation: {message}")
+    raise _ReceiptSchemaError(f"receipt schema violation: {message}")
 
 
 def _require_string(claims: dict[str, Any], key: str, *, non_empty: bool = True) -> str:
@@ -239,7 +247,7 @@ def _require_string(claims: dict[str, Any], key: str, *, non_empty: bool = True)
 def _require_enum(claims: dict[str, Any], key: str, allowed: set[str]) -> str:
     value = _require_string(claims, key)
     if value not in allowed:
-        _schema_violation(f"{key} has invalid value {value!r}")
+        _schema_violation(f"{key} has invalid value (enum)")
     return value
 
 
@@ -416,10 +424,10 @@ def _validate_receipt_claim_schema(claims: dict[str, Any]) -> None:
         if claims.get("receipt_kind") != RECEIPT_KIND_ACTION:
             _schema_violation(f"receipt_kind must be {RECEIPT_KIND_ACTION!r}")
     else:
-        _schema_violation(f"unsupported schema_version {schema_version!r}")
+        _schema_violation("unsupported schema_version")
     extra = set(claims) - allowed_claims
     if extra:
-        _schema_violation(f"unknown claims: {', '.join(sorted(extra))}")
+        _schema_violation("receipt contains unknown claims")
     for key in (
         "receipt_id",
         "grant_id",
@@ -895,6 +903,27 @@ def sign_receipt(
     )
 
 
+def check_receipt_size(token: str) -> None:
+    # Compact JWS is ASCII even when the signed input was multibyte.
+    if not token.isascii() or len(token) > MAX_JWS_BYTES:
+        raise ValueError("signed receipt exceeds the verification limit")
+
+
+def sign_journal_receipt(
+    receipt: ExecutionReceipt, private_key: ec.EllipticCurvePrivateKey
+) -> str:
+    """Reject unreportable entries before advancing any journal or session head."""
+    if len(receipt.policy_decisions) > MAX_POLICY_OUTCOMES:
+        raise ValueError("receipt exceeds the policy outcome limit")
+    try:
+        _validate_receipt_claim_schema(receipt.to_dict())
+    except _ReceiptSchemaError as exc:
+        raise ValueError(str(exc)) from None
+    token = sign_receipt(receipt, private_key)
+    check_receipt_size(token)
+    return token
+
+
 def _assert_key_id_binds_verifying_key(
     jwt_str: str, public_key: ec.EllipticCurvePublicKey
 ) -> None:
@@ -940,8 +969,8 @@ def _validate_canonical_payload(jwt_str: str, claims: dict[str, Any]) -> None:
         padding = "=" * (-len(encoded_payload) % 4)
         payload_bytes = base64.urlsafe_b64decode(encoded_payload + padding)
         expected = canonical_json_bytes(claims)
-    except (IndexError, ValueError, TypeError) as exc:
-        _schema_violation(f"canonical payload could not be evaluated: {exc}")
+    except (IndexError, ValueError, TypeError):
+        _schema_violation("JWS payload must be RFC 8785 canonicalizable")
     if payload_bytes != expected:
         _schema_violation("JWS payload is not RFC 8785 canonical JSON")
 
@@ -1112,6 +1141,25 @@ def verify_receipt(
     return claims
 
 
+def token_failure_reason(exc: jwt.PyJWTError) -> str:
+    """Exclude parser messages, untrusted claim names and header values."""
+    if isinstance(exc, _ReceiptSchemaError):
+        return str(exc)
+    if isinstance(exc, jwt.ExpiredSignatureError):
+        return "expired"
+    if isinstance(exc, jwt.InvalidSignatureError):
+        return "invalid signature"
+    if isinstance(exc, ReceiptKeyIdMismatchError):
+        return "key ID mismatch"
+    if isinstance(exc, jwt.MissingRequiredClaimError):
+        return "missing required claim"
+    if isinstance(exc, jwt.InvalidAlgorithmError):
+        return "invalid algorithm"
+    if isinstance(exc, jwt.DecodeError):
+        return "malformed token"
+    return "invalid token claims"
+
+
 class ReceiptChainError(ValueError):
     """Raised when a receipt sequence fails parent hash validation."""
 
@@ -1139,31 +1187,28 @@ def verify_chain(
                 )
             )
         except jwt.PyJWTError as exc:
+            detail = token_failure_reason(exc)
             raise ReceiptChainError(
-                f"receipt signature/schema invalid at index {index}: {exc}"
-            ) from exc
+                f"receipt signature/schema invalid at index {index}: {detail}"
+            ) from None
     for index, claims in enumerate(verified_claims):
         if index == 0:
             if claims.get("parent_receipt_hash") is not None:
                 raise ReceiptChainError(
                     "receipt chain does not start at a root receipt "
-                    f"(index 0 has parent_receipt_hash={claims.get('parent_receipt_hash')})"
+                    "(parent_receipt_hash must be null at index 0)"
                 )
             # Root receipts must also carry a null-shaped parent_receipt_id —
             # a non-null id without a matching hash is a chain-anomaly.
             pid = claims.get("parent_receipt_id")
             if pid is not None:
                 raise ReceiptChainError(
-                    f"root receipt has parent_receipt_id={pid!r} without a "
-                    "parent_receipt_hash; chain head must have neither"
+                    "root receipt must not have a parent_receipt_id"
                 )
             continue
         expected_hash = hashlib.sha256(tokens[index - 1].encode("ascii")).hexdigest()
         if claims.get("parent_receipt_hash") != expected_hash:
-            raise ReceiptChainError(
-                f"parent_receipt_hash mismatch at index {index}: "
-                f"expected {expected_hash}, got {claims.get('parent_receipt_hash')}"
-            )
+            raise ReceiptChainError(f"parent_receipt_hash mismatch at index {index}")
         # FIX-6 (2026-04-28): receipts emit ``parent_receipt_id`` as a
         # 16-hex-char prefix of ``parent_receipt_hash``. If a receipt
         # carries a non-null parent_receipt_id that disagrees with this
@@ -1175,7 +1220,6 @@ def verify_chain(
             if pid != expected_pid:
                 raise ReceiptChainError(
                     f"parent_receipt_id mismatch at index {index}: "
-                    f"expected {expected_pid!r}, got {pid!r} "
                     "(parent_receipt_id must equal parent_receipt_hash[:16])"
                 )
     return verified_claims

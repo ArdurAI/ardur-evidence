@@ -2,7 +2,7 @@
 title: "Ardur Evidence"
 description: "Ardur governs AI-agent tool calls that pass through a configured adapter or"
 source_path: "README.md"
-source_sha256: "810687416f6aa9d46943c2f4aadc11e890f6962684b60eb14ce17e95f668dff0"
+source_sha256: "c19f7186505e96301e023f6706b6a68aa0723c0c62349abfcbd7b126ba758c03"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["orientation", "runtime-boundary"]
@@ -169,7 +169,7 @@ key; the local demo additionally avoids manual bearer-token and Docker setup.
 ### Local governance loop
 
 ```bash
-git clone https://github.com/ArdurAI/ardur-evidence.git && cd ardur
+git clone https://github.com/ArdurAI/ardur-evidence.git && cd ardur-evidence
 ./scripts/setup-dev.sh --skip-go
 source python/.venv/bin/activate
 python scripts/run-no-key-mvp-demo.py
