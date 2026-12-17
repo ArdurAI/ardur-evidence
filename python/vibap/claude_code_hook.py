@@ -27,6 +27,7 @@ from typing import Any, Mapping
 import jwt
 
 from ._diagnostics import warn
+from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
     append_receipt_unlocked,
@@ -648,6 +649,7 @@ def _evaluate_composed_policy(
     claims: dict[str, Any],
     *,
     session_state: Mapping[str, Any] | None = None,
+    hook_scope: HookScope | None = None,
 ) -> "tuple[str, list[Any]]":
     """Evaluate native and mission-declared policy backends with deny-wins."""
     from .policy_backend import (
@@ -703,7 +705,9 @@ def _evaluate_composed_policy(
                 arguments=event.arguments,
                 principal=event.actor,
                 target=event.target,
-                context=context,
+                context={**context, "hook_scope": hook_scope}
+                if backend_name == "native"
+                else context,
                 policy_spec={} if backend_name == "native" else dict(spec),
             )
         )
@@ -1257,6 +1261,7 @@ def handle_pre_tool_use(
                 event,
                 claims,
                 session_state=session_state,
+                hook_scope=HookScope("claude", tool_input_dict, hook_input.get("cwd")),
             )
 
             if final == "Allow" and tool_name == "Agent":

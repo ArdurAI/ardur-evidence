@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Mapping
 
+from .hook_scope import HookScope, OutsideScope
 from .passport import MAX_DELEGATION_DEPTH
 
 
@@ -119,15 +121,44 @@ def _check_resource_scope(
     arguments: dict[str, Any],
     target: str,
     session_state: dict[str, Any],
+    *,
+    hook_scope: HookScope | None = None,
 ) -> list[str]:
-    del tool_name, target, session_state
+    del target, session_state
     proxy_module = _proxy_module()
     resource_scope = list(passport_dict.get("resource_scope", []) or [])
     cwd = passport_dict.get("cwd")
+    outside = False
+    if isinstance(hook_scope, HookScope):
+        # Bash duplicates the command in its display target. Scan it as a
+        # command even on fallback, keeping any caller-supplied target.
+        if (
+            hook_scope.adapter == "claude"
+            and tool_name == "Bash"
+            and isinstance(arguments.get("command"), str)
+            and arguments["command"] == arguments.get("target")
+        ):
+            arguments = arguments.copy()
+            arguments.pop("target", None)
+            arguments.update(hook_scope.raw)
+        try:
+            projected = hook_scope.project(tool_name, arguments, cwd, resource_scope)
+        except OutsideScope:
+            outside = True
+        except (OSError, ValueError, RuntimeError):
+            # Incomplete projection. Keep the original resource decision.
+            pass
+        else:
+            if projected is not arguments:
+                ok, _ = proxy_module._check_resource_scope(projected, resource_scope, cwd=cwd)
+                if ok:
+                    return []
     ok, reason = proxy_module._check_resource_scope(arguments, resource_scope, cwd=cwd)
-    if ok:
-        return []
-    return [reason]
+    if not ok:
+        return [reason]
+    if outside:
+        return ["target resolves outside resource_scope"]
+    return []
 
 
 def _check_cwd_confinement(
@@ -215,6 +246,8 @@ def evaluate_native_denials(
     target: str,
     session_state: dict[str, Any],
     policy_metadata: Mapping[str, Any] | None = None,
+    *,
+    hook_scope: HookScope | None = None,
 ) -> list[str]:
     """Return the first native denial reason, or [] when native policy allows."""
     checks = (
@@ -222,7 +255,7 @@ def evaluate_native_denials(
         _check_forbidden_tools,
         _check_tool_scope,
         _check_session_budget,
-        _check_resource_scope,
+        partial(_check_resource_scope, hook_scope=hook_scope),
         _check_cwd_confinement,
     )
     for check in checks:

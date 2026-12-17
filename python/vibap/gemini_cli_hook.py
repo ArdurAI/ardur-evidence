@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from ._diagnostics import warn
 from .claude_code_hook import HOOK_INPUT_MAX_CHARS, MissionLoadError, load_active_passport
 from .denial import DenialReason
+from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
     append_receipt_unlocked,
@@ -742,7 +743,9 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str, list[Any]]:
+def _evaluate_native_policy(
+    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None = None
+) -> tuple[str, list[Any]]:
     from .policy_backend import compose_decisions, get_backend, timed_evaluate
 
     backend = get_backend("native")
@@ -753,6 +756,7 @@ def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str,
         principal=event.actor,
         target=event.target,
         context={
+            "hook_scope": hook_scope,
             "passport": dict(claims),
             "session": {},
             "policy_metadata": {
@@ -948,7 +952,16 @@ def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) 
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_gemini_tool_schema"],
         }
 
-    final, decisions = _evaluate_native_policy(event, claims)
+    final, decisions = _evaluate_native_policy(
+        event,
+        claims,
+        HookScope("gemini", tool_args, hook_input.get("cwd"))
+        if hook_input.get("tool_name") == tool_name
+        and hook_input.get("tool_source_class", "built_in") == "built_in"
+        and "mcp_context" not in hook_input
+        and "extension" not in hook_input
+        else None,
+    )
     if final == "Deny":
         denier = next((d for d in decisions if getattr(d, "decision", None) == "Deny"), None)
         reasons = list(getattr(denier, "reasons", ()) or ["denied by composed policy"])

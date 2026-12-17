@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "fb5cea58c8ea6aa80fa81e46cf75d7c6c128162729b4f95528644b652a3ce925"
+source_sha256: "3924dc0dfb80a7b1298bb19d117ff83ba5cd660cf358317babaeaef435b9b29c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -25,6 +25,20 @@ All notable changes to Ardur will be documented in this file.
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also
   updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
   pip and its bundled dependencies after checking the installation.
+- Across the proxy, expand leading home references in paths and scope
+  patterns alike. Text fields keep the ordinary resource scan. Unknown
+  account names stay literal and `["**"]` skips home resolution.
+- Respect host-specific path whitespace and preserve the reported working
+  directory. Check implicit search roots by directory identity when spellings
+  differ. Scan shell operands such as `~`, `~user`, `$HOME` and `"${HOME}"`
+  while allowing simple `echo` and `printf` output. Check shell commands once
+  without treating their generated display target as a file path.
+- Check recognised forms of `cd` followed by `cat` or `head`.
+  Glob directory-link checks are best effort. Listing a final link is allowed.
+- For recognised forms the generic scan skips generated `target`, Write
+  `content`, Edit `old_string` and `new_string`, NotebookEdit `new_source`,
+  Grep `pattern`, literal `echo` and `printf` output, and, after their own
+  selector checks, Glob `pattern` and Grep `glob`. Signed targets are unchanged.
 - Publish passport public keys atomically with mode `0644` and create key
   directories with mode `0700` even under restrictive umasks. Loading,
   reporting and verification accept public-key symlinks to regular files,

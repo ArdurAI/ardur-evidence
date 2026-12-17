@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "This plugin protects Claude Code at the local tool boundary. `PreToolUse` runs"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "36197f3af657957f00b34d5945bcb38b9cda78a1572fe2b10651cba460801042"
+source_sha256: "eebfff6e398cbec6302111c80822a31c35281a12419164d4cd660a30c996c6b2"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -246,6 +246,60 @@ references: [Hooks reference](https://code.claude.com/docs/en/hooks) and
 [Subagents](https://code.claude.com/docs/en/sub-agents). `PreToolUse` can block;
 `SubagentStart`, `SubagentStop`, and post hooks are evidence/reconciliation
 points after the relevant platform event.
+
+## Which inputs count as resources
+
+For absolute POSIX project roots, native scope checks use the original
+tool inputs. The receipt and other policies still get the complete mapped
+arguments. In particular, `path:pattern` and `notebook_path#cell_id` remain
+display targets. Readers and runtime evidence correlation use the same
+strings as before.
+
+| Built-in | Target | Data or controls | Unknown or conservatively scanned |
+| --- | --- | --- | --- |
+| Read | file_path | offset, limit, pages | other fields |
+| Write | file_path | content | other fields |
+| Edit | file_path | old_string, new_string, replace_all | other fields |
+| NotebookEdit | notebook_path | new_source, cell_id, cell_type, edit_mode | other fields |
+| Grep | path or working directory, glob filter prefix | pattern, output_mode, -i, -n, -A, -B, -C, context, multiline, type, offset, head_limit | other fields |
+| Glob | path or working directory, pattern prefix | wildcard suffix | other fields |
+| Bash | command operands | literal echo or printf output, timeout, run_in_background | description, other command forms and options |
+| WebFetch | url | offset | prompt and other fields |
+| WebSearch | query, allowed_domains, blocked_domains | mode | other fields |
+| Task, Agent | subagent_type, agent_type or type | model, run_in_background | prompt, description, name, resume, team_name, mode, isolation and other fields |
+| MCP and unmapped tools | uri or name when present, resource-shaped arguments including url | none assumed | every argument |
+
+For recognised forms the generic scan skips the generated display `target`,
+Write `content`, Edit `old_string` and `new_string`, NotebookEdit `new_source`,
+Grep `pattern` and literal `echo` or `printf` output. Glob `pattern` and Grep
+`glob` skip that scan only after their own selector check. Payload exemptions
+apply only to strings. Controls, caller-supplied `target` and unknown fields
+still go through the scan, including nested values. Web and delegation tools
+retain their existing checks.
+
+Relative paths start at the reported working directory, or the signed
+directory if omitted. With a restricted scope, a search without a path
+requires a verifiable, in-scope directory. The hook trims path and selector
+edges using JavaScript trim rules and preserves the working directory.
+Leading `~`, `~/`, `~user/`, `$HOME` and `${HOME}` can expand. Unknown account
+names stay relative. A resolved home path outside the grant is denied.
+Names such as `app/[slug]/page.tsx` and `routes/$slug.tsx` stay literal. The hook accepts links to in-project
+targets. A parent step such as `sub/../notes.txt` needs an existing directory
+`sub` and agreement between the lexical and physical destinations.
+
+Glob and Grep selector checks are **best effort**. They check the fixed
+prefix and matching directory steps. Listing a final link name does not
+read its target. Recursive filters can miss linked trees. An incomplete
+walk or multiply linked file keeps the original scan.
+See [local hook limits](/__ardur_internal__/source/docs/known-limitations/#local-hook-resource-checks).
+
+Recognised forms include a single `cat` or `head` operand, optionally after
+one successful `cd`. For example, `cd sub && cat ../notes.txt` requires a
+reported working directory, an existing unaliased directory and no inherited
+CDPATH. The shell scan checks unquoted `~` and `~user` and unquoted or
+double-quoted `$HOME` and `${HOME}`, with or without a path suffix.
+Simple `echo` and `printf` output is allowed. Assignment words such as
+`dd if=~/x` can be missed. The hook never executes a command to infer its effects.
 
 ## Where receipts live
 
