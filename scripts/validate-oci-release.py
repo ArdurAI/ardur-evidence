@@ -120,7 +120,7 @@ def validate_dockerfile() -> None:
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")
     required_patterns = {
         "digest-pinned Python 3.13 base": (
-            r"^ARG PYTHON_IMAGE=python:3\.13\.14-slim-trixie@sha256:[0-9a-f]{64}$"
+            r"^ARG PYTHON_IMAGE=python:3\.13\.18-slim-trixie@sha256:[0-9a-f]{64}$"
         ),
         "hashed runtime dependency install": r"--require-hashes",
         "installed dependency consistency check": r"python -m pip check",

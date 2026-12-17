@@ -101,7 +101,7 @@ def test_proxy_image_is_digest_pinned_non_root_and_hash_locked() -> None:
     }
 
     assert re.search(
-        r"^ARG PYTHON_IMAGE=python:3\.13\.14-slim-trixie@sha256:[0-9a-f]{64}$",
+        r"^ARG PYTHON_IMAGE=python:3\.13\.18-slim-trixie@sha256:[0-9a-f]{64}$",
         dockerfile,
         flags=re.MULTILINE,
     )
@@ -116,6 +116,9 @@ def test_proxy_image_is_digest_pinned_non_root_and_hash_locked() -> None:
     assert "--index-url" not in lock
     assert "--trusted-host" not in lock
     assert direct_packages <= locked_packages
+    assert "pyjwt==2.15.1 \\" in lock
+    assert "pyasn1==0.6.5 \\" in lock
+    assert "spiffe==0.3.2 \\" in lock
     assert "rfc8785==0.1.4 \\" in lock
 
 

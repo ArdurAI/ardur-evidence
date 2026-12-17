@@ -1,4 +1,4 @@
-ARG PYTHON_IMAGE=python:3.13.14-slim-trixie@sha256:9662417aace5ae7b8e2609cce472b72a8958e134ba372808abe9cc1a0c0125e6
+ARG PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${PYTHON_IMAGE} AS wheel-builder
 
@@ -17,10 +17,6 @@ FROM ${PYTHON_IMAGE}
 ARG OCI_VERSION=dev
 ARG OCI_REVISION=unknown
 ARG OCI_SOURCE=https://github.com/ArdurAI/ardur-evidence
-ARG UTIL_LINUX_VERSION=2.41.5-0+deb13u1
-ARG BSDUTILS_VERSION=1:2.41.5-0+deb13u1
-ARG LOGIN_VERSION=1:4.16.0-2+really2.41.5-0+deb13u1
-
 LABEL org.opencontainers.image.title="Ardur Governance Proxy" \
       org.opencontainers.image.description="Runtime governance and signed evidence for AI agent tool calls" \
       org.opencontainers.image.source="${OCI_SOURCE}" \
@@ -36,18 +32,17 @@ ENV HOME=/home/ardur \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Remove this targeted upgrade once the base includes the CVE-2026-53615 fix.
+# Upgrade only the affected packages until the base ships these Debian fixes.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends --only-upgrade \
-      bsdutils=${BSDUTILS_VERSION} \
-      libblkid1=${UTIL_LINUX_VERSION} \
-      liblastlog2-2=${UTIL_LINUX_VERSION} \
-      libmount1=${UTIL_LINUX_VERSION} \
-      libsmartcols1=${UTIL_LINUX_VERSION} \
-      libuuid1=${UTIL_LINUX_VERSION} \
-      login=${LOGIN_VERSION} \
-      mount=${UTIL_LINUX_VERSION} \
-      util-linux=${UTIL_LINUX_VERSION} && \
+      libc-bin=2.41-12+deb13u6 \
+      libc6=2.41-12+deb13u6 \
+      libssl3t64=3.5.10-1~deb13u1 \
+      libzstd1=1.5.7+dfsg-1+deb13u1 \
+      login.defs=1:4.17.5-0+deb13u1 \
+      openssl=3.5.10-1~deb13u1 \
+      openssl-provider-legacy=3.5.10-1~deb13u1 \
+      passwd=1:4.17.5-0+deb13u1 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --gid 65532 --system ardur && \

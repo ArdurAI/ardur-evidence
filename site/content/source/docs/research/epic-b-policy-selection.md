@@ -2,7 +2,7 @@
 title: "Epic B — Policy Selection for Un-Wrapped Agents: Default Missions, Binding Rules, and the Governance Posture Ladder"
 description: "Status: **research/design document** (2026-07-03). No code changed. This is the"
 source_path: "docs/research/epic-b-policy-selection.md"
-source_sha256: "62c51124d24600fb3d247f9c2197719bafbfc3e264a8e60381682e0a72e87d6d"
+source_sha256: "cab1dd95c3a398d58785292d705908e74767df7e1e5132b6b1b78c6b9539e4c7"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -99,7 +99,7 @@ decades old in adjacent domains.
 | **CrowdStrike Falcon** | Sensor detects + reports universally; prevention is per-policy | Phased: detection-optimized policy → triage → prevention policy, rolled out via host groups | Host groups → prevention policies (one policy per group per OS) |
 | **Microsoft Defender ASR** | Rules start in **Audit mode** (log, don't block), ~30 days baseline | Audit → per-ring Warn/Block, starting with the fewest-triggered rule; exclusions mined from audit data | Device groups / rings |
 | **Microsoft Defender device discovery** | Unmanaged devices are *discovered* into inventory, not controlled | Onboarding funnel: discover → inventory → onboard to management | Device inventory |
-| **ThreatLocker** | **Learning Mode** on install: catalog everything, auto-create permit policies | Operator reviews learned policies → "Secured" → default-deny for anything unlearned | Per-app policies from learned baseline |
+| **ThreatLocker** | **Learning Mode** on install: auto-create permit policies for recognized applications | Recommended review → "Secured" → deny anything without a permit | Per-app policies from learned baseline |
 | **Santa (macOS)** | **MONITOR** mode (default): unknown binaries run, logged; only explicit block rules stop anything | Flip to **LOCKDOWN**: unknown = blocked | Per-binary / per-signing-cert rules |
 | **SELinux targeted policy** | Processes with no policy run **unconfined**; only targeted daemons are confined | Write a domain policy; per-domain permissive mode as the intermediate step | Domain (type) per executable |
 | **AppArmor** | Unprofiled = unconfined; new profiles start in **complain mode** | `aa-logprof` interactively promotes logged violations into profile rules → enforce | Profile per binary path |
@@ -127,9 +127,8 @@ Five patterns recur, and all five map onto Ardur surfaces that already exist:
    and blocking. Ardur analogue: a shadow (permissive) plan that produces
    would-have-denied evidence without denying.
 4. **Learning modes produce candidates, humans promote them.** ThreatLocker
-   and `aa-logprof` both auto-generate policy from observed behavior — and
-   both gate enforcement on explicit review. Nobody auto-enforces a learned
-   baseline.
+   and `aa-logprof` generate policy from observed behavior. ThreatLocker
+   recommends reviewing automatic policies before switching to Secured Mode.
 5. **Discovery is an onboarding funnel.** Defender device discovery doesn't
    try to govern unmanaged endpoints in place; it inventories them and drives
    them toward management. Ardur analogue: auto-detection funnels agents
@@ -647,9 +646,8 @@ Web (accessed 2026-07-03):
   <https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-deployment-implement>
 - Defender device discovery (unmanaged → inventory → onboard):
   <https://learn.microsoft.com/en-us/defender-endpoint/device-discovery>
-- ThreatLocker Learning Mode → default deny:
-  <https://www.threatlocker.com/platform/learning-mode>,
-  <https://threatlocker.kb.help/the-threatlocker-default-deny-policy/>,
+- ThreatLocker Learning Mode → default deny (checked 2026-12-17):
+  <https://threatlocker.kb.help/threatlocker-application-control-quick-start-guide/>,
   <https://threatlocker.kb.help/automatic-policy-creation/>
 - Santa MONITOR/LOCKDOWN semantics: <https://santa.dev/concepts/mode.html>,
   <https://github.com/northpolesec/santa>

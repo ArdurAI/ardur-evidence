@@ -207,20 +207,18 @@ jobs:
           fi
           ls -la /dev/kvm
 
-      - name: Install BPF toolchain, QEMU, and virtme-ng
+      - name: Install BPF toolchain, QEMU, and Python tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             clang llvm libbpf-dev linux-libc-dev \
-            qemu-system-x86 python3-pip
-          # Installed as root (not --user): the smoke boot below needs sudo
-          # for /dev/kvm, and a `sudo vng` invocation only sees packages on
-          # root's own Python path — a --user install under the `runner`
-          # account is invisible to it (confirmed by CI: vng resolved but
-          # `from virtme_ng.run import main` raised ModuleNotFoundError).
-          # --break-system-packages: Ubuntu 24.04's system Python is PEP 668
-          # externally-managed; virtme-ng has no apt package here.
-          sudo python3 -m pip install --break-system-packages virtme-ng
+            qemu-system-x86 busybox-static python3-venv ca-certificates
+          # Keep pip away from Ubuntu's Python packages. The guest shares
+          # the host filesystem but initializes its own PATH.
+          sudo python3 -m venv /opt/ardur-ci
+          sudo /opt/ardur-ci/bin/python -m pip install --no-cache-dir virtme-ng==1.42 ./python
+          sudo ln -s /opt/ardur-ci/bin/ardur /usr/local/bin/ardur
+          sudo ardur --version
 
       - name: go generate ./go/pkg/kernelcapture/...
         working-directory: go/pkg/kernelcapture
@@ -230,45 +228,14 @@ jobs:
         working-directory: go
         run: go build -o /tmp/ardur-guard-smoke ./cmd/ardur-guard-smoke
 
-# Also build + install what the real-BPF observability workload
-# (docs/demo/enforce-e2e/run.sh) needs, so the vng boot below can exercise
-# the `ardur run` bridge in addition to the piecewise ardur-guard-smoke.
-# This proves issue #39's metric path and #241's BPF-LSM enforce bootstrap.
-# virtme-ng's guest shares the runner's own
-      # root filesystem (a different kernel over the same userspace, not a
-      # separate image) — confirmed by ardur-guard-smoke above already being
-      # visible to vng's --exec without copying it into any guest-specific
-      # location — so anything built or installed here on the runner, before
-      # the boot step, is exactly what the guest sees. Installed as root with
-      # the system Python (not actions/setup-python, and not --user) for the
-      # same reason the virtme-ng install above is: `sudo vng` only sees
-      # root's own Python path, and sudo does not inherit a non-root PATH
-      # that actions/setup-python would have modified.
-      - name: Install the ardur CLI + biscuit-python
-        run: |
-          # Ubuntu 24.04 ships PyJWT 2.7.0 as the debian-managed python3-jwt,
-          # which has no RECORD file — so pip's attempt to upgrade it to the
-          # ardur requirement (PyJWT>=2.12.0,<3) during the editable install
-          # below fails: "Cannot uninstall PyJWT 2.7.0, RECORD file not found".
-          # Pre-install the required PyJWT with --ignore-installed so pip owns
-          # a satisfying version and the editable install never tries to touch
-          # the debian one.
-          sudo python3 -m pip install --break-system-packages --no-cache-dir --ignore-installed "PyJWT>=2.12.0,<3"
-          sudo python3 -m pip install --break-system-packages --no-cache-dir -e python
-          sudo python3 -m pip install --break-system-packages --no-cache-dir biscuit-python
-          sudo ardur --version || true
-
       - name: Build ardur-kernelcaptured and enforce-verify
         working-directory: go
         run: |
           go build -o /tmp/ardur-kernelcaptured ./cmd/ardur-kernelcaptured
           go build -o /tmp/enforce-verify ./cmd/enforce-verify
-          # /usr/local/bin (root-owned) so it's on root's PATH for the sudo
-          # vng invocation below and for run.sh's own PATH-based lookup —
-          # the same reason ardur (installed as root above) needs to be
-          # there rather than left under the runner user's own PATH.
           sudo cp /tmp/ardur-kernelcaptured /tmp/enforce-verify /usr/local/bin/
 
+      # vng starts virtme-run by name, so both need to be on PATH under sudo.
       # `vng --run` (bare, no argument) boots "the same kernel running on the
       # host" per `vng --help`'s Action section — this is "the runner kernel"
       # per the task, not a custom build; a bare `vng` (no --run at all)
@@ -295,9 +262,7 @@ jobs:
       # "bpf" isolates that.
       - name: Boot with BPF-LSM active and run the smoke test
         run: |
-          VNG="$(command -v vng)"
-          test -x "$VNG" || { echo "::error::vng not found on PATH after pip install"; exit 1; }
-          sudo "$VNG" \
+          sudo env PATH="/opt/ardur-ci/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" vng \
             --verbose \
             --run \
             --append "lsm=bpf" \
@@ -308,9 +273,7 @@ jobs:
       # then performs one governed call before its child exec is denied EPERM.
       - name: Boot with BPF-LSM active and verify strict ardur-run E2E
         run: |
-          VNG="$(command -v vng)"
-          test -x "$VNG" || { echo "::error::vng not found on PATH after pip install"; exit 1; }
-          sudo "$VNG" \
+          sudo env PATH="/opt/ardur-ci/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" vng \
             --verbose \
             --run \
             --append "lsm=bpf" \
