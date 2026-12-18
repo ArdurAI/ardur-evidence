@@ -323,6 +323,7 @@
     "examples/google-adk/README.md": "source/examples/google-adk/readme/",
     "examples/langchain-quickstart/README.md": "source/examples/langchain-quickstart/readme/",
     "examples/langgraph-quickstart/README.md": "source/examples/langgraph-quickstart/readme/",
+    "examples/missions/ARDUR.md": "source/examples/missions/ardur/",
     "examples/openai-agents-sdk/README.md": "source/examples/openai-agents-sdk/readme/",
     "examples/tool-server-preflight/README.md": "source/examples/tool-server-preflight/readme/",
     "go/README.md": "source/go/readme/",

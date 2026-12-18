@@ -375,6 +375,7 @@ Protect folder: ./project
     claims = verify_passport(
         active_passport.read_text().strip(), load_public_key(keys_dir)
     )
+    assert "hook_protect" not in claims
     assert claims["mission"] == "Read-only review for a non-technical user."
     assert claims["allowed_tools"] == ["Read", "Glob", "Grep"]
     assert claims["forbidden_tools"] == ["Bash", "Edit", "MultiEdit", "Write"]
@@ -2141,3 +2142,20 @@ def test_profile_init_existing_file_target_rejected(tmp_path, capsys):
     response = json.loads(captured.out)
     assert response["condition"] == "profile_exists"
     assert existing.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_protect_section_uses_effective_scope_before_issuing(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    source = tmp_path / "ARDUR.md"
+    home, keys = tmp_path / "home", tmp_path / "keys"
+    args = _protect_args(profile=source, home=home, keys_dir=keys, scope=project)
+    source.write_text("## Protect\n- Never read: ../outside\n")
+    assert protect_claude_code(args)["condition"] == "protect_profile_invalid"
+    assert not keys.exists() and not home.exists()
+    source.write_text(f"## Protect\n- Never change: {project}/.env\n")
+    result = protect_claude_code(args)
+    token = Path(result["active_passport"]).read_text().strip()
+    assert verify_passport(token, load_public_key(keys))["hook_protect"] == [
+        "Never change: .env"
+    ]

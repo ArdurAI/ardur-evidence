@@ -341,7 +341,13 @@ class HookScope:
     host_cwd: object
 
     def project(
-        self, name: str, arguments: dict[str, Any], cwd: str | None, scope: list[str]
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        cwd: str | None,
+        scope: list[str],
+        *,
+        protected: bool = False,
     ) -> dict[str, Any]:
         if scope == ["**"]:
             return arguments
@@ -423,6 +429,30 @@ class HookScope:
                 cwd = None
             paths = _shell(command, cwd, scope)
             if paths is None:
+                # The generic scanner sees a spaced redirect as an absolute
+                # operand. Project only literal stream devices, preserving
+                # the rest of the command and every other field for scanning.
+                if protected and not any(c in command for c in "\\`$#"):
+                    if re.fullmatch(r"\s*(?:diff|cmp)(?:[ \t]+[\w./-]+)+\s*", command):
+                        # Project just the literal device. The scanner must
+                        # still see the other operand and all option paths.
+                        projected = re.sub(
+                            r"(?<=\s)/dev/null(?=\s|$)", "stream", command
+                        )
+                        if projected != command:
+                            view["command"] = projected
+                            return view
+                    # Skip quoted text so a literal '>' cannot hide a path.
+                    projected = re.sub(
+                        r"""'[^']*'|"[^"]*"|([<>][ \t]*)/dev/(?:null|stdout|stderr)(?=$|[ \t;&|<>])""",
+                        lambda m: m[1] + "stream"
+                        if m[1] and (m[1][0] == ">" or m[0].endswith("/null"))
+                        else m[0],
+                        command,
+                    )
+                    if projected != command:
+                        view["command"] = projected
+                        return view
                 return arguments
             view["command"] = [str(path) for path in paths]
             return view

@@ -1,0 +1,437 @@
+"""Optional local-hook restrictions. Only the signed profile supplies rules."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import stat
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+from .ardur_profile import ProtectProfileError
+from .hook_scope import (
+    HookScope,
+    OutsideScope,
+    _local,
+    _resolve,
+    expand_path,
+    path_input,
+)
+from .policy_backend import PolicyDecision
+
+CHANGE = "Never change"
+READ = "Never read"
+DELETE = "Never delete files"
+SEND = "Never send data out"
+PUBLISH = "Never publish"
+BLOCK_UNSURE = "If unsure: block"
+_SEARCH_LIMIT = 4096
+
+
+def parse_rule(item: str | None) -> list[str]:
+    name, sep, paths = (item or "").partition(":")
+    if name.strip().casefold() == "if unsure" and paths.strip() in {"ask", "block"}:
+        return [f"If unsure: {paths.strip()}"]
+    for rule in (CHANGE, READ, DELETE, SEND, PUBLISH):
+        if name.strip().casefold() != rule.casefold():
+            continue
+        if rule in (CHANGE, READ) and sep:
+            values = [p.strip() for p in paths.split(",")]
+            if all(values):
+                return [f"{rule}: {p}" for p in values]
+        elif rule not in (CHANGE, READ) and not sep:
+            return [rule]
+    raise ProtectProfileError(
+        "Invalid Protect rule. Use a listed bullet and supply any required paths."
+    )
+
+
+def _prefix(path: Path) -> Path:
+    prefix = Path()
+    for part in path.parts:
+        if any(c in part for c in "*?[{"):
+            break
+        prefix /= part
+    return prefix
+
+
+def _relative(value: str, root: Path) -> Path:
+    path = Path(expand_path(value, pattern=True))
+    if (
+        not value.isprintable()
+        or "\\" in value
+        or ".." in path.parts
+        or "://" in value
+        or "{" in value
+        or "}" in value
+        or value.count("[") != value.count("]")
+    ):
+        raise ValueError
+    relative = (root / path).relative_to(root)
+    _resolve(root / _prefix(relative)).relative_to(root)
+    return relative
+
+
+def compile_rules(items: list[str], root: Path) -> list[str]:
+    """Bind absolute names to the selected scope before issuing the passport."""
+    rules = []
+    try:
+        for item in items:
+            for line in parse_rule(item):
+                name, sep, value = line.partition(": ")
+                if sep and name in (READ, CHANGE):
+                    relative = _relative(value, root)
+                    line = f"{name}: {relative}" + ("/" if value.endswith("/") else "")
+                rules.append(line)
+    except (OSError, OutsideScope, RuntimeError, ValueError) as exc:
+        raise ProtectProfileError(
+            "Protect paths must be valid and inside the protected folder"
+        ) from exc
+    if BLOCK_UNSURE in rules and "If unsure: ask" in rules:
+        raise ProtectProfileError("Conflicting Protect settings for If unsure.")
+    return list(dict.fromkeys(rules))
+
+
+def _fold(value: str) -> str:
+    # Conservatively include aliases even for a not-yet-created file.
+    return unicodedata.normalize("NFD", value.casefold())
+
+
+def _overlap(pattern: Path, target: Path, *, descendants: bool) -> bool:
+    """Match a path or its ancestors. For searches also detect possible children."""
+    parts = pattern.parts
+    states = {0}
+    for segment in (*target.parts, None):
+        for i in range(len(parts)):
+            if i in states and parts[i] == "**":
+                states.add(i + 1)
+        if len(parts) in states:
+            return True
+        if segment is None:
+            return descendants and bool(states)
+        states = {
+            i if parts[i] == "**" else i + 1
+            for i in states
+            if fnmatch.fnmatchcase(_fold(segment), _fold(parts[i]))
+        }
+    return False
+
+
+class Block(Exception):
+    """Only safe, user-facing reasons belong here."""
+
+
+@dataclass
+class Rules:
+    root: Path
+    cwd: Path
+    adapter: str
+    lines: list[str]
+    prompt: str = ""
+    previous: Path | None = None
+
+    def ask(self, reason: str = "") -> None:
+        self.prompt = (
+            self.prompt or reason or f"{self.lines[0]} — command effects unclear"
+        )[:160]
+
+    def forbid(self, rule: str) -> None:
+        if rule in self.lines:
+            raise Block(rule)
+
+    def check(
+        self,
+        value: str,
+        action: str,
+        *,
+        search: bool = False,
+        leaf: str = "",
+        implicit_tree: bool = False,
+    ) -> Path:
+        value = expand_path(path_input(value, self.adapter))
+        target = self.cwd / value
+        lexical = Path(os.path.normpath(target))
+        physical = _resolve(target)
+        for line in self.lines:
+            name, _, pattern = line.partition(": ")
+            if name != action:
+                continue
+            spec = Path(pattern)
+            prefix = _prefix(spec)
+            resolved = _resolve(self.root / prefix).relative_to(self.root)
+            patterns = (spec, resolved / spec.relative_to(prefix))
+            try:
+                paths = (
+                    lexical.relative_to(self.root),
+                    physical.relative_to(self.root),
+                )
+                if any(
+                    _overlap(p, t, descendants=False) for p in patterns for t in paths
+                ):
+                    raise Block(line)
+                if search and any(
+                    _overlap(p, t, descendants=True) for p in patterns for t in paths
+                ):
+                    # A positive filename filter can exclude a known file.
+                    # A folder can always contain another matching name.
+                    if (
+                        leaf
+                        and spec == prefix
+                        and (self.root / spec).is_file()
+                        and not any(
+                            fnmatch.fnmatchcase(_fold(p.name), _fold(leaf))
+                            for p in patterns
+                        )
+                    ):
+                        continue
+                    if implicit_tree:
+                        raise Block(f"{line} — recursive search defaults to this tree")
+                    self.ask(f"{line} — search may include this path")
+            except ValueError:
+                raise Block(f"{line} — outside protected folder") from None
+        # The scope projection can fall back to the generic scanner. Here
+        # ambiguity (including a multiply linked inode) must always block.
+        try:
+            return _local(value, str(self.cwd), [str(self.root / "*")])
+        except Exception as exc:
+            rule = next(
+                (s for s in self.lines if s.startswith(action + ":")), self.lines[0]
+            )
+            raise Block(f"{rule} — cannot verify path") from exc
+
+    def _search_links(self, base: Path) -> None:
+        """A disjoint spelling alone cannot exclude aliases in the search tree."""
+        rule = next((s for s in self.lines if s.startswith(READ + ":")), None)
+        if not rule or self.prompt or not base.is_dir():
+            return
+        try:
+            self._walk_links(base, rule)
+        except Block as exc:
+            # A link discovered below the root is only a possible read.
+            self.ask(f"{exc} — search may follow this link")
+        except (OSError, RuntimeError, ValueError, OutsideScope):
+            self.ask(f"{rule} — cannot verify linked paths")
+
+    def _walk_links(self, base: Path, rule: str) -> None:
+        pending = [base]
+        seen = set()
+        remaining = _SEARCH_LIMIT
+        while pending and not self.prompt:
+            directory = pending.pop()
+            info = directory.stat()
+            identity = info.st_dev, info.st_ino
+            if identity in seen:
+                continue
+            seen.add(identity)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if remaining == 0:
+                        self.ask(f"{rule} — search exceeds {_SEARCH_LIMIT:,} entries")
+                        return
+                    remaining -= 1
+                    path = Path(entry.path)
+                    if entry.is_symlink():
+                        try:
+                            path = path.resolve(strict=True)
+                        except FileNotFoundError:
+                            continue  # Dangling links expose no contents.
+                        is_dir = stat.S_ISDIR(path.stat().st_mode)
+                        # Never trim a name supplied by the filesystem.
+                        if path_input(str(path), self.adapter) != str(path):
+                            raise ValueError
+                        self.check(str(path), READ, search=is_dir)
+                        if self.prompt:
+                            return
+                    else:
+                        if entry.is_file() and entry.stat().st_nlink > 1:
+                            self.ask(f"{rule} — cannot exclude linked paths")
+                            return
+                        is_dir = entry.is_dir()
+                    if is_dir:
+                        pending.append(path)
+
+    def search(self, args: Mapping[str, Any], tool: str) -> None:
+        root = args.get("path") or "."
+        base = self.check(root, READ)
+        leaf = ""
+        glob = tool == "glob"
+        # Only a selector actually understood by this built-in can narrow a search.
+        selector = args.get(
+            {"glob": "pattern", "grep_search": "include"}.get(tool, "glob"), ""
+        )
+        if selector:
+            selector = expand_path(path_input(selector, self.adapter))
+            path = Path(selector)
+            if ".." in path.parts:
+                raise ValueError
+            if not any(c in selector for c in "{}![]\\|,"):
+                if glob or "/" in selector:
+                    base /= _prefix(path)
+                if path.name != "**":
+                    leaf = path.name
+        self.check(str(base), READ, search=True, leaf=leaf)
+        self._search_links(base)
+
+    def patch(self, args: Mapping[str, Any]) -> None:
+        patch = args.get("command") or args.get("patch") or args.get("input")
+        if not isinstance(patch, str):
+            raise ValueError
+        if not patch.strip().startswith(
+            "*** Begin Patch"
+        ) or not patch.strip().endswith("*** End Patch"):
+            raise ValueError
+        count = 0
+        for line in patch.splitlines():
+            line = line.strip()
+            if not line.startswith("***") or line in (
+                "*** Begin Patch",
+                "*** End Patch",
+                "*** End of File",
+            ):
+                continue
+            match = re.fullmatch(
+                r"\*\*\* (Add File|Update File|Delete File|Move to): (.+)", line
+            )
+            if not match:
+                raise ValueError
+            kind, target = match.groups()
+            if kind == "Delete File":
+                self.forbid(DELETE)
+            self.check(target.strip(), CHANGE)
+            count += 1
+        if not count:
+            raise ValueError
+
+    def evaluate(self, name: str, args: Mapping[str, Any]) -> None:
+        key = name.lower().replace("-", "_")
+        if self.adapter == "claude" and name in {"Agent", "Task"}:
+            # Delegation has its own reservation and child-binding policy.
+            return
+        if self.adapter == "claude" and name not in {
+            "Bash",
+            "Read",
+            "Glob",
+            "Grep",
+            "Edit",
+            "MultiEdit",
+            "Write",
+            "NotebookEdit",
+            "WebSearch",
+            "WebFetch",
+        }:
+            self.ask("Protect — unrecognized tool")
+            if name == "NotebookRead" and "notebook_path" in args:
+                self.check(args["notebook_path"], READ)
+            return
+        shell = key in {"bash", "shell", "run_shell_command", "shell_command"}
+        if shell or key == "apply_patch":
+            bases = {
+                self.check(args[field], "")
+                for field in ("cwd", "directory", "workdir")
+                if field in args
+            }
+            if len(bases) > 1:
+                raise ValueError
+            if bases:
+                self.cwd = bases.pop()
+        if shell:
+            from .protect_shell import classify
+
+            classify(self, args["command"])
+        elif key in {"glob", "grep", "grep_search"}:
+            if not isinstance(args.get("pattern"), str):
+                raise ValueError
+            self.search(args, key)
+        elif key == "apply_patch":
+            self.patch(args)
+        elif key in {"web_fetch", "web_search", "webfetch", "websearch"}:
+            self.forbid(SEND)
+        elif key in {"list_files", "list_directory"}:
+            self.check(args.get("dir_path") or args.get("path") or ".", READ)
+        elif key in {
+            "read",
+            "read_file",
+            "readfile",
+            "write",
+            "write_file",
+            "edit",
+            "edit_file",
+            "multiedit",
+            "notebookedit",
+            "replace",
+            "delete_file",
+        }:
+            if key == "delete_file":
+                self.forbid(DELETE)
+            action = READ if key.startswith("read") else CHANGE
+            fields = [
+                k
+                for k in ("file_path", "path", "notebook_path", "filename")
+                if k in args
+            ]
+            if not fields:
+                raise ValueError
+            for field in fields:
+                self.check(args[field], action)
+        else:
+            self.ask("Protect — unrecognized tool")
+
+
+def protect_decision(
+    claims: Mapping[str, Any],
+    name: str,
+    hook: HookScope | None,
+    *,
+    permission_mode: object = None,
+) -> PolicyDecision:
+    """Return a separate outcome so a prompt can never override a denial."""
+    try:
+        if not hook:
+            raise ValueError
+        root = Path(claims["cwd"])
+        lines = claims["hook_protect"]
+        if (
+            not isinstance(lines, list)
+            or not lines
+            or not root.is_absolute()
+            or not root.is_dir()
+            or compile_rules(lines, root) != lines
+        ):
+            raise ValueError
+        cwd = root if hook.host_cwd is None else Path(hook.host_cwd)
+        if not cwd.is_absolute():
+            raise ValueError
+        rules = Rules(root, cwd, hook.adapter, lines)
+        rules.evaluate(name, hook.raw)
+        if rules.prompt:
+            if BLOCK_UNSURE in lines:
+                reason = BLOCK_UNSURE
+            elif hook.adapter != "claude":
+                reason = "ask unavailable here"
+            elif permission_mode not in (None, "default", "plan", "acceptEdits"):
+                mode = (
+                    permission_mode
+                    if permission_mode in ("auto", "dontAsk", "bypassPermissions")
+                    else "unknown"
+                )
+                reason = f"{mode} permission mode cannot guarantee a human prompt"
+            else:
+                return PolicyDecision(
+                    "protect_ask", "Protect", "Abstain", (rules.prompt,)
+                )
+            return PolicyDecision(
+                "protect_ask_denied",
+                "Protect",
+                "Deny",
+                (rules.prompt + " — " + reason + ", denied",),
+            )
+    except Block as exc:
+        return PolicyDecision("protect", "Protect", "Deny", (str(exc)[:160],))
+    except Exception:
+        return PolicyDecision(
+            "protect", "Protect", "Deny", ("Protect — cannot verify call",)
+        )
+    return PolicyDecision("protect", "Protect", "Allow", ("within Protect rules",))

@@ -187,9 +187,41 @@ class ArdurProfile:
     max_duration_s: int | None = None
     forbid_rules: list[dict[str, Any]] = field(default_factory=list)
     cedar_policy: str | None = None
+    protect: list[str] = field(default_factory=list)
 
 
-def load_ardur_profile(path: str | Path) -> ArdurProfile:
+# Only exact section headers can end Protect. A misspelled rule with a
+# leading hash must not turn the remaining restrictions into ignored prose.
+_PROTECT_HEADINGS = {
+    "## Protect",
+    "## Allow",
+    "## Allowed",
+    "## What AI can do",
+    "## What the AI can do",
+    "## Block",
+    "## Blocked",
+    "## What AI cannot do",
+    "## What the AI cannot do",
+    "## Allowed tools",
+    "## Advanced allowed tools",
+    "## Forbidden tools",
+    "## Blocked tools",
+    "## Advanced forbidden tools",
+    "## Forbid Rules",
+    "## Compliance Rules",
+    "## Block Rules",
+    "## Cedar Policy",
+    "## Advanced Cedar Policy",
+}
+
+
+class ProtectProfileError(ValueError):
+    """Safe to show without exposing the offending line."""
+
+
+def load_ardur_profile(
+    path: str | Path, *, scope: str | Path | None = None
+) -> ArdurProfile:
     source = Path(path).expanduser()
     values: dict[str, Any] = {}
     lists: dict[str, list[str]] = {
@@ -199,15 +231,29 @@ def load_ardur_profile(path: str | Path) -> ArdurProfile:
         "forbidden_tools": [],
         "forbid_rules": [],
     }
+    protect = []
     cedar_lines: list[str] = []
     section = ""
 
     for raw_line in source.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("<!--"):
+        if not line or (
+            line.startswith("<!--") and (section != "protect" or line.endswith("-->"))
+        ):
             continue
         if line.startswith("#"):
+            if line != "## Protect" and re.match(r"^#+\s*protect(?:ed)?\b", line, re.I):
+                raise ProtectProfileError("Use the exact heading '## Protect'.")
+            if section == "protect" and line not in _PROTECT_HEADINGS:
+                raise ProtectProfileError(
+                    "Expected an exact section heading or a Protect bullet."
+                )
             section = _normalize_key(line.lstrip("#").strip())
+            continue
+        if section == "protect":
+            from .hook_protect import parse_rule
+
+            protect.extend(parse_rule(_list_item(line)))
             continue
         if ":" in line and not line.startswith(("-", "*")):
             key, value = line.split(":", 1)
@@ -229,11 +275,20 @@ def load_ardur_profile(path: str | Path) -> ArdurProfile:
             continue
         if section in {"allow", "allowed", "what ai can do", "what the ai can do"}:
             lists["allow"].append(item)
-        elif section in {"block", "blocked", "what ai cannot do", "what the ai cannot do"}:
+        elif section in {
+            "block",
+            "blocked",
+            "what ai cannot do",
+            "what the ai cannot do",
+        }:
             lists["block"].append(item)
         elif section in {"allowed tools", "advanced allowed tools"}:
             lists["allowed_tools"].append(item)
-        elif section in {"forbidden tools", "blocked tools", "advanced forbidden tools"}:
+        elif section in {
+            "forbidden tools",
+            "blocked tools",
+            "advanced forbidden tools",
+        }:
             lists["forbidden_tools"].append(item)
         elif section in {"forbid rules", "compliance rules", "block rules"}:
             lists["forbid_rules"].append(item)
@@ -241,12 +296,24 @@ def load_ardur_profile(path: str | Path) -> ArdurProfile:
     parsed_forbid_rules = _parse_forbid_rule_items(lists["forbid_rules"])
     cedar_policy = "\n".join(cedar_lines) if cedar_lines else None
 
+    if protect:
+        from .hook_protect import compile_rules
+
+        folder = source.parent / Path(values.get("scope") or ".").expanduser()
+        if scope is not None:
+            folder = Path(scope).expanduser()
+        protect = compile_rules(protect, folder.resolve())
     return ArdurProfile(
+        protect=protect,
         mode=_string_or_none(values.get("mode")),
         mission=_string_or_none(values.get("mission")),
         scope=_string_or_none(values.get("scope")),
-        allowed_tools=_dedupe(_expand_tool_items(lists["allow"]) + lists["allowed_tools"]),
-        forbidden_tools=_dedupe(_expand_tool_items(lists["block"]) + lists["forbidden_tools"]),
+        allowed_tools=_dedupe(
+            _expand_tool_items(lists["allow"]) + lists["allowed_tools"]
+        ),
+        forbidden_tools=_dedupe(
+            _expand_tool_items(lists["block"]) + lists["forbidden_tools"]
+        ),
         max_tool_calls=_int_or_none(values.get("max_tool_calls")),
         max_duration_s=_int_or_none(values.get("max_duration_s")),
         forbid_rules=parsed_forbid_rules,
@@ -301,17 +368,23 @@ def _parse_forbid_rule_items(items: list[str]) -> list[dict[str, Any]]:
         rest = rest.strip()
         if not rest.startswith("forbid_when "):
             continue
-        predicates_str = rest[len("forbid_when "):]
+        predicates_str = rest[len("forbid_when ") :]
         forbid_when: dict[str, Any] = {}
         current_key = ""
         current_val_parts: list[str] = []
         for token in predicates_str.split():
             if token in (
-                "tool_name", "tool_name_in", "arg_contains", "target_matches",
-                "principal", "action_class",
+                "tool_name",
+                "tool_name_in",
+                "arg_contains",
+                "target_matches",
+                "principal",
+                "action_class",
             ):
                 if current_key and current_val_parts:
-                    _set_predicate(forbid_when, current_key, " ".join(current_val_parts))
+                    _set_predicate(
+                        forbid_when, current_key, " ".join(current_val_parts)
+                    )
                 current_key = token
                 current_val_parts = []
             else:

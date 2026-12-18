@@ -25,6 +25,7 @@ from .ardur_profile import (
     PROFILE_TEMPLATES,
     ArdurProfile,
     InvalidProfilePathError,
+    ProtectProfileError,
     load_ardur_profile,
     write_profile_template,
 )
@@ -6865,7 +6866,16 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         if profile_path.is_dir():
             return _protect_claude_code_profile_invalid_response()
     try:
-        profile = load_ardur_profile(args.profile) if args.profile else None
+        profile = (
+            load_ardur_profile(args.profile, scope=args.scope) if args.profile else None
+        )
+    except ProtectProfileError as exc:
+        return {
+            **_protect_claude_code_profile_invalid_response(),
+            "message": "Check the Protect section of your profile.",
+            "detail": str(exc),
+            "next_steps": [],
+        }
     except (FileNotFoundError, IsADirectoryError):
         return _protect_claude_code_missing_profile_response()
     mode_name = _normalize_protect_mode(
@@ -7154,7 +7164,14 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         max_delegation_depth=1 if child_policies else 0,
         additional_policies=additional_policies,
     )
-    token = issue_passport(mission, private_key, ttl_s=args.ttl_s or max_duration_s)
+    token = issue_passport(
+        mission,
+        private_key,
+        ttl_s=args.ttl_s or max_duration_s,
+        extra_claims={"hook_protect": profile.protect}
+        if profile and profile.protect
+        else None,
+    )
     claims = verify_passport(token, public_key)
     # Seed additional policies (Cedar / forbid_rules) into the persistent
     # store so the proxy picks them up at session-start time. Policies are

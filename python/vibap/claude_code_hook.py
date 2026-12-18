@@ -715,6 +715,14 @@ def _evaluate_composed_policy(
     return final, decisions
 
 
+def _charges_call(verdict: str, outcomes: list[dict[str, Any]]) -> bool:
+    # A user can approve a prompt. Reserve its budget even if no post event arrives.
+    return verdict == "compliant" or (
+        verdict == "insufficient_evidence"
+        and any(item.get("backend") == "protect_ask" for item in outcomes)
+    )
+
+
 def _verified_pretool_session_state_unlocked(
     state: ChainState,
     public_key: Any,
@@ -771,7 +779,7 @@ def _verified_pretool_session_state_unlocked(
         claim
         for claim in receipt_claims
         if str(claim.get("step_id", "")).endswith(":pre")
-        and claim.get("verdict") == "compliant"
+        and _charges_call(claim.get("verdict", ""), claim.get("policy_decisions", []))
         and str(claim.get("grant_id", "")) == active_grant_id
     ]
     by_class: dict[str, int] = {}
@@ -846,9 +854,9 @@ def _advance_verified_session_cache_unlocked(
     chain_hasher.update(line)
     tool_call_count = cached.tool_call_count
     by_class = dict(cached.by_class)
-    if (
-        str(getattr(receipt_obj, "step_id", "")).endswith(":pre")
-        and getattr(receipt_obj, "verdict", "") == "compliant"
+    if str(getattr(receipt_obj, "step_id", "")).endswith(":pre") and _charges_call(
+        getattr(receipt_obj, "verdict", ""),
+        getattr(receipt_obj, "policy_decisions", []),
     ):
         tool_call_count += 1
         side_effect = str(getattr(receipt_obj, "side_effect_class", "none"))
@@ -971,10 +979,12 @@ def _emit_pre_tool_deny_unlocked(
     trace_id: str,
     hook_input: Mapping[str, Any],
     budget_remaining: Mapping[str, int],
+    ask: bool = False,
     measurements: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .proxy import Decision, PolicyEvent, _legacy_denial_reason
 
+    verdict = Decision.INSUFFICIENT_EVIDENCE if ask else Decision.DENY
     deny_event = PolicyEvent(
         timestamp=event.timestamp,
         step_id=event.step_id,
@@ -986,17 +996,17 @@ def _emit_pre_tool_deny_unlocked(
         target=event.target,
         resource_family=event.resource_family,
         side_effect_class=event.side_effect_class,
-        decision=Decision.DENY,
+        decision=verdict,
         reason=reason_text,
         passport_jti=event.passport_jti,
         trace_id=event.trace_id,
-        denial_reason=_legacy_denial_reason(Decision.DENY, reason_text),
+        denial_reason=_legacy_denial_reason(verdict, reason_text),
         budget_delta=event.budget_delta,
     )
     _, notice = _emit_chained_receipt_unlocked(
         state=state,
         private_key=private_key,
-        decision_enum=Decision.DENY,
+        decision_enum=verdict,
         event=deny_event,
         decisions=decisions,
         reason=reason_text,
@@ -1006,6 +1016,10 @@ def _emit_pre_tool_deny_unlocked(
         budget_remaining=budget_remaining,
     )
     output = _pre_tool_use_deny_output(f"ardur: blocked - {reason_text}")
+    if ask:
+        output["hookSpecificOutput"].update(
+            permissionDecision="ask", permissionDecisionReason=f"ardur: {reason_text}"
+        )
     if notice:
         output["systemMessage"] = notice
     return output
@@ -1116,6 +1130,17 @@ def handle_pre_tool_use(
                         measurements=unbound_metadata,
                     )
 
+            protection = None
+            if "hook_protect" in parent_claims:
+                from .hook_protect import protect_decision
+
+                protection = protect_decision(
+                    parent_claims,
+                    tool_name,
+                    HookScope("claude", tool_input_dict, hook_input.get("cwd")),
+                    permission_mode=hook_input.get("permission_mode"),
+                )
+
             if binding is not None and binding.handle is not None:
                 if runtime is None:
                     raise ClaudeChildBindingError(
@@ -1170,6 +1195,23 @@ def handle_pre_tool_use(
                         budget_remaining=budget_remaining,
                         measurements=child_metadata,
                     )
+                if protection and protection.decision == "Deny":
+                    event.budget_delta, remaining = _hook_budget_evidence(
+                        passport_claims=claims,
+                        session_state=session_state,
+                        event=event,
+                        permitted=False,
+                    )
+                    return _emit_pre_tool_deny_unlocked(
+                        state=state,
+                        private_key=private_key,
+                        event=event,
+                        decisions=[protection],
+                        reason_text=protection.reasons[0],
+                        trace_id=trace_id,
+                        hook_input=hook_input,
+                        budget_remaining=remaining,
+                    )
                 result = runtime.authorize_child_tool(
                     handle=binding.handle,
                     operation_id=operation_id,
@@ -1209,6 +1251,21 @@ def handle_pre_tool_use(
                         measurements=child_metadata,
                     )
                 authorized_child = (binding.handle, operation_id)
+                if protection:
+                    decisions.append(protection)
+                    if protection.backend == "protect_ask":
+                        return _emit_pre_tool_deny_unlocked(
+                            state=state,
+                            private_key=private_key,
+                            event=event,
+                            decisions=decisions,
+                            reason_text=protection.reasons[0],
+                            trace_id=trace_id,
+                            ask=True,
+                            hook_input=hook_input,
+                            budget_remaining=budget_remaining,
+                            measurements=child_metadata,
+                        )
                 receipt_obj, notice = _emit_chained_receipt_unlocked(
                     state=state,
                     private_key=private_key,
@@ -1263,6 +1320,12 @@ def handle_pre_tool_use(
                 session_state=session_state,
                 hook_scope=HookScope("claude", tool_input_dict, hook_input.get("cwd")),
             )
+
+            if protection:
+                decisions.append(protection)
+                if protection.decision == "Deny":
+                    final = "Deny"
+                    deny_reason_text = protection.reasons[0]
 
             if final == "Allow" and tool_name == "Agent":
                 assert runtime is not None and parent_usage is not None
@@ -1319,7 +1382,14 @@ def handle_pre_tool_use(
             )
             event.budget_delta = budget_delta
 
-            if final == "Deny":
+            ask = (
+                final == "Allow"
+                and protection is not None
+                and protection.backend == "protect_ask"
+            )
+            if ask or final != "Allow":
+                if ask:
+                    deny_reason_text = protection.reasons[0]
                 if deny_reason_text is None:
                     denier = next(
                         (
@@ -1341,6 +1411,7 @@ def handle_pre_tool_use(
                     event=event,
                     decisions=decisions,
                     reason_text=deny_reason_text,
+                    ask=ask,
                     trace_id=trace_id,
                     hook_input=hook_input,
                     budget_remaining=budget_remaining,

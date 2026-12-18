@@ -1,5 +1,33 @@
 # Ardur Claude Code Plugin
 
+## Protect files while you work
+
+Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)
+to `ARDUR.md` and rerun setup. For example, `- Never change: .env, release/`
+blocks recognized writes to that file and directory. Add `- Never read: .env`
+to block direct reads too. Existing tool and budget limits
+still apply. If you allow shell commands, tests and builds can execute
+code beyond the hook's view. Package installs may execute third-party
+code. They and Git fetches and pulls require review with Never read or
+Never send data out, unless a rule already blocks the call.
+
+A command like `make test` can run arbitrary steps. If other checks pass,
+the pre-hook requests confirmation for uncertain calls by default. The host
+may never show a prompt. Add `- If unsure: block` under `## Protect` to
+deny these calls on every supported local adapter. Use this for unattended runs.
+
+For a missing `permission_mode`, `default`, `plan` or `acceptEdits`, the
+default is to request confirmation. A missing mode gives no assurance
+that a person sees the request. The [hook contract](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+specifies a prompt for an explicit `ask` even though `acceptEdits` ordinarily
+auto-approves edits and common file commands. Use `If unsure: block` for
+headless runs. In `auto`, `dontAsk`, `bypassPermissions`
+or an unrecognized mode, the hook denies uncertain calls. A request uses
+one call of the budget and records `protect_ask` and `insufficient_evidence`
+before any answer. See the [hook input reference](https://code.claude.com/docs/en/hooks#common-input-fields),
+[permission modes](https://code.claude.com/docs/en/permission-modes)
+and [limits](../../docs/known-limitations.md#protect-rules).
+
 ## What it does
 
 This plugin protects Claude Code at the local tool boundary. `PreToolUse` runs

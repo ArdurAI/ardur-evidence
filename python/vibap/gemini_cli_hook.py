@@ -610,9 +610,17 @@ def _target_from_args(tool_name: str, args: Mapping[str, Any]) -> str:
     return tool_name
 
 
-def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+def _map_tool_call(
+    tool_name: str, tool_args: Mapping[str, Any], *, protect: bool = False
+) -> tuple[dict[str, Any], str]:
     normalized_name = str(tool_name or "").strip()
     key = normalized_name.lower().replace("-", "_")
+    if protect:
+        key = {
+            "replace": "edit_file",
+            "glob": "list_files",
+            "grep_search": "read_file",
+        }.get(key, key)
     mapping = _MAPPED_TOOLS.get(key)
     target = _target_from_args(normalized_name, tool_args)
     base = dict(tool_args)
@@ -768,6 +776,10 @@ def _evaluate_native_policy(
         policy_spec={},
     )
     decisions = [decision]
+    if "hook_protect" in claims:
+        from .hook_protect import protect_decision
+
+        decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
     final, _denier = compose_decisions(decisions)
     return final, decisions
 
@@ -898,7 +910,9 @@ def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) 
 
     tool_name = str(hook_input.get("tool_name", "") or "").strip() or "unknown_gemini_tool"
     tool_args = _normalize_tool_args(hook_input)
-    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args)
+    arguments, mapping_confidence = _map_tool_call(
+        tool_name, tool_args, protect="hook_protect" in claims
+    )
     trace_id = _trace_id_from_input(hook_input, claims)
     event = _build_policy_event(
         claims=claims,
@@ -998,6 +1012,11 @@ def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) 
             "status": "deny",
             "block": True,
             "message": f"ardur: blocked - {reason_text}",
+            **(
+                {"decision": "deny", "reason": reason_text}
+                if getattr(denier, "backend", "") in {"protect", "protect_ask_denied"}
+                else {}
+            ),
             "receipt_id": receipt_obj.receipt_id,
             "claim_boundary": "visible Gemini CLI hook/tool-boundary evidence only",
         }
@@ -1269,6 +1288,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             output = handle_pre_tool_call(hook_input, keys_dir=args.keys_dir)
             _print_json(output)
+            if output.get("decision") == "deny" and output.get("reason"):
+                # BeforeTool uses stderr for the blocking reason on exit 2.
+                print(output["reason"], file=sys.stderr)
             return 2 if output.get("block") else 0
         except Exception:  # Never echo host input or journal paths.
             warn("ardur: gemini hook handler crashed")

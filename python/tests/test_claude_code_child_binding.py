@@ -85,6 +85,7 @@ def _configure_runtime(
     monkeypatch,
     *,
     parent_max_tool_calls: int = 12,
+    protect: list[str] | None = None,
     write_policy: bool = True,
     child_allowed_tools: tuple[str, ...] = ("Read",),
     child_max_tool_calls: int = 2,
@@ -107,7 +108,12 @@ def _configure_runtime(
         delegation_allowed=delegation_allowed,
         max_delegation_depth=1 if delegation_allowed else 0,
     )
-    token = issue_passport(mission, private_key, ttl_s=600)
+    token = issue_passport(
+        mission,
+        private_key,
+        ttl_s=600,
+        extra_claims={"hook_protect": protect} if protect else None,
+    )
     policy_file = workspace / "child-policies.json"
     if write_policy:
         _write_policy(
@@ -906,3 +912,23 @@ def test_malformed_binding_reverse_index_fails_closed_before_tool_execution(
 
     assert "deny" == output["hookSpecificOutput"]["permissionDecision"]
     assert "receipt chain is unavailable" in _deny_reason(output)
+
+
+def test_bound_child_keeps_parent_file_rules(tmp_path, monkeypatch):
+    keys, workspace = _configure_runtime(
+        tmp_path, monkeypatch, protect=["Never read: private/"]
+    )
+    assert handle_pre_tool_use(_agent_pre(tool_use_id="reserve"), keys_dir=keys)[
+        "continue"
+    ]
+    handle_subagent_start(_start(agent_id="child"), keys_dir=keys)
+    result = handle_pre_tool_use(
+        _child_pre(
+            agent_id="child",
+            tool_use_id="read",
+            tool_name="Read",
+            tool_input={"file_path": str(workspace / "private" / "note")},
+        ),
+        keys_dir=keys,
+    )
+    assert "Never read: private/" in _deny_reason(result)

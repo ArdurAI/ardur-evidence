@@ -83,6 +83,72 @@ check. The scan can block harmless text and cannot
 prove shell confinement. Generic proxy calls, including those made through
 `ardur run`, cannot establish a built-in tool schema from a name alone.
 
+## Protect rules
+
+The [optional profile rules](reference/ardur-md-profile.md#protect) check
+visible inputs before a local tool runs. They rely on the reported working
+directory and filesystem at that instant. Case and Unicode comparisons
+err on the side of blocking aliases. Ambiguous paths and multiply linked
+file operands can be blocked even when harmless. With a Never read rule,
+a search checks linked directories too. Dangling links expose no contents.
+The hook asks if a link reaches a protected path or a directory that could
+contain one, or if it cannot safely resolve the target. It also asks for
+ambiguous hard links or when a search would need to inspect more than
+4,096 entries per root, including entries in linked directories. A file or
+link can still change between checking and use.
+
+Shell checks recognize common spellings of deletion, redirection, copying,
+editing, reading, network transfer and publishing commands. They do not
+interpret a full shell language. Unknown scripts, substitutions and pipelines
+into a shell can require review. Aliases, option syntax, wrappers, expansion,
+environment settings and executable substitutions can hide effects.
+
+- **Working directory.** The hook tracks simple `cd` steps within a command.
+  If a command ends with `cd` and the shell keeps the new directory, the
+  host must report that directory as `cwd` on the next call. The hook
+  cannot recover a missing or stale working directory from earlier calls.
+- **Project settings.** Check mode can still write files. The hook looks
+  for Ruff fix settings, but does not inspect mypy `cache_dir`, flake8
+  `output-file`, golangci-lint `issues.fix` or TypeScript `tsBuildInfoFile`
+  with `incremental` enabled. A project can redirect caches, reports or
+  build state into a restricted folder, or enable source edits.
+  A Cargo `--config` file is checked as a read. Its contents can select
+  programs that the hook cannot see.
+- **Formatters.** The hook checks visible targets for `black`, `ruff format`,
+  `prettier --write`, `gofmt -w`, `cargo fmt`, `eslint --fix`, `rustfmt` and
+  `clang-format -i`. It assumes the current folder for a write with no
+  target. Configuration, plugins and workspace discovery can change which
+  files a tool touches.
+- **Git history.** With Never read, unbounded content requests like
+  `git show`, `git diff`, `git log -p`, `git log -L`, `git grep`, `git blame`,
+  `git cat-file` and `git archive` can require review. The hook looks up
+  the nearest `.git` directory or file for repository-relative `REV:path`
+  arguments. A missing root requires review. Checking visible paths cannot trace
+  earlier names, object contents or copies of protected data.
+- **Repository configuration.** Even `git status` can run a command via
+  `core.fsmonitor`. A diff can run `diff.external` or textconv filters.
+- **Transfers.** Never send data out blocks `curl`, `wget`, `ssh`, `scp`,
+  `sftp`, `nc`, `ncat`, `socat`, `telnet`, `ftp`, `git push` and `rsync` with a
+  colon in an argument. It also blocks a visible `://` argument on `aws`,
+  `gsutil`, `rclone`, `az`, `http`, `httpie`, `git`, `gh`, `docker`, `npm`, `pnpm`,
+  `yarn`, `twine`, `poetry`, `cargo` and `gem`. Other clients, implicit
+  endpoints and subprocess traffic have no general transfer check.
+- **Install and fetch.** Never read or Never send data out requests review
+  for `git fetch`, `git pull`, npm, pnpm and yarn `install` or `ci`, pip and
+  Poetry installs, `uv sync`, `uv pip install`, `uv pip sync`, `cargo fetch`
+  and `go mod download`. Explicit denials still win. Package installation
+  can execute third-party code. Even local builds, tests, linters and Git
+  hooks can read or change files and contact remotes outside the visible
+  command. Block shell access when these effects are unacceptable.
+
+Only the interactive pre-hook requests confirmation. The host can handle
+the request without asking a person. Use `- If unsure: block` under
+`## Protect` for unattended work. The other local
+adapters deny an uncertain call and explain why. The app-server fixture
+reports a blocking decision to its caller. Enforcement depends on the caller
+honoring that decision. The signed prompt outcome records uncertainty at
+request time and says nothing about the eventual answer or execution.
+
 ## Evidence limits
 
 If a delegated tool or gateway can hide all relevant side effects and emits no

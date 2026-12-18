@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "3924dc0dfb80a7b1298bb19d117ff83ba5cd660cf358317babaeaef435b9b29c"
+source_sha256: "1899fa05d645baf4b55c70880debf4997728f80a9af37c17e20d8b619268ab76"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,12 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Added
+- Add optional `## Protect` rules to local hook profiles. Protect files
+  and folders, block common deletion, transfer and publishing commands,
+  and record requests for confirmation in signed receipts. Local adapters
+  without prompt support deny uncertain calls.
 
 ### Fixed
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also

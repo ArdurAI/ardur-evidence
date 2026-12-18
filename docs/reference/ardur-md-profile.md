@@ -67,6 +67,85 @@ contribute to the corresponding allow/block list.
 Lines outside known sections are ignored. HTML comments (`<!-- ... -->`) are
 ignored.
 
+## Protect
+
+Want to edit code but keep release files untouched? Add these lines to
+your profile and run setup again to activate them.
+
+```markdown
+## Protect
+- Never change: .env, release/
+- Never read: private/
+- Never delete files
+- Never send data out
+- Never publish
+```
+
+Copy the [complete example](../../examples/missions/ARDUR.md)
+into your project to try it. Keep just the rules you need. Use one bullet
+per rule and separate paths with commas. Unknown rules, missing paths and
+paths outside the protected folder stop setup. Use the exact heading
+`## Protect`. Inside that section, a line starting with `#` must be an exact
+known section heading, such as `## Block`. Remove unused bullets.
+
+- Paths start at **Protect folder**. An absolute path inside it works too.
+  A folder covers its contents. Use `*` for part of a name, `?` for one
+  character and `**` for any number of folders. For example,
+  `Never change: **/*.lock` covers lock files at any depth.
+- **Never change** blocks recognized writes, edits and replacements. Add
+  **Never read** separately to block direct reads. Searching inside a
+  private folder is blocked. A broad search can require confirmation.
+  Bare `rg PATTERN` searches the current tree and asks if it could reach
+  a Never read path. So does `grep -r PATTERN .`. Implicit recursive
+  `grep -r PATTERN` can still be denied. Prefer `rg PATTERN src/` when
+  only that folder is needed. Listing
+  names alone does not establish that file contents were read.
+- **Never delete files** blocks recognized deletions and asks about
+  possible removals by `patch`, `git apply`, `git reset --hard`, `git stash pop`,
+  merges and other working-tree rewrites.
+- **Never send data out** blocks recognized shell transfers including
+  `curl`, `wget`, `ssh`, `scp`, `sftp`, `nc`, `ncat`, `socat`, `telnet`, `ftp`,
+  remote-style `rsync` operands and `git push`. It also checks explicit
+  URLs on selected clients. It cannot see connections made inside scripts,
+  tests, builds, plugins or other processes. See the
+  [coverage list and limits](../known-limitations.md#protect-rules).
+- **Never publish** covers common pushes, package releases and pull
+  request merges.
+- Rules can only restrict tools you already allow. A blocked shell stays
+  blocked. If you allow it, familiar commands like `git status` and
+  `pytest` can run. With **Never change**, broad rewrites like `git restore`,
+  `git pull` and `patch` need review. A formatter like `black src/` can
+  run when its operands are clear of restrictions. In recognized check
+  modes, **Never change** checks explicit targets and outputs without
+  treating every file under an input folder as a write. **Never read**
+  can still require review when a search may include protected files.
+  Prefer `git diff -- src/` over an unrestricted diff. See the
+  [limits of project settings and working directory tracking](../known-limitations.md#protect-rules).
+  With **Never read** or **Never send data out**, package installs,
+  `git fetch` and `git pull` ask for review because they may contact
+  remotes. Installation can run third-party code. Without either rule,
+  other protections still apply, including checks for working-tree rewrites.
+
+The optional bullet `- If unsure: block` denies uncertain calls on all
+supported local adapters. Choose it for unattended work. The default,
+`- If unsure: ask`, requests confirmation on the interactive pre-hook
+when other checks pass. That includes unknown tools. A request does
+not guarantee a human will see it, especially if the host omits
+`permission_mode`. Missing mode, `default`, `plan` and `acceptEdits` use
+`ask`. Claude Code's [permission modes](https://code.claude.com/docs/en/permission-modes)
+describe automatic edits and common file commands as baseline approvals.
+The [PreToolUse contract](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+specifies an explicit prompt for a hook's `ask`. The mode itself has no
+documented override for that prompt. A [host or mod](https://code.claude.com/docs/en/permissions#precedence-among-rules-hooks-and-mods)
+may still answer or skip it. Use `If unsure: block` for headless runs.
+The hook denies uncertain calls in `auto`, `dontAsk`, `bypassPermissions` and
+unrecognized modes. Other local adapters deny when they cannot ask.
+
+Setup adds the validated rules to the signed passport as `hook_protect`
+for local pre-call hooks. The claim is absent without rules. The hook uses
+the signed folder and rules until you run setup again. Other integrations
+do not automatically enforce them.
+
 ## Friendly Tool Aliases
 
 Items inside the `## Allow` and `## Block` sections are expanded through a

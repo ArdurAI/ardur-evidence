@@ -880,6 +880,10 @@ def _evaluate_native_policy(
         policy_spec={},
     )
     decisions = [decision]
+    if "hook_protect" in claims:
+        from .hook_protect import protect_decision
+
+        decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
     final, _denier = compose_decisions(decisions)
     return final, decisions
 
@@ -1074,6 +1078,16 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_codex_host_event_schema"],
         }
 
+    if (
+        "hook_protect" in claims
+        and tool_name == "apply_patch"
+        and "workdir" in host_event
+    ):
+        # Keep conflicting values unverifiable and on the normal receipt path.
+        directory = host_event["workdir"]
+        if tool_args.get("workdir", directory) != directory:
+            directory = None
+        tool_args = {**tool_args, "workdir": directory}
     final, decisions = _evaluate_native_policy(
         event,
         claims,

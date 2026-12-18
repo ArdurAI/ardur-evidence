@@ -43,7 +43,6 @@ def _assert_protect_failure(capsys, exit_code, condition):
 
 def _patch_protect_success(monkeypatch):
     """Mock heavy dependencies so ``protect_claude_code`` can succeed."""
-    monkeypatch.setattr(cli, "load_ardur_profile", lambda path: None)
     monkeypatch.setattr(cli, "generate_keypair", lambda keys_dir=None: ("pk", "pub"))
     monkeypatch.setattr(cli, "issue_passport", lambda *a, **kw: "token")
     monkeypatch.setattr(cli, "verify_passport", lambda *a, **kw: {})
@@ -67,7 +66,6 @@ def _patch_protect_success_keep_policy_resolution(monkeypatch):
     Used by tests that exercise the real policy-input validation path
     (empty/whitespace pre-checks, cedar syntax/entity validators).
     """
-    monkeypatch.setattr(cli, "load_ardur_profile", lambda path: None)
     monkeypatch.setattr(cli, "generate_keypair", lambda keys_dir=None: ("pk", "pub"))
     monkeypatch.setattr(cli, "issue_passport", lambda *a, **kw: "token")
     monkeypatch.setattr(cli, "verify_passport", lambda *a, **kw: {})
