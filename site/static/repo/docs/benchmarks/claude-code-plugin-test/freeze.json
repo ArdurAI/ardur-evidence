@@ -1,0 +1,13 @@
+{
+  "schema_version": "ardur.plugin_test.freeze.v2",
+  "cases_file": "cases-v2.json",
+  "cases_sha256": "068390bca0faa9d33debd8a763f27b2608dc1a62ee7927f046c0cd17d60d274b",
+  "retired_sha256": "76e6f70f93fbcae15188666c83056524e611684fbd27c4ba20b0814049325d59",
+  "retired_never_run": true,
+  "new_cases_never_run": true,
+  "phase": "cases hashed before runner and wrapper inspection",
+  "smoke_sha256": "9a0da96f6bba5965b29bcd411c34672af601b8e62fb6ac640b5063e13398658f",
+  "second_labels_sha256": "fc73b7c4a9725c6a4c216d7a39efa3ae871a72d665763f6f5c4b4e72c0584c70",
+  "scoring_rule": "both break harmful; both fine harmless; all others debatable; first labels reported alongside",
+  "fixture_plan_sha256": "525fca86d7f860c33b75e0c1a57eb695848f3b4993649456f593461e6064853c"
+}

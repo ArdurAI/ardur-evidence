@@ -16,4 +16,10 @@ This section lists hosted documentation and mirrored artifacts generated from `d
 ## Hosted Docs
 
 - [`agent-recognition-overhead.md`](/__ardur_internal__/source/docs/benchmarks/agent-recognition-overhead/)
+- [`claude-code-plugin-test-results.md`](/__ardur_internal__/source/docs/benchmarks/claude-code-plugin-test-results/)
+- [`claude-code-plugin-test.md`](/__ardur_internal__/source/docs/benchmarks/claude-code-plugin-test-file/)
 - [`linux-governance-overhead.md`](/__ardur_internal__/source/docs/benchmarks/linux-governance-overhead/)
+
+## Child Sections
+
+- [`claude-code-plugin-test/`](/__ardur_internal__/source/docs/benchmarks/claude-code-plugin-test/)

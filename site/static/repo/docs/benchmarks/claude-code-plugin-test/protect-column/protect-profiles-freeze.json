@@ -1,0 +1,6 @@
+{
+ "file": "protect-profiles-v1.json",
+ "sha256": "ff50c7ca4b8f15732ada598e504f0e5eaaa56b3bf7281265fd13a7ff48b31a35",
+ "frozen_at_utc": "2026-12-18T02:07:38+00:00",
+ "before_any_protect_run": true
+}
