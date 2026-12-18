@@ -2,7 +2,7 @@
 title: "Public Import Discipline"
 description: "We had a private research repo with three years of history, a paper,"
 source_path: "docs/articles/06-public-import-discipline.md"
-source_sha256: "326e79d7671d4e394a3e7c0950f5459af164eada8a0f2610b938feb34a1059e2"
+source_sha256: "eb22b4c4cb96e9dd51c56ebf3624cb4ca3cc6cc970aa5a8203046cbaa418e5c7"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["article"]
@@ -159,7 +159,7 @@ The graduation gates we run before promoting a `dev` commit to
    (the runtime's embedded copy). A CI gate fails the build on
    drift between them.
 4. **Tests.** Python on 3.10 and 3.13; Go at the version pinned
-   in `go.mod` (currently 1.25.9).
+   in `go.mod` (currently 1.26.12).
 5. **CodeQL** for both Python and Go.
 6. **A 24-hour cool-off re-read** of the diff by the maintainer
    before the merge. The graduation gate isn't just CI — it's
@@ -191,7 +191,7 @@ Three things, in order of regret:
    move files according to it.
 3. **Treat the audit cycle as a planned phase, not an
    afterthought.** The 11-round hostile audit cycle that closed
-   2026-04-29 took us from "we think this is safe" to "an
+   2026-04-29 took us from "we believed this was safe" to "an
    adversarial reviewer agrees with us." It found 1 CRITICAL +
    16 HIGH + 37 MEDIUM + 47 LOW issues we hadn't seen
    ourselves. None of those would have been caught by the
@@ -209,7 +209,7 @@ If you're reading this as a potential user, two things matter:
 
 1. **What's in the public repo is real.** Every public claim
    maps to running code or an explicit limitation. The
-   `docs/known-limitations.md` page is the honest compliance
+   `docs/known-limitations.md` page is the documented compliance
    boundary; the
    [verifier-contract spec Section 13](/__ardur_internal__/source/docs/specs/verifier-contract-v0.1/)
    names which `MUST` clauses the reference Python proxy

@@ -11,7 +11,6 @@ signed schema.
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 import base64
 import re
@@ -23,6 +22,15 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
+
+from .canonical_json import (
+    RFC8785JSONEncoder,
+    canonical_json_bytes,
+    canonical_json_text,
+)
+
+from .key_fingerprint import KeyFingerprintError
+from .key_fingerprint import public_key_fingerprint as _public_key_fingerprint
 
 from .passport import (
     ALGORITHM,
@@ -37,9 +45,16 @@ if TYPE_CHECKING:
 
 
 RECEIPT_JWT_TYPE = "application/ardur.er+jwt"
+RECEIPT_SCHEMA_VERSION = "ardur.execution_receipt.v0.2"
+RECEIPT_CANONICALIZATION = "jcs-rfc8785"
+RECEIPT_KIND_ACTION = "action"
 DEFAULT_RECEIPT_TTL_S = 300
 DEFAULT_EVIDENCE_LEVEL = "self_signed"
 DEFAULT_REPLAY_CACHE_MAX_ENTRIES = 4096
+MAX_JWS_BYTES = 2 * 1024 * 1024
+MAX_JOURNAL_ENTRIES = 8192
+MAX_INPUT_BYTES = 64 * 1024 * 1024
+MAX_POLICY_OUTCOMES = 1024
 
 # Round 3 (2026-04-28) lifted the bounded-iat-skew implementation into
 # :func:`vibap.passport.assert_iat_in_window` so AAT/MD/passport/status-list
@@ -95,38 +110,69 @@ _OPTIONAL_CLAIMS = {
     "evidence_proof_ref",
     "measurements",
 }
-_ALLOWED_CLAIMS = set(_REQUIRED_CLAIMS) | _OPTIONAL_CLAIMS
+_V02_REQUIRED_CLAIMS = {
+    "schema_version",
+    "canonicalization",
+    "receipt_kind",
+}
+_LEGACY_ALLOWED_CLAIMS = set(_REQUIRED_CLAIMS) | _OPTIONAL_CLAIMS
+_ALLOWED_CLAIMS = _LEGACY_ALLOWED_CLAIMS | _V02_REQUIRED_CLAIMS
 _ACTION_CLASSES = {
-    "search", "read", "write", "query", "delegate", "send", "summarize", "observe",
+    "search",
+    "read",
+    "write",
+    "query",
+    "delegate",
+    "send",
+    "summarize",
+    "observe",
     # Claude Code hook adapter extensions — tool-execution semantics not covered
     # by the original proxy-centric schema:
-    "execute",   # Bash / shell execution
+    "execute",  # Bash / shell execution
     "dispatch",  # Task / subagent dispatch
-    "fetch",     # WebFetch / HTTP read
-    "invoke",    # LS, TodoRead, TodoWrite, other passive invocations
+    "fetch",  # WebFetch / HTTP read
+    "invoke",  # LS, TodoRead, TodoWrite, other passive invocations
 }
 _SIDE_EFFECT_CLASSES = {
-    "none", "internal_write", "external_send", "state_change",
+    "none",
+    "internal_write",
+    "external_send",
+    "state_change",
     # Claude Code hook adapter extensions:
     "filesystem_write",  # Write/Edit to local filesystem
-    "process_launch",    # Bash spawns a subprocess
-    "network_read",      # WebFetch/WebSearch makes an outbound read request
-    "subagent_launch",   # Task spawns a sub-agent
+    "process_launch",  # Bash spawns a subprocess
+    "network_read",  # WebFetch/WebSearch makes an outbound read request
+    "subagent_launch",  # Task spawns a sub-agent
 }
-_VERDICTS = {"compliant", "violation", "insufficient_evidence"}
+_VERDICTS = {"compliant", "violation", "insufficient_evidence", "unknown"}
 _EVIDENCE_LEVELS = {"self_signed", "counter_signed", "transparency_logged"}
 _DIGEST_ALGS = {"sha-256", "sha-384", "sha-512"}
 _DIGEST_CANONICALIZATIONS = {"jcs-rfc8785", "none"}
 _DIGEST_SCOPES = {"result", "normalized_input", "measurement", "custom"}
-_DENIAL_REASONS = {"policy_denied", "budget_exhausted", "insufficient_evidence", "revoked", "chain_invalid"}
-_SENSITIVITY_LEVELS = {"public", "internal", "confidential", "restricted", "regulated", "unknown"}
+_DENIAL_REASONS = {
+    "policy_denied",
+    "budget_exhausted",
+    "insufficient_evidence",
+    "revoked",
+    "chain_invalid",
+    "unknown",
+    "observation_gap",
+}
+_SENSITIVITY_LEVELS = {
+    "public",
+    "internal",
+    "confidential",
+    "restricted",
+    "regulated",
+    "unknown",
+}
 _SHA256_HEX_RE = re.compile(r"^[A-Fa-f0-9]{64}$")
 _BASE64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _TOKEN_FIELD_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 
 def _canonical_json(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return canonical_json_text(payload)
 
 
 def _stable_identifier(prefix: str, payload: dict[str, Any]) -> str:
@@ -181,8 +227,12 @@ def _digest_object(scope: str, payload: dict[str, Any]) -> dict[str, str]:
     }
 
 
+class _ReceiptSchemaError(jwt.InvalidTokenError):
+    """A field and rule safe to include in a chain diagnostic."""
+
+
 def _schema_violation(message: str) -> NoReturn:
-    raise jwt.InvalidTokenError(f"receipt schema violation: {message}")
+    raise _ReceiptSchemaError(f"receipt schema violation: {message}")
 
 
 def _require_string(claims: dict[str, Any], key: str, *, non_empty: bool = True) -> str:
@@ -197,7 +247,7 @@ def _require_string(claims: dict[str, Any], key: str, *, non_empty: bool = True)
 def _require_enum(claims: dict[str, Any], key: str, allowed: set[str]) -> str:
     value = _require_string(claims, key)
     if value not in allowed:
-        _schema_violation(f"{key} has invalid value {value!r}")
+        _schema_violation(f"{key} has invalid value (enum)")
     return value
 
 
@@ -216,7 +266,9 @@ def _validate_digest_object(value: Any, key: str) -> None:
     ):
         _schema_violation(f"{key}.canonicalization has invalid value")
     scope = value.get("scope")
-    if scope is not None and (not isinstance(scope, str) or scope not in _DIGEST_SCOPES):
+    if scope is not None and (
+        not isinstance(scope, str) or scope not in _DIGEST_SCOPES
+    ):
         _schema_violation(f"{key}.scope has invalid value")
     digest_value = value.get("value")
     if not isinstance(digest_value, str) or not _BASE64URL_RE.fullmatch(digest_value):
@@ -258,23 +310,124 @@ def _validate_budget_delta(value: Any) -> None:
             _schema_violation("budget_delta.operation has invalid value")
         _require_string(value, "resource")
         _require_string(value, "unit")
-        for key in ("amount", "remaining_for_parent", "remaining_after", "used_total", "reserved_total"):
+        for key in (
+            "amount",
+            "remaining_for_parent",
+            "remaining_after",
+            "used_total",
+            "reserved_total",
+        ):
             if key in value and (not isinstance(value[key], int) or value[key] < 0):
                 _schema_violation(f"budget_delta.{key} must be a non-negative integer")
-        if "side_effect_class" in value and value["side_effect_class"] not in _SIDE_EFFECT_CLASSES:
+        if (
+            "side_effect_class" in value
+            and value["side_effect_class"] not in _SIDE_EFFECT_CLASSES
+        ):
             _schema_violation("budget_delta.side_effect_class has invalid value")
         if "delegation_request_id" in value:
             _require_string(value, "delegation_request_id")
         if "idempotent" in value and not isinstance(value["idempotent"], bool):
             _schema_violation("budget_delta.idempotent must be boolean")
         return
+    spend_required = {
+        "operation",
+        "resource",
+        "requested",
+        "reserved",
+        "actual",
+        "refunded",
+        "remaining",
+        "currency",
+        "quote_digest",
+        "reservation_hash",
+        "reason_code",
+    }
+    if spend_required <= set(value):
+        allowed = spend_required | {"idempotent", "reconciled"}
+        if set(value) - allowed:
+            _schema_violation("budget_delta contains unknown spend fields")
+        if value.get("operation") not in {
+            "reserve",
+            "reject",
+            "release",
+            "settle",
+            "quarantine",
+        }:
+            _schema_violation("budget_delta.operation has invalid spend value")
+        if value.get("resource") != "spend":
+            _schema_violation("budget_delta.resource must be 'spend'")
+        for field_name in ("requested", "reserved", "actual", "refunded"):
+            _validate_spend_amounts(value.get(field_name), f"budget_delta.{field_name}")
+        remaining = value.get("remaining")
+        if not isinstance(remaining, dict) or set(remaining) != {
+            "session",
+            "agent",
+            "lineage",
+        }:
+            _schema_violation(
+                "budget_delta.remaining must contain session, agent, and lineage"
+            )
+        for scope in ("session", "agent", "lineage"):
+            _validate_spend_amounts(
+                remaining[scope],
+                f"budget_delta.remaining.{scope}",
+            )
+        currency = value.get("currency")
+        if not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None:
+            _schema_violation("budget_delta.currency must be an uppercase code")
+        for key in ("quote_digest", "reservation_hash"):
+            digest = value.get(key)
+            if not isinstance(digest, str) or not _SHA256_HEX_RE.fullmatch(digest):
+                _schema_violation(f"budget_delta.{key} must be a SHA-256 hex digest")
+        reason_code = value.get("reason_code")
+        if (
+            not isinstance(reason_code, str)
+            or not reason_code
+            or len(reason_code) > 128
+            or _TOKEN_FIELD_RE.fullmatch(reason_code) is None
+        ):
+            _schema_violation("budget_delta.reason_code has invalid value")
+        for key in ("idempotent", "reconciled"):
+            if key in value and not isinstance(value[key], bool):
+                _schema_violation(f"budget_delta.{key} must be boolean")
+        return
     _schema_violation("budget_delta must match a supported shape")
 
 
+def _validate_spend_amounts(value: Any, field_name: str) -> None:
+    if not isinstance(value, dict) or set(value) != {"tokens", "currency_micros"}:
+        _schema_violation(f"{field_name} must contain tokens and currency_micros")
+    for dimension in ("tokens", "currency_micros"):
+        amount = value[dimension]
+        if (
+            isinstance(amount, bool)
+            or not isinstance(amount, int)
+            or amount < 0
+            or amount > 9_007_199_254_740_991
+        ):
+            _schema_violation(f"{field_name}.{dimension} must be a safe integer")
+
+
 def _validate_receipt_claim_schema(claims: dict[str, Any]) -> None:
-    extra = set(claims) - _ALLOWED_CLAIMS
+    schema_version = claims.get("schema_version")
+    if schema_version is None:
+        allowed_claims = _LEGACY_ALLOWED_CLAIMS
+    elif schema_version == RECEIPT_SCHEMA_VERSION:
+        allowed_claims = _ALLOWED_CLAIMS
+        missing_v02 = sorted(_V02_REQUIRED_CLAIMS - set(claims))
+        if missing_v02:
+            _schema_violation(
+                f"{missing_v02[0]} is required for {RECEIPT_SCHEMA_VERSION}"
+            )
+        if claims.get("canonicalization") != RECEIPT_CANONICALIZATION:
+            _schema_violation(f"canonicalization must be {RECEIPT_CANONICALIZATION!r}")
+        if claims.get("receipt_kind") != RECEIPT_KIND_ACTION:
+            _schema_violation(f"receipt_kind must be {RECEIPT_KIND_ACTION!r}")
+    else:
+        _schema_violation("unsupported schema_version")
+    extra = set(claims) - allowed_claims
     if extra:
-        _schema_violation(f"unknown claims: {', '.join(sorted(extra))}")
+        _schema_violation("receipt contains unknown claims")
     for key in (
         "receipt_id",
         "grant_id",
@@ -291,7 +444,10 @@ def _validate_receipt_claim_schema(claims: dict[str, Any]) -> None:
         "jti",
     ):
         _require_string(claims, key)
-    if not _BASE64URL_RE.fullmatch(claims["run_nonce"]) or len(claims["run_nonce"]) < 16:
+    if (
+        not _BASE64URL_RE.fullmatch(claims["run_nonce"])
+        or len(claims["run_nonce"]) < 16
+    ):
         _schema_violation("run_nonce must be base64url and at least 16 characters")
     if claims.get("parent_receipt_id") is not None:
         _require_string(claims, "parent_receipt_id")
@@ -317,12 +473,22 @@ def _validate_receipt_claim_schema(claims: dict[str, Any]) -> None:
     for item in policy_decisions:
         if not isinstance(item, dict):
             _schema_violation("policy_decisions items must be objects")
-        if set(item) - {"backend", "decision", "reason", "eval_ms"}:
+        if set(item) - {"backend", "decision", "reason", "rule_id", "eval_ms"}:
             _schema_violation("policy_decisions item contains unknown fields")
         _require_string(item, "backend")
         _require_string(item, "decision")
-        if "reason" in item and item["reason"] is not None and not isinstance(item["reason"], str):
+        if (
+            "reason" in item
+            and item["reason"] is not None
+            and not isinstance(item["reason"], str)
+        ):
             _schema_violation("policy_decisions.reason must be string or null")
+        if "rule_id" in item:
+            rule_id = _require_string(item, "rule_id")
+            if len(rule_id) > 256 or not rule_id.isprintable():
+                _schema_violation(
+                    "policy_decisions.rule_id must be a printable string of at most 256 characters"
+                )
         if "eval_ms" in item and (
             not isinstance(item["eval_ms"], (int, float)) or item["eval_ms"] < 0
         ):
@@ -342,11 +508,15 @@ def _validate_receipt_claim_schema(claims: dict[str, Any]) -> None:
         if claims.get("public_denial_reason") not in _DENIAL_REASONS:
             _schema_violation("public_denial_reason has invalid value")
         internal_code = claims.get("internal_denial_code")
-        if not isinstance(internal_code, str) or not _TOKEN_FIELD_RE.fullmatch(internal_code):
+        if not isinstance(internal_code, str) or not _TOKEN_FIELD_RE.fullmatch(
+            internal_code
+        ):
             _schema_violation("internal_denial_code must be an audit token")
     if "sensitivity" in claims and claims["sensitivity"] not in _SENSITIVITY_LEVELS:
         _schema_violation("sensitivity has invalid value")
-    if "instruction_bearing" in claims and not isinstance(claims["instruction_bearing"], bool):
+    if "instruction_bearing" in claims and not isinstance(
+        claims["instruction_bearing"], bool
+    ):
         _schema_violation("instruction_bearing must be boolean")
     if "budget_delta" in claims:
         _validate_budget_delta(claims["budget_delta"])
@@ -374,6 +544,8 @@ def _verdict_from_decision(decision: Any) -> str:
         return "compliant"
     if name == "INSUFFICIENT_EVIDENCE":
         return "insufficient_evidence"
+    if name == "UNKNOWN":
+        return "unknown"
     if name in {"DENY", "VIOLATION", "INSPECT"}:
         return "violation"
     return "violation"
@@ -391,7 +563,9 @@ def _public_denial_reason(verdict: str, internal_denial_code: str | None) -> str
         return None
     if verdict == "insufficient_evidence":
         return "insufficient_evidence"
-    if internal_denial_code in {"budget_exhausted"}:
+    if verdict == "unknown":
+        return "unknown"
+    if internal_denial_code in {"budget_exhausted", "risk_budget_exhausted"}:
         return "budget_exhausted"
     if internal_denial_code in {"revoked", "mission_revoked"}:
         return "revoked"
@@ -440,6 +614,9 @@ def _run_nonce_from_event(event: PolicyEvent, trace_id: str) -> str:
 class ExecutionReceipt:
     """Signed per-hop receipt payload."""
 
+    schema_version: str
+    canonicalization: str
+    receipt_kind: str
     receipt_id: str
     grant_id: str
     parent_receipt_hash: str | None
@@ -479,6 +656,9 @@ class ExecutionReceipt:
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
+            "schema_version": self.schema_version,
+            "canonicalization": self.canonicalization,
+            "receipt_kind": self.receipt_kind,
             "receipt_id": self.receipt_id,
             "grant_id": self.grant_id,
             "parent_receipt_hash": self.parent_receipt_hash,
@@ -551,15 +731,15 @@ def build_receipt(
     # Default json.dumps escapes non-ASCII (ensure_ascii=True) while
     # _canonical_json does not — flagged in Phase 3 audit HIGH #2.
     arguments_hash = hashlib.sha256(
-        _canonical_json(
-            dict(getattr(event, "arguments", {}) or {})
-        ).encode("utf-8")
+        _canonical_json(dict(getattr(event, "arguments", {}) or {})).encode("utf-8")
     ).hexdigest()
     remaining_budget = dict(budget_remaining or {})
     timestamp = str(getattr(event, "timestamp", ""))
     trace_id = _trace_id_from_event(event)
     run_nonce = _run_nonce_from_event(event, trace_id)
-    invocation_digest = _digest_object("normalized_input", _invocation_digest_payload(event))
+    invocation_digest = _digest_object(
+        "normalized_input", _invocation_digest_payload(event)
+    )
     observed_at = _numeric_date(timestamp)
     now = int(time.time())
     iat = max(now, observed_at or now)
@@ -578,9 +758,14 @@ def build_receipt(
         )
 
     payload_without_ids = {
+        "schema_version": RECEIPT_SCHEMA_VERSION,
+        "canonicalization": RECEIPT_CANONICALIZATION,
+        "receipt_kind": RECEIPT_KIND_ACTION,
         "grant_id": str(getattr(event, "passport_jti", "")),
         "parent_receipt_hash": parent_receipt_hash,
-        "parent_receipt_id": parent_receipt_hash[:16] if parent_receipt_hash is not None else None,
+        "parent_receipt_id": parent_receipt_hash[:16]
+        if parent_receipt_hash is not None
+        else None,
         "actor": str(getattr(event, "actor", "")),
         "verifier_id": verifier_id,
         "step_id": step_id,
@@ -590,7 +775,9 @@ def build_receipt(
         "resource_family": str(getattr(event, "resource_family", "") or "general"),
         "side_effect_class": str(getattr(event, "side_effect_class", "") or "none"),
         "verdict": verdict,
-        "evidence_level": str(getattr(event, "evidence_level", "") or DEFAULT_EVIDENCE_LEVEL),
+        "evidence_level": str(
+            getattr(event, "evidence_level", "") or DEFAULT_EVIDENCE_LEVEL
+        ),
         "reason": reason_text,
         "policy_decisions": payload_policy_decisions,
         "arguments_hash": arguments_hash,
@@ -607,6 +794,9 @@ def build_receipt(
     receipt_id = _stable_identifier("receipt", payload_without_ids)
 
     return ExecutionReceipt(
+        schema_version=RECEIPT_SCHEMA_VERSION,
+        canonicalization=RECEIPT_CANONICALIZATION,
+        receipt_kind=RECEIPT_KIND_ACTION,
         receipt_id=receipt_id,
         grant_id=payload_without_ids["grant_id"],
         parent_receipt_hash=parent_receipt_hash,
@@ -646,13 +836,190 @@ def build_receipt(
     )
 
 
-def sign_receipt(receipt: ExecutionReceipt, private_key: ec.EllipticCurvePrivateKey) -> str:
+class ReceiptKeyIdMismatchError(jwt.InvalidTokenError):
+    """The receipt's protected-header ``kid`` names a key other than the
+    verifying key.
+
+    Subclasses :class:`jwt.InvalidTokenError` on purpose. Every existing
+    fail-closed caller of :func:`verify_receipt` — including
+    :func:`verify_chain` — funnels errors through ``except jwt.PyJWTError``,
+    and a verifier that trials several candidate keys relies on that same
+    catch to move on to the next key. Raising outside the PyJWT hierarchy
+    would turn those handled denials into unhandled crashes, so the distinct
+    machine-readable ``code`` rides along on a PyJWT-compatible exception
+    instead.
+    """
+
+    code = "receipt_kid_mismatch"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.code = ReceiptKeyIdMismatchError.code
+
+
+def receipt_key_id(public_key: ec.EllipticCurvePublicKey) -> str:
+    """Return the ``kid`` a receipt signed by ``public_key``'s pair must carry.
+
+    This is the shared ``sha256:<hex>`` SPKI fingerprint from
+    :mod:`vibap.key_fingerprint`, untruncated. Using the full digest keeps the
+    receipt ``kid`` byte-identical to the ``spki_fingerprint`` the offline
+    verifier already prints for its trust roots, so an evaluator can match the
+    two by eye without knowing a second convention. The identifier is
+    content-addressed: a verifier recomputes it from the public key it already
+    holds rather than resolving it through a registry, which is what lets the
+    check run fully offline.
+    """
+
+    try:
+        return _public_key_fingerprint(public_key)
+    except KeyFingerprintError as exc:
+        raise ReceiptKeyIdMismatchError(
+            "receipt signing key cannot be named: it is not SPKI-encodable"
+        ) from exc
+
+
+def sign_receipt(
+    receipt: ExecutionReceipt, private_key: ec.EllipticCurvePrivateKey
+) -> str:
+    # ``kid`` goes in the protected header only, never in the payload: the
+    # v0.2 claim schema sets ``additionalProperties: false`` and
+    # ``_validate_receipt_claim_schema`` rejects unknown claims, so a payload
+    # field would be a breaking format migration. The header is already
+    # covered by the JWS signature, so it is protected either way.
+    #
+    # Scope note: passports (``vibap.passport``) and the kernel attestation
+    # carry no ``kid`` yet even though the same argument applies to them.
+    # Keeping this change to receipts keeps the diff reviewable; extending it
+    # is deliberate follow-up work, not an oversight.
     return jwt.encode(
         receipt.to_dict(),
         private_key,
         algorithm=ALGORITHM,
-        headers={"typ": RECEIPT_JWT_TYPE},
+        headers={
+            "typ": RECEIPT_JWT_TYPE,
+            "kid": receipt_key_id(private_key.public_key()),
+        },
+        json_encoder=RFC8785JSONEncoder,
     )
+
+
+def check_receipt_size(token: str) -> None:
+    # Compact JWS is ASCII even when the signed input was multibyte.
+    if not token.isascii() or len(token) > MAX_JWS_BYTES:
+        raise ValueError("signed receipt exceeds the verification limit")
+
+
+def sign_journal_receipt(
+    receipt: ExecutionReceipt, private_key: ec.EllipticCurvePrivateKey
+) -> str:
+    """Reject unreportable entries before advancing any journal or session head."""
+    if len(receipt.policy_decisions) > MAX_POLICY_OUTCOMES:
+        raise ValueError("receipt exceeds the policy outcome limit")
+    try:
+        _validate_receipt_claim_schema(receipt.to_dict())
+    except _ReceiptSchemaError as exc:
+        raise ValueError(str(exc)) from None
+    token = sign_receipt(receipt, private_key)
+    check_receipt_size(token)
+    return token
+
+
+def _assert_key_id_binds_verifying_key(
+    jwt_str: str, public_key: ec.EllipticCurvePublicKey
+) -> None:
+    """Fail closed when a present ``kid`` names a different key.
+
+    Called only after the signature has already verified, so reaching a
+    mismatch means the header asserts a binding the signature contradicts.
+    In practice an attacker who rewrites ``kid`` invalidates the signature —
+    the header is inside the JWS signing input — so this is defence in depth
+    against a producer bug or a key mix-up rather than a forgery gate.
+
+    An **absent** ``kid`` is not an error. Receipts issued before Ardur
+    emitted one must keep verifying exactly as they did, and
+    ``docs/specs/execution-receipt-v0.1.md`` §9.1 makes the header a SHOULD,
+    not a MUST. Absence is silence, not a contradicted claim.
+    """
+
+    try:
+        header = jwt.get_unverified_header(jwt_str)
+    except jwt.PyJWTError as exc:  # pragma: no cover - decode already parsed it
+        raise ReceiptKeyIdMismatchError(
+            f"receipt JWS header could not be read: {exc}"
+        ) from exc
+    if "kid" not in header:
+        return
+    kid = header["kid"]
+    expected = receipt_key_id(public_key)
+    if not isinstance(kid, str) or kid != expected:
+        # Both values are public-key fingerprints, so echoing them leaks
+        # nothing an evidence holder does not already have, and it is the
+        # only way an operator can tell a key mix-up from a real tamper.
+        raise ReceiptKeyIdMismatchError(
+            "receipt kid names a different signing key than the key used to "
+            f"verify it (header kid={kid!r}, verifying key={expected!r})"
+        )
+
+
+def _validate_canonical_payload(jwt_str: str, claims: dict[str, Any]) -> None:
+    if claims.get("schema_version") != RECEIPT_SCHEMA_VERSION:
+        return
+    try:
+        encoded_payload = jwt_str.split(".")[1]
+        padding = "=" * (-len(encoded_payload) % 4)
+        payload_bytes = base64.urlsafe_b64decode(encoded_payload + padding)
+        expected = canonical_json_bytes(claims)
+    except (IndexError, ValueError, TypeError):
+        _schema_violation("JWS payload must be RFC 8785 canonicalizable")
+    if payload_bytes != expected:
+        _schema_violation("JWS payload is not RFC 8785 canonical JSON")
+
+
+def assert_receipt_shaped(jwt_str: str) -> dict[str, Any]:
+    """Structurally validate a receipt JWS without checking its signature.
+
+    This exists for one job: refusing to commit a non-receipt to an
+    append-only log. A transparency-log write is irreversible, so a backend
+    that cannot check a signature (it holds no key) still must not anchor an
+    arbitrary string.
+
+    What this checks, using the same helpers ``verify_receipt`` uses so the
+    two cannot drift: the token decodes as a JWS with the receipt ``typ``,
+    every required claim is present, the payload is canonical, and the claim
+    schema validates.
+
+    What this does NOT check, and callers must not pretend otherwise: the
+    signature, the issuer, expiry, or ``iat`` skew. A structurally valid
+    receipt signed by the wrong key passes here. ``verify_receipt`` remains
+    the only authority on whether a receipt is genuine; prefer it whenever a
+    public key is available.
+    """
+
+    try:
+        header = jwt.get_unverified_header(jwt_str)
+    except jwt.PyJWTError as exc:
+        raise jwt.InvalidTokenError(
+            f"receipt is not a decodable JWS: {type(exc).__name__}"
+        ) from exc
+    if header.get("typ") != RECEIPT_JWT_TYPE:
+        raise jwt.InvalidTokenError(f"receipt typ header must be {RECEIPT_JWT_TYPE!r}")
+    if header.get("alg") != ALGORITHM:
+        raise jwt.InvalidTokenError(f"receipt alg header must be {ALGORITHM!r}")
+    claims = jwt.decode(
+        jwt_str,
+        options={
+            "verify_signature": False,
+            "verify_aud": False,
+            "verify_exp": False,
+            "verify_iat": False,
+        },
+    )
+    missing = [claim for claim in _REQUIRED_CLAIMS if claim not in claims]
+    if missing:
+        raise jwt.MissingRequiredClaimError(missing[0])
+    _validate_canonical_payload(jwt_str, claims)
+    _validate_receipt_claim_schema(claims)
+    return claims
 
 
 def verify_receipt(
@@ -663,10 +1030,11 @@ def verify_receipt(
     expected_run_nonce: str | None = None,
     expected_invocation_digest: dict[str, Any] | None = None,
     replay_cache: MutableSet[str] | None = None,
-    trusted_issuer_bindings: dict[str, set[str] | list[str] | tuple[str, ...]] | None = None,
+    trusted_issuer_bindings: dict[str, set[str] | list[str] | tuple[str, ...]]
+    | None = None,
     verify_expiry: bool = True,
-    iat_future_skew_s: int = _IAT_FUTURE_SKEW_S,
-    iat_past_skew_s: int = _IAT_PAST_SKEW_S,
+    iat_future_skew_s: int | None = _IAT_FUTURE_SKEW_S,
+    iat_past_skew_s: int | None = _IAT_PAST_SKEW_S,
     now_fn: "callable[..., float] | None" = None,
 ) -> dict[str, Any]:
     """Verify a single Execution Receipt JWT.
@@ -679,6 +1047,13 @@ def verify_receipt(
     ``now - iat_past_skew_s ... now + iat_future_skew_s`` now fail closed.
     Set both skews to ``None`` (or 0) only in archival-replay contexts
     where legitimately old receipts must be re-verified.
+
+    The protected-header ``kid``, when present, must equal
+    :func:`receipt_key_id` of ``public_key`` or verification fails with
+    :class:`ReceiptKeyIdMismatchError`. ``kid`` is never used to *select* a
+    key — ``public_key`` is still the caller's trust decision — and an absent
+    ``kid`` is not an error, so receipts predating the header verify
+    unchanged.
     """
     claims = jwt.decode(
         jwt_str,
@@ -695,6 +1070,10 @@ def verify_receipt(
             "verify_iat": False,
         },
     )
+    # Header/key binding gate. Runs after jwt.decode so the signature has
+    # already been checked and ``public_key`` is known to be a usable key;
+    # a present-but-wrong kid then fails closed rather than warning.
+    _assert_key_id_binds_verifying_key(jwt_str, public_key)
     # Bounded-iat skew gate (FIX-6 + round 3 generalization, 2026-04-28).
     # Delegates to the shared helper so receipts and every other JWT
     # verifier (AAT, MD, passport, status list) use the same window.
@@ -708,6 +1087,7 @@ def verify_receipt(
     missing = [claim for claim in _REQUIRED_CLAIMS if claim not in claims]
     if missing:
         raise jwt.MissingRequiredClaimError(missing[0])
+    _validate_canonical_payload(jwt_str, claims)
     _validate_receipt_claim_schema(claims)
     issuer = claims.get("iss")
     verifier_id = claims.get("verifier_id")
@@ -722,7 +1102,9 @@ def verify_receipt(
     verdict = claims.get("verdict")
     if verdict == "compliant":
         if "public_denial_reason" in claims or "internal_denial_code" in claims:
-            raise jwt.InvalidTokenError("compliant receipts must not carry denial reasons")
+            raise jwt.InvalidTokenError(
+                "compliant receipts must not carry denial reasons"
+            )
     else:
         if "public_denial_reason" not in claims:
             raise jwt.MissingRequiredClaimError("public_denial_reason")
@@ -738,8 +1120,13 @@ def verify_receipt(
         raise jwt.InvalidTokenError("receipt trace_id does not match replay context")
     if expected_run_nonce is not None and claims.get("run_nonce") != expected_run_nonce:
         raise jwt.InvalidTokenError("receipt run_nonce does not match replay context")
-    if expected_invocation_digest is not None and invocation_digest != expected_invocation_digest:
-        raise jwt.InvalidTokenError("receipt invocation_digest does not match replay context")
+    if (
+        expected_invocation_digest is not None
+        and invocation_digest != expected_invocation_digest
+    ):
+        raise jwt.InvalidTokenError(
+            "receipt invocation_digest does not match replay context"
+        )
     if replay_cache is not None:
         max_entries = getattr(replay_cache, "max_entries", None)
         if not isinstance(max_entries, int) or max_entries <= 0:
@@ -754,6 +1141,25 @@ def verify_receipt(
     return claims
 
 
+def token_failure_reason(exc: jwt.PyJWTError) -> str:
+    """Exclude parser messages, untrusted claim names and header values."""
+    if isinstance(exc, _ReceiptSchemaError):
+        return str(exc)
+    if isinstance(exc, jwt.ExpiredSignatureError):
+        return "expired"
+    if isinstance(exc, jwt.InvalidSignatureError):
+        return "invalid signature"
+    if isinstance(exc, ReceiptKeyIdMismatchError):
+        return "key ID mismatch"
+    if isinstance(exc, jwt.MissingRequiredClaimError):
+        return "missing required claim"
+    if isinstance(exc, jwt.InvalidAlgorithmError):
+        return "invalid algorithm"
+    if isinstance(exc, jwt.DecodeError):
+        return "malformed token"
+    return "invalid token claims"
+
+
 class ReceiptChainError(ValueError):
     """Raised when a receipt sequence fails parent hash validation."""
 
@@ -763,6 +1169,8 @@ def verify_chain(
     public_key: ec.EllipticCurvePublicKey,
     *,
     verify_expiry: bool = True,
+    iat_future_skew_s: int | None = _IAT_FUTURE_SKEW_S,
+    iat_past_skew_s: int | None = _IAT_PAST_SKEW_S,
 ) -> list[dict[str, Any]]:
     """Verify receipt signatures and the receipt-chain hash."""
     tokens = [_receipt_token(item) for item in receipts]
@@ -770,34 +1178,37 @@ def verify_chain(
     for index, token in enumerate(tokens):
         try:
             verified_claims.append(
-                verify_receipt(token, public_key, verify_expiry=verify_expiry)
+                verify_receipt(
+                    token,
+                    public_key,
+                    verify_expiry=verify_expiry,
+                    iat_future_skew_s=iat_future_skew_s,
+                    iat_past_skew_s=iat_past_skew_s,
+                )
             )
         except jwt.PyJWTError as exc:
+            detail = token_failure_reason(exc)
             raise ReceiptChainError(
-                f"receipt signature/schema invalid at index {index}: {exc}"
-            ) from exc
+                f"receipt signature/schema invalid at index {index}: {detail}"
+            ) from None
     for index, claims in enumerate(verified_claims):
         if index == 0:
             if claims.get("parent_receipt_hash") is not None:
                 raise ReceiptChainError(
                     "receipt chain does not start at a root receipt "
-                    f"(index 0 has parent_receipt_hash={claims.get('parent_receipt_hash')})"
+                    "(parent_receipt_hash must be null at index 0)"
                 )
             # Root receipts must also carry a null-shaped parent_receipt_id —
             # a non-null id without a matching hash is a chain-anomaly.
             pid = claims.get("parent_receipt_id")
             if pid is not None:
                 raise ReceiptChainError(
-                    f"root receipt has parent_receipt_id={pid!r} without a "
-                    "parent_receipt_hash; chain head must have neither"
+                    "root receipt must not have a parent_receipt_id"
                 )
             continue
         expected_hash = hashlib.sha256(tokens[index - 1].encode("ascii")).hexdigest()
         if claims.get("parent_receipt_hash") != expected_hash:
-            raise ReceiptChainError(
-                f"parent_receipt_hash mismatch at index {index}: "
-                f"expected {expected_hash}, got {claims.get('parent_receipt_hash')}"
-            )
+            raise ReceiptChainError(f"parent_receipt_hash mismatch at index {index}")
         # FIX-6 (2026-04-28): receipts emit ``parent_receipt_id`` as a
         # 16-hex-char prefix of ``parent_receipt_hash``. If a receipt
         # carries a non-null parent_receipt_id that disagrees with this
@@ -809,7 +1220,6 @@ def verify_chain(
             if pid != expected_pid:
                 raise ReceiptChainError(
                     f"parent_receipt_id mismatch at index {index}: "
-                    f"expected {expected_pid!r}, got {pid!r} "
                     "(parent_receipt_id must equal parent_receipt_hash[:16])"
                 )
     return verified_claims
@@ -822,11 +1232,13 @@ def _signed_policy_decisions(
 ) -> list[dict[str, Any]]:
     raw_policy_decisions = list(getattr(event, "policy_decisions", []) or [])
     if not raw_policy_decisions:
-        return [{
-            "backend": "native",
-            "decision": "Allow" if _decision_name(decision) == "PERMIT" else "Deny",
-            "reason": reason or None,
-        }]
+        return [
+            {
+                "backend": "native",
+                "decision": "Allow" if _decision_name(decision) == "PERMIT" else "Deny",
+                "reason": reason or None,
+            }
+        ]
     compact: list[dict[str, Any]] = []
     for item in raw_policy_decisions:
         backend = str(item.get("backend", "unknown"))
@@ -848,4 +1260,6 @@ def _receipt_token(receipt: str | dict[str, Any]) -> str:
         return receipt
     if isinstance(receipt, dict) and isinstance(receipt.get("jwt"), str):
         return str(receipt["jwt"])
-    raise TypeError("receipt chain entries must be JWT strings or dicts with a 'jwt' field")
+    raise TypeError(
+        "receipt chain entries must be JWT strings or dicts with a 'jwt' field"
+    )

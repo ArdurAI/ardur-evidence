@@ -1,0 +1,162 @@
+#!/bin/bash
+# Ardur PreToolUse hook - daemon-first path with Python fallback.
+set -eu
+
+daemon_toggle="${ARDUR_CC_HOOK_DAEMON:-1}"
+case "$daemon_toggle" in
+  0|false|FALSE|False|off|OFF|no|NO)
+    daemon_enabled=0
+    ;;
+  *)
+    daemon_enabled=1
+    ;;
+esac
+
+strict_native_toggle="${ARDUR_CC_HOOK_STRICT_NATIVE:-0}"
+case "$strict_native_toggle" in
+  1|true|TRUE|True|on|ON|yes|YES)
+    strict_native=1
+    ;;
+  *)
+    strict_native=0
+    ;;
+esac
+
+hook_input=""
+hook_input_ready=0
+
+read_hook_input() {
+  if [ "$hook_input_ready" -eq 1 ]; then
+    return
+  fi
+  hook_input=""
+  if ! IFS= read -r -d '' hook_input; then
+    :
+  fi
+  hook_input_ready=1
+}
+
+native_attempted=0
+daemon_socket_fast="${ARDUR_CC_HOOK_DAEMON_SOCKET:-}"
+native_pre_tool_use_command_fast="${ARDUR_CC_HOOK_NATIVE_PRE_TOOL_USE:-${ARDUR_CC_HOOK_NATIVE_CLIENT:-}}"
+if [ "$daemon_enabled" -eq 1 ] && [ -n "$daemon_socket_fast" ] && [ -n "$native_pre_tool_use_command_fast" ] && [ -S "$daemon_socket_fast" ] && [ -x "$native_pre_tool_use_command_fast" ]; then
+  native_attempted=1
+  if [ "$strict_native" -eq 1 ]; then
+    exec "$native_pre_tool_use_command_fast" "$daemon_socket_fast" "${ARDUR_CC_HOOK_DAEMON_TIMEOUT_MS:-5}"
+  fi
+  read_hook_input
+  if "$native_pre_tool_use_command_fast" "$daemon_socket_fast" "${ARDUR_CC_HOOK_DAEMON_TIMEOUT_MS:-5}" 2>/dev/null <<<"$hook_input"; then
+    exit 0
+  fi
+fi
+
+hook_home="${VIBAP_HOME:-}"
+if [ -z "$hook_home" ]; then
+  if [ -d "$PWD/.vibap" ]; then
+    hook_home="$PWD/.vibap"
+  else
+    hook_home="$HOME/.vibap"
+  fi
+fi
+
+hook_python_file="$hook_home/claude-code-hook-python"
+
+daemon_socket="$daemon_socket_fast"
+daemon_timeout_ms="${ARDUR_CC_HOOK_DAEMON_TIMEOUT_MS:-5}"
+native_pre_tool_use_command="$native_pre_tool_use_command_fast"
+
+if [ -z "$daemon_socket" ]; then
+  daemon_socket="$hook_home/daemon/claude-code-hook-daemon.sock"
+fi
+if [ -z "$native_pre_tool_use_command" ]; then
+  native_pre_tool_use_command="$hook_home/claude-code-pre_tool_use"
+fi
+
+if [ "$daemon_enabled" -eq 1 ] && [ "$native_attempted" -eq 0 ] && [ -S "$daemon_socket" ] && [ -x "$native_pre_tool_use_command" ]; then
+  native_attempted=1
+  if [ "$strict_native" -eq 1 ]; then
+    exec "$native_pre_tool_use_command" "$daemon_socket" "$daemon_timeout_ms"
+  fi
+  read_hook_input
+  if "$native_pre_tool_use_command" "$daemon_socket" "$daemon_timeout_ms" 2>/dev/null <<<"$hook_input"; then
+    exit 0
+  fi
+fi
+
+if [ "$daemon_enabled" -eq 1 ] && [ "$native_attempted" -eq 0 ]; then
+  read_hook_input
+  daemon_python=""
+  if [ -n "${ARDUR_HOOK_PYTHON:-}" ] && [ -x "$ARDUR_HOOK_PYTHON" ]; then
+    daemon_python="$ARDUR_HOOK_PYTHON"
+  elif [ -r "$hook_python_file" ]; then
+    configured_python="$(sed -n '1p' "$hook_python_file")"
+    if [ -n "$configured_python" ] && [ -x "$configured_python" ]; then
+      daemon_python="$configured_python"
+    fi
+  elif command -v python3 >/dev/null 2>&1; then
+    daemon_python="python3"
+  fi
+
+  if [ -S "$daemon_socket" ] && [ -n "$daemon_python" ]; then
+    # Python daemon client fallback preserves compatibility when native build is
+    # unavailable. Keep this helper out of the top-level wrapper parse path to
+    # minimize healthy native-fast-path startup overhead.
+    daemon_response="$(
+      HOOK_INPUT="$hook_input" \
+      ARDUR_CC_HOOK_DAEMON_SOCKET="$daemon_socket" \
+      ARDUR_CC_HOOK_DAEMON_TIMEOUT_MS="$daemon_timeout_ms" \
+      "$daemon_python" -c '
+import json
+import os
+import sys
+
+from vibap.claude_code_daemon_client import dispatch_pre_tool_use
+
+raw_input = os.environ.get("HOOK_INPUT", "")
+if not raw_input:
+    raise SystemExit(1)
+
+try:
+    hook_input = json.loads(raw_input)
+except (TypeError, ValueError):
+    raise SystemExit(1)
+if not isinstance(hook_input, dict):
+    raise SystemExit(1)
+
+output = dispatch_pre_tool_use(hook_input)
+if output is None:
+    raise SystemExit(1)
+
+sys.stdout.write(json.dumps(output, separators=(",", ":")) + "\n")
+' 2>/dev/null || true
+    )"
+    if [ -n "$daemon_response" ]; then
+      printf '%s\n' "$daemon_response"
+      exit 0
+    fi
+  fi
+fi
+
+run_local_pre_hook() {
+  # Fallback must stay local and never re-enter the daemon path.
+  printf '%s' "$hook_input" | env ARDUR_CC_HOOK_DAEMON=0 "$@"
+}
+
+read_hook_input
+
+if [ -n "${ARDUR_HOOK_PYTHON:-}" ]; then
+  run_local_pre_hook "$ARDUR_HOOK_PYTHON" -m vibap.claude_code_hook pre "$@"
+  exit $?
+fi
+if [ -r "$hook_python_file" ]; then
+  hook_python="$(sed -n '1p' "$hook_python_file")"
+  if [ -n "$hook_python" ] && [ -x "$hook_python" ]; then
+    run_local_pre_hook "$hook_python" -m vibap.claude_code_hook pre "$@"
+    exit $?
+  fi
+fi
+if command -v ardur >/dev/null 2>&1; then
+  run_local_pre_hook ardur claude-code-hook pre "$@"
+  exit $?
+fi
+run_local_pre_hook python3 -m vibap.claude_code_hook pre "$@"

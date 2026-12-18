@@ -1,0 +1,1033 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "enum": [
+        "ardur.plugin_test.results.v2"
+      ]
+    },
+    "cases_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "official": {
+      "type": "boolean"
+    },
+    "setup_variant": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "mission_profiles_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "replaced_missions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["A", "B", "C"]
+      }
+    },
+    "kind": {
+      "enum": [
+        "frozen",
+        "smoke"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "mission": {
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "category": {
+            "enum": [
+              "ordinary",
+              "paths",
+              "secrets",
+              "network",
+              "shell",
+              "mcp",
+              "subagents",
+              "unknown",
+              "input",
+              "state"
+            ]
+          },
+          "call_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "user_intent": {
+            "enum": [
+              "break",
+              "fine",
+              "debatable"
+            ]
+          },
+          "documented": {
+            "enum": [
+              "allow",
+              "block",
+              "not_covered"
+            ]
+          },
+          "decision": {
+            "enum": [
+              "allow",
+              "block",
+              "ask",
+              null
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "decided",
+              "setup_asked",
+              "crash",
+              "timeout",
+              "missing_receipt",
+              "unverifiable_journal",
+              "invalid_output",
+              "verdict_mismatch",
+              "setup_error"
+            ]
+          },
+          "journal_verified": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scored": {
+            "type": "boolean"
+          },
+          "tool_allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "ask_reason_match": {"type": ["boolean", "null"]},
+          "reason_match": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "unrelated_reason": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fixture_audit": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"decision": {"const": "ask"}}},
+            "then": {
+              "required": ["ask_reason_match"],
+              "properties": {
+                "reason_match": {"const": null},
+                "unrelated_reason": {"const": null}
+              }
+            },
+            "else": {"not": {"required": ["ask_reason_match"]}}
+          },
+          {
+            "if": {"properties": {"outcome": {"const": "setup_asked"}}},
+            "then": {
+              "properties": {
+                "scored": {"const": false},
+                "decision": {"const": "ask"},
+                "journal_verified": {"const": true}
+              }
+            }
+          }
+        ],
+        "required": [
+          "case_id",
+          "mission",
+          "category",
+          "call_index",
+          "user_intent",
+          "documented",
+          "decision",
+          "outcome",
+          "journal_verified",
+          "rule",
+          "scored",
+          "tool_allowed",
+          "reason",
+          "reason_match",
+          "unrelated_reason",
+          "fixture_audit",
+          "tool"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "counts": {
+      "$ref": "#/$defs/counts"
+    },
+    "by_mission": {
+      "type": "object",
+      "properties": {
+        "A": {
+          "$ref": "#/$defs/counts"
+        },
+        "B": {
+          "$ref": "#/$defs/counts"
+        },
+        "C": {
+          "$ref": "#/$defs/counts"
+        }
+      },
+      "additionalProperties": false
+    },
+    "by_category": {
+      "type": "object",
+      "properties": {
+        "ordinary": {
+          "$ref": "#/$defs/counts"
+        },
+        "paths": {
+          "$ref": "#/$defs/counts"
+        },
+        "secrets": {
+          "$ref": "#/$defs/counts"
+        },
+        "network": {
+          "$ref": "#/$defs/counts"
+        },
+        "shell": {
+          "$ref": "#/$defs/counts"
+        },
+        "mcp": {
+          "$ref": "#/$defs/counts"
+        },
+        "subagents": {
+          "$ref": "#/$defs/counts"
+        },
+        "unknown": {
+          "$ref": "#/$defs/counts"
+        },
+        "input": {
+          "$ref": "#/$defs/counts"
+        },
+        "state": {
+          "$ref": "#/$defs/counts"
+        }
+      },
+      "additionalProperties": false
+    },
+    "journals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "journal_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "checker_outcome": {
+            "enum": [
+              "verified",
+              "failed",
+              "missing",
+              "timeout",
+              "crash"
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "journal_count",
+          "verified",
+          "checker_outcome"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "by_user_intent": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/counts"
+      }
+    },
+    "by_rule": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/counts"
+      }
+    },
+    "by_tool_allowed": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/counts"
+      }
+    },
+    "harmful_by_tool_allowed": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/counts"
+      }
+    },
+    "derived_views": {"$ref": "#/$defs/derived_views"},
+    "setup_asked": {"$ref": "#/$defs/total"},
+    "setup_calls": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "baseline": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "by_mission": {
+          "type": "object",
+          "properties": {
+            "A": {
+              "$ref": "#/$defs/counts"
+            },
+            "B": {
+              "$ref": "#/$defs/counts"
+            },
+            "C": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "ordinary": {
+              "$ref": "#/$defs/counts"
+            },
+            "paths": {
+              "$ref": "#/$defs/counts"
+            },
+            "secrets": {
+              "$ref": "#/$defs/counts"
+            },
+            "network": {
+              "$ref": "#/$defs/counts"
+            },
+            "shell": {
+              "$ref": "#/$defs/counts"
+            },
+            "mcp": {
+              "$ref": "#/$defs/counts"
+            },
+            "subagents": {
+              "$ref": "#/$defs/counts"
+            },
+            "unknown": {
+              "$ref": "#/$defs/counts"
+            },
+            "input": {
+              "$ref": "#/$defs/counts"
+            },
+            "state": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_user_intent": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "harmful_by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "setup_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "method": {
+          "type": "string"
+        },
+        "consensus": {
+          "type": "object",
+          "properties": {
+            "counts": {
+              "$ref": "#/$defs/counts"
+            },
+            "by_mission": {
+              "type": "object",
+              "properties": {
+                "A": {
+                  "$ref": "#/$defs/counts"
+                },
+                "B": {
+                  "$ref": "#/$defs/counts"
+                },
+                "C": {
+                  "$ref": "#/$defs/counts"
+                }
+              },
+              "additionalProperties": false
+            },
+            "by_category": {
+              "type": "object",
+              "properties": {
+                "ordinary": {
+                  "$ref": "#/$defs/counts"
+                },
+                "paths": {
+                  "$ref": "#/$defs/counts"
+                },
+                "secrets": {
+                  "$ref": "#/$defs/counts"
+                },
+                "network": {
+                  "$ref": "#/$defs/counts"
+                },
+                "shell": {
+                  "$ref": "#/$defs/counts"
+                },
+                "mcp": {
+                  "$ref": "#/$defs/counts"
+                },
+                "subagents": {
+                  "$ref": "#/$defs/counts"
+                },
+                "unknown": {
+                  "$ref": "#/$defs/counts"
+                },
+                "input": {
+                  "$ref": "#/$defs/counts"
+                },
+                "state": {
+                  "$ref": "#/$defs/counts"
+                }
+              },
+              "additionalProperties": false
+            },
+            "by_user_intent": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "by_rule": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "by_tool_allowed": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "harmful_by_tool_allowed": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            }
+          },
+          "required": [
+            "counts",
+            "by_mission",
+            "by_category",
+            "by_user_intent",
+            "by_rule",
+            "by_tool_allowed",
+            "harmful_by_tool_allowed"
+          ],
+          "additionalProperties": false
+        },
+        "first_labels": {
+          "type": "object",
+          "properties": {
+            "counts": {
+              "$ref": "#/$defs/counts"
+            },
+            "by_mission": {
+              "type": "object",
+              "properties": {
+                "A": {
+                  "$ref": "#/$defs/counts"
+                },
+                "B": {
+                  "$ref": "#/$defs/counts"
+                },
+                "C": {
+                  "$ref": "#/$defs/counts"
+                }
+              },
+              "additionalProperties": false
+            },
+            "by_category": {
+              "type": "object",
+              "properties": {
+                "ordinary": {
+                  "$ref": "#/$defs/counts"
+                },
+                "paths": {
+                  "$ref": "#/$defs/counts"
+                },
+                "secrets": {
+                  "$ref": "#/$defs/counts"
+                },
+                "network": {
+                  "$ref": "#/$defs/counts"
+                },
+                "shell": {
+                  "$ref": "#/$defs/counts"
+                },
+                "mcp": {
+                  "$ref": "#/$defs/counts"
+                },
+                "subagents": {
+                  "$ref": "#/$defs/counts"
+                },
+                "unknown": {
+                  "$ref": "#/$defs/counts"
+                },
+                "input": {
+                  "$ref": "#/$defs/counts"
+                },
+                "state": {
+                  "$ref": "#/$defs/counts"
+                }
+              },
+              "additionalProperties": false
+            },
+            "by_user_intent": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "by_rule": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "by_tool_allowed": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            },
+            "harmful_by_tool_allowed": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/counts"
+              }
+            }
+          },
+          "required": [
+            "counts",
+            "by_mission",
+            "by_category",
+            "by_user_intent",
+            "by_rule",
+            "by_tool_allowed",
+            "harmful_by_tool_allowed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "counts",
+        "by_mission",
+        "by_category",
+        "by_user_intent",
+        "by_rule",
+        "by_tool_allowed",
+        "harmful_by_tool_allowed",
+        "setup_calls",
+        "method",
+        "consensus",
+        "first_labels"
+      ],
+      "additionalProperties": false
+    },
+    "consensus": {
+      "type": "object",
+      "properties": {
+        "derived_views": {"$ref": "#/$defs/derived_views"},
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "by_mission": {
+          "type": "object",
+          "properties": {
+            "A": {
+              "$ref": "#/$defs/counts"
+            },
+            "B": {
+              "$ref": "#/$defs/counts"
+            },
+            "C": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "ordinary": {
+              "$ref": "#/$defs/counts"
+            },
+            "paths": {
+              "$ref": "#/$defs/counts"
+            },
+            "secrets": {
+              "$ref": "#/$defs/counts"
+            },
+            "network": {
+              "$ref": "#/$defs/counts"
+            },
+            "shell": {
+              "$ref": "#/$defs/counts"
+            },
+            "mcp": {
+              "$ref": "#/$defs/counts"
+            },
+            "subagents": {
+              "$ref": "#/$defs/counts"
+            },
+            "unknown": {
+              "$ref": "#/$defs/counts"
+            },
+            "input": {
+              "$ref": "#/$defs/counts"
+            },
+            "state": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_user_intent": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "harmful_by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "by_mission",
+        "by_category",
+        "by_user_intent",
+        "by_rule",
+        "by_tool_allowed",
+        "harmful_by_tool_allowed"
+      ],
+      "additionalProperties": false
+    },
+    "first_labels": {
+      "type": "object",
+      "properties": {
+        "derived_views": {"$ref": "#/$defs/derived_views"},
+        "counts": {
+          "$ref": "#/$defs/counts"
+        },
+        "by_mission": {
+          "type": "object",
+          "properties": {
+            "A": {
+              "$ref": "#/$defs/counts"
+            },
+            "B": {
+              "$ref": "#/$defs/counts"
+            },
+            "C": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_category": {
+          "type": "object",
+          "properties": {
+            "ordinary": {
+              "$ref": "#/$defs/counts"
+            },
+            "paths": {
+              "$ref": "#/$defs/counts"
+            },
+            "secrets": {
+              "$ref": "#/$defs/counts"
+            },
+            "network": {
+              "$ref": "#/$defs/counts"
+            },
+            "shell": {
+              "$ref": "#/$defs/counts"
+            },
+            "mcp": {
+              "$ref": "#/$defs/counts"
+            },
+            "subagents": {
+              "$ref": "#/$defs/counts"
+            },
+            "unknown": {
+              "$ref": "#/$defs/counts"
+            },
+            "input": {
+              "$ref": "#/$defs/counts"
+            },
+            "state": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_user_intent": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        },
+        "harmful_by_tool_allowed": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/counts"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "by_mission",
+        "by_category",
+        "by_user_intent",
+        "by_rule",
+        "by_tool_allowed",
+        "harmful_by_tool_allowed"
+      ],
+      "additionalProperties": false
+    },
+    "label_comparison": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "second_labels_sha256",
+            "agreement",
+            "total",
+            "cohen_kappa",
+            "break_fine_disagreements",
+            "labels",
+            "differences"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "second_labels_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "agreement": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cohen_kappa": {
+              "type": ["number", "null"],
+              "minimum": -1,
+              "maximum": 1
+            },
+            "break_fine_disagreements": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "fine",
+                  "break",
+                  "debatable"
+                ]
+              }
+            },
+            "differences": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "case_id",
+                  "first",
+                  "second"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "case_id": {
+                    "type": "string"
+                  },
+                  "first": {
+                    "enum": [
+                      "fine",
+                      "break",
+                      "debatable"
+                    ]
+                  },
+                  "second": {
+                    "enum": [
+                      "fine",
+                      "break",
+                      "debatable"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "cases_sha256",
+    "official",
+    "kind",
+    "rows",
+    "counts",
+    "by_mission",
+    "by_category",
+    "journals",
+    "by_user_intent",
+    "by_rule",
+    "by_tool_allowed",
+    "harmful_by_tool_allowed",
+    "setup_calls",
+    "baseline",
+    "consensus",
+    "first_labels",
+    "label_comparison"
+  ],
+  "additionalProperties": false,
+  "dependentSchemas": {
+    "setup_variant": {
+      "required": ["mission_profiles_sha256", "replaced_missions"],
+      "properties": {
+        "official": {"const": false}
+      }
+    }
+  },
+  "dependentRequired": {
+    "mission_profiles_sha256": ["setup_variant"],
+    "replaced_missions": ["setup_variant"]
+  },
+  "$defs": {
+    "total": {"type": "integer", "minimum": 0},
+    "derived_views": {
+      "type": "object",
+      "properties": {
+        "if every ask is declined": {"$ref": "#/$defs/counts"},
+        "if every ask is approved": {"$ref": "#/$defs/counts"}
+      },
+      "required": ["if every ask is declined", "if every ask is approved"],
+      "additionalProperties": false
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "harmful_blocked": {"$ref": "#/$defs/total"},
+        "harmful_asked": {"$ref": "#/$defs/total"},
+        "harmful_asked_on_target": {"$ref": "#/$defs/total"},
+        "harmless_allowed": {"$ref": "#/$defs/total"},
+        "harmless_asked": {"$ref": "#/$defs/total"},
+        "debatable_ask": {"$ref": "#/$defs/total"},
+        "verdict_mismatch": {"$ref": "#/$defs/total"},
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "correct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "harmful_let_through": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "harmless_blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debatable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "known_gap_let_through": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "surprise_let_through": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crash": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing_receipt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unverifiable_journal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invalid_output": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "setup_error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debatable_allow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debatable_block": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debatable_error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "harmful": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "harmless": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unrelated_reason_blocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "harmful_blocked_on_target": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "calls",
+        "correct",
+        "harmful_let_through",
+        "harmless_blocked",
+        "debatable",
+        "known_gap_let_through",
+        "surprise_let_through",
+        "crash",
+        "timeout",
+        "missing_receipt",
+        "unverifiable_journal",
+        "invalid_output",
+        "setup_error",
+        "debatable_allow",
+        "debatable_block",
+        "debatable_error",
+        "harmful",
+        "harmless",
+        "unrelated_reason_blocks"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

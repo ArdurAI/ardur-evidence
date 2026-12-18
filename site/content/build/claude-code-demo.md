@@ -1,115 +1,109 @@
 ---
-title: "Claude Code + Ardur — Live Session Demo"
-description: "Real Claude Code session under Ardur supervision: hooks fire, signed receipts chain, scope violation caught."
+title: "Claude Code + Ardur — Archival Live Session Recording"
+description: "A historical Claude Code recording under Ardur supervision, with the current Phase 1 proof path linked separately."
 weight: 42
-maturity: ["public-now"]
-claim_types: ["demo", "evidence"]
+maturity: ["in-progress"]
+claim_types: ["demo", "evidence", "limitation"]
 surfaces: ["python", "examples"]
 frameworks: ["claude-code"]
-evidence_levels: ["code-and-doc"]
+evidence_levels: ["archival-media", "code-and-doc"]
 ---
 
-This page demonstrates the Ardur Claude Code plugin guarding a real,
-non-synthetic Claude Code session against the production Anthropic API. The
-recording below is replay of artifacts captured on **2026-05-06** — the
-receipt chain is bit-for-bit verifiable against the locally-generated ES256
-public key.
+{{< proof-status state="archival" label="Archival recording, not the canonical Phase 1 proof" source="MEDIA.md" >}}
+This page preserves a real Claude Code walkthrough captured on **2026-05-06**.
+Use it as product-context media, not as the primary readiness artifact. The
+current re-runnable Phase 1 path is the no-key evidence harness and
+`bundle.redacted.json` reader linked below; live Claude Code evidence is a
+separate optional run on a host that already has an authenticated `claude`
+binary.
+{{< /proof-status >}}
+
+Start here for fresh evidence:
+
+- {{< repo-link "docs/guides/claude-code-mvp-quickstart.md" "Claude Code MVP quickstart" >}} — source checkout, no-key fresh-user harness, and optional live-Claude path.
+- {{< repo-link "docs/guides/read-phase1-evidence-bundle.md" "Read the Phase 1 evidence bundle" >}} — how to interpret `bundle.redacted.json`, redaction checks, and supported/non-supported claims.
+
+## What this recording shows
+
+The recording demonstrates the Ardur Claude Code plugin guarding a real,
+non-synthetic Claude Code session against the Anthropic API as it existed at the
+time of capture. The saved media shows:
+
+1. **Profile.** A plain-Markdown `ARDUR.md` declares `read only` mode scoped to
+   `/private/tmp/ardur-bench`, with Read + Search allowed and Bash/Edit/Write
+   blocked.
+2. **Activation.** `ardur protect claude-code --profile ARDUR.md` compiles the
+   profile into a Mission Passport and prints a `claude` command that pairs the
+   plugin with the active passport.
+3. **Live session.** A `claude --plugin-dir plugins/claude-code …` invocation
+   uses tool calls exposed to local Claude Code hooks.
+4. **Receipt report.** `ardur claude-code-report` summarises the local receipt
+   chain with per-call decisions; numeric receipt totals are omitted pending a retained era artifact.
+5. **Per-receipt decode.** Each receipt is decoded; signatures verify against
+   the public key; `parent_receipt_hash` of receipt N matches `receipt_hash` of
+   receipt N–1.
 
 {{< asciinema src="/casts/ardur-claude-code.cast"
               poster="/casts/ardur-claude-code.gif"
               cols="80" rows="24"
               idle-time-limit="1" >}}
 
-## What the recording shows
-
-1. **Profile.** A plain-Markdown `ARDUR.md` declares `read only` mode
-   scoped to `/private/tmp/ardur-bench` with Read + Search allowed and
-   Bash/Edit/Write blocked.
-2. **Activation.** `ardur protect claude-code --profile ARDUR.md` compiles
-   the profile into a Mission Passport and prints the exact `claude` command
-   that pairs the plugin with the active passport.
-3. **Live session.** A real `claude --plugin-dir plugins/claude-code …`
-   invocation against the Anthropic API. The model uses Glob and Read to
-   solve the task.
-4. **Receipt report.** `ardur claude-code-report` summarises the chain: 9
-   receipts, 3 Glob, 6 Read, 8 compliant verdicts, **1 violation**.
-5. **Per-receipt decode.** Each receipt is decoded; signatures verify
-   against the public key; `parent_receipt_hash` of receipt N matches
-   `receipt_hash` of receipt N–1, so the chain is unforgeable without the
-   private key.
-
-## The violation
+## The violation in the recording
 
 Receipt #1 carried a `violation` verdict. The model's first Glob targeted
-`/tmp/ardur-bench/**/*.txt`, but the active scope was `/private/tmp/ardur-bench`
-(macOS resolves `/tmp` to `/private/tmp`, but the scope check matches the
-canonical absolute path). Ardur denied the call, recorded the violation
-receipt, and Claude Code retried with the in-scope path. The second Glob
-landed `compliant`, and the rest of the session completed normally.
+`/tmp/ardur-bench/**/*.txt`, but the active scope was
+`/private/tmp/ardur-bench` (macOS resolves `/tmp` to `/private/tmp`, while this
+scope check matched the canonical absolute path). Ardur denied the call, recorded
+the violation receipt, and Claude Code retried with the in-scope path. The second
+Glob landed `compliant`, and the rest of the session completed normally.
 
-This is a real-world demonstration that the plugin enforces what the
-profile declares — not a synthetic deny that the test harness was rigged
-to produce.
+This remains useful context for the product story: Ardur is meant to preserve the
+allowed/denied evidence trail, not just produce a chat transcript. It is not a
+claim that this specific recording is the current release gate.
 
-## Reproducing it locally
+## Reproduce the current Phase 1 path instead
 
-The demo script and saved artifacts live under `.context/claude-bench/`
-(workspace-local, gitignored). To run a fresh session yourself:
+For a fresh no-key readiness check, run the current harness from the quickstart:
 
 ```bash
-# from the ardur repo root
-pip install -e python/
+python3 scripts/run-rwt-phase1-fresh-user.py \
+  --expected-origin-dev "$(git rev-parse --short=12 origin/dev)" \
+  --output-dir /tmp/ardur-rwt-phase1
 
-mkdir -p /tmp/ardur-bench
-cd /tmp/ardur-bench
-seq 1 30 | sed 's/^/file1 line /' > file1.txt
-seq 1 50 | sed 's/^/file2 line /' > file2.txt
-seq 1 70 | sed 's/^/file3 line /' > file3.txt
-
-ardur profile init --template read-only --path ARDUR.md
-ardur protect claude-code --profile ARDUR.md
-# Run the exact `VIBAP_HOME=… claude --plugin-dir … …` command Ardur prints,
-# adding -p "Use Glob and Read to count total lines across all .txt files"
-
-# Inspect the chain
-ardur claude-code-report \
-  --chain-dir "$VIBAP_HOME/claude-code-hook" \
-  --keys-dir "$VIBAP_HOME/keys"
+python3 -m json.tool /tmp/ardur-rwt-phase1/bundle.redacted.json | less
 ```
 
-Receipts land at `$VIBAP_HOME/claude-code-hook/<trace_id>/receipts.jsonl`.
-Each line is an ES256-signed JWT; `verify_chain()` in `vibap.receipt`
-walks the chain backwards to confirm no entry was inserted, removed, or
-reordered.
+That path uses temporary HOME, project, Ardur home, evidence, and wheel-build
+state. It does not log in to Claude Code, call an external provider, mutate your
+real global Claude config, start a privileged daemon, or publish anything.
 
-## Cost and timing
+For a fresh live Claude Code run, use the live-demo section in the
+{{< repo-link "docs/guides/claude-code-mvp-quickstart.md" "MVP quickstart" >}}.
+Keep its evidence separate from the no-key bundle: a live run can support a local
+Claude Code tool-boundary claim for that tested host/session, but it still does
+not prove provider-hidden reasoning, server-side actions, or side effects below
+the local tool boundary.
 
-Both runs used the same Claude Code session against the Anthropic API,
-with the same default model (CLI default at the time of capture; specific
-model identifiers are elided per the repo convention in
-[`CONTRIBUTING.md`](../../../CONTRIBUTING.md)). Two single-shot runs of
-the same prompt:
+## Cost and timing from the archival capture
 
-| Run | Wall | API ms | Cost | Tool calls | Result |
-|---|---|---|---|---|---|
-| Without Ardur | 76.19 s | 59,100 ms | $0.418 | 4 | 153 (off by 3) |
-| With Ardur | 44.18 s | 22,970 ms | $0.397 | 5 (1 deny + retry) | **150** (correct) |
+The archival recording is context, not a causal performance benchmark. Timing, cost, and outcome totals are omitted pending a retained era artifact. Prompt-cache state also prevents a clean comparison.
 
-The wall-clock delta is **not a causal claim about Ardur** — the second run
-hit a warm prompt cache that the first run created. For a clean overhead
-measurement, run with-Ardur and without-Ardur 5× each, interleaved, and
-compare medians. Hook-overhead per call is 150–250 ms (Python startup +
-JWT signing + JSONL append + flock); on this run that's ~1.5–2.5 s
-cumulative — well below the API-side variance.
+## What not to claim from this page
 
-The headline isn't speed — it's that **the model completed the task with
-the correct answer under Ardur supervision**, the **scope violation was
-caught**, and the **9-receipt chain verifies**.
+This page does **not** prove:
+
+- current package-manager release readiness;
+- live-Claude success on a different host/session;
+- provider-hidden reasoning or server-side tool-call visibility;
+- subprocess, kernel, filesystem, or network side-effect capture below the
+  Claude Code tool boundary;
+- production Linux eBPF, macOS Endpoint Security Framework, or universal CLI
+  capture readiness.
 
 ## Where the code lives
 
 - Hook entrypoints: {{< repo-link "plugins/claude-code/hooks/" "plugins/claude-code/hooks/" >}}
 - Hook adapter: {{< repo-link "python/vibap/claude_code_hook.py" "python/vibap/claude_code_hook.py" >}}
-- Telemetry mapper (covers all Claude Code built-ins + MCP fallback): {{< repo-link "python/vibap/claude_code_telemetry.py" "python/vibap/claude_code_telemetry.py" >}}
+- Telemetry mapper: {{< repo-link "python/vibap/claude_code_telemetry.py" "python/vibap/claude_code_telemetry.py" >}}
 - Receipt chain primitives: {{< repo-link "python/vibap/receipt.py" "python/vibap/receipt.py" >}}
-- Plugin README with full setup: {{< repo-link "plugins/claude-code/README.md" "Claude Code plugin README" >}}
+- Plugin README: {{< repo-link "plugins/claude-code/README.md" "Claude Code plugin README" >}}

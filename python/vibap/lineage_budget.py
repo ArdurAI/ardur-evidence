@@ -164,6 +164,10 @@ class FileLineageBudgetLedger(LineageBudgetLedger):
             if not isinstance(reservations, dict):
                 raise ValueError("ledger reservations must be a JSON object")
 
+            # A second rejection would replay the old close and strand the
+            # new reservation. Closed request IDs cannot acquire authority again.
+            if request_id in payload["closed_reservations"]:
+                raise LineageBudgetConflictError("delegation_request_id already closed")
             existing = reservations.get(request_id)
             remaining_before = max(0, int(ceiling) - int(used_total) - reserved_total)
             if existing is not None:
@@ -358,8 +362,6 @@ class FileLineageBudgetLedger(LineageBudgetLedger):
             tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
             os.replace(tmp, path)
         except Exception:
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink()
-            except OSError:
-                pass
             raise
