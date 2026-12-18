@@ -8,7 +8,7 @@ import shlex
 import stat
 from pathlib import Path
 
-from .hook_protect import CHANGE, DELETE, PUBLISH, READ, SEND, Block, Rules
+from .hook_protect import CHANGE, DELETE, PUBLISH, READ, SEND, Block, Rules, _prefix
 
 _REDIRECT = {">", ">>", "<", ">|", "&>", "&>>", ">&"}
 _SEPARATE = {";", "&&", "||", "|", "&", "|&", "(", ")"}
@@ -133,27 +133,97 @@ def _redirects(rules: Rules, tokens: list[str]) -> list[str]:
 
 def _copy(rules: Rules, cmd: str, args: list[str], files: list[str]) -> None:
     directory = None
-    for i, arg in enumerate(args):
+    flags = {"cp": "rRpav", "mv": "nv", "install": "v", "ln": "sv"}[cmd]
+    symbolic = recursive = False
+    stream = iter(args)
+    for arg in stream:
+        if arg == "--":
+            break
         if arg in ("-t", "--target-directory"):
-            directory = args[i + 1]
+            directory = next(stream)
         elif arg.startswith("--target-directory="):
             directory = arg.split("=", 1)[1]
         elif arg.startswith("-t") and len(arg) > 2:
             directory = arg[2:]
+        elif cmd == "install" and arg.startswith("-m"):
+            mode = arg[2:] or next(stream)
+            if not re.fullmatch(r"[0-7]{3,4}", mode):
+                rules.ask()
+            if arg == "-m":
+                files.remove(mode)
+        elif re.fullmatch(f"-[{flags}]+", arg):
+            symbolic |= cmd == "ln" and "s" in arg
+            recursive |= cmd == "cp" and bool(set(arg) & set("rRa"))
+        elif arg.startswith("-"):
+            rules.ask()
     if directory:
-        files = [f for f in files if f != directory]
+        if directory in files:
+            files.remove(directory)
     else:
         directory = files.pop()
     dest = rules.check(directory, CHANGE)
+    if any(word != word.strip() for word in args):
+        rules.ask()
+    if not files or (len(files) > 1 and not dest.is_dir()):
+        rules.ask()
+    if cmd == "mv" and DELETE in rules.lines:
+        rules.ask(f"{DELETE} — move removes the source name")
     for source in files:
-        if cmd != "ln":
-            rules.check(source, READ, search=(rules.cwd / source).is_dir())
-        if cmd == "mv":
-            rules.check(source, CHANGE, search=True)
+        target = dest / Path(source).name if dest.is_dir() else dest
         if dest.is_dir():
-            rules.check(str(dest / Path(source).name), CHANGE)
-    # Directory copies, links and option-dependent effects need review.
-    rules.ask()
+            rules.check(str(target), CHANGE)
+        if symbolic:
+            # Relative link contents are resolved from the link's parent.
+            source = str(target.parent / source)
+        base = rules.tree(source, READ)
+        if cmd in {"mv", "ln"}:
+            rules.tree(source, CHANGE)
+        if recursive or base.is_dir():
+            rules.tree(str(target), CHANGE)
+            # A directory merge may also write directly into the destination.
+            if source.endswith(("/", "/.")) or source == ".":
+                rules.tree(directory, CHANGE)
+
+
+def _find(rules: Rules, args: list[str]) -> None:
+    """Only recognize positive, read-only predicates with known arity."""
+    stop = next((i for i, arg in enumerate(args) if arg.startswith("-")), len(args))
+    for path in args[:stop] or ["."]:
+        rules.tree(path, READ)
+    stream = iter(args[stop:])
+    for arg in stream:
+        if arg in {"-name", "-iname", "-type", "-size", "-maxdepth", "-mindepth"}:
+            next(stream)
+        elif arg == "-newer":
+            rules.check(next(stream), READ)
+        elif arg not in {"-print", "-print0", "-a", "-o", "-empty"}:
+            rules.ask()
+            return
+
+
+# Recognize a small output-only grammar. Anything else still goes through
+# the output checks, including scripts given via options or script files.
+_SED_PRINT = re.compile(
+    r"(?:\d+(?:,\d+)?|/[^/\\\n]+/)?(?:p|s/[^/\\\n]*/[^/\\\n]*/[gip0-9]*)"
+)
+_AWK_PRINT = re.compile(
+    r'(?:BEGIN|END)?\s*\{\s*print(?:\s+(?:\$\d+|"[^"\\>|]*"|\d+)'
+    r'(?:\s*,\s*(?:\$\d+|"[^"\\>|]*"|\d+))*)?\s*;?\s*\}'
+)
+
+
+def _print_only(rules: Rules, cmd: str, args: list[str]) -> bool:
+    if cmd == "sed" and args[:1] == ["-n"]:
+        args = args[1:]
+    if cmd == "sed" and args[:1] == ["-e"]:
+        args = args[1:]
+    if not args or not (_SED_PRINT if cmd == "sed" else _AWK_PRINT).fullmatch(args[0]):
+        return False
+    for path in args[1:]:
+        if path.startswith("-") and path != "-":
+            return False
+        rules.check(path, READ)
+    return True
 
 
 _COMPRESSION = {"gzip": ".gz", "gunzip": ".gz", "bzip2": ".bz2", "xz": ".xz"}
@@ -962,6 +1032,37 @@ def _pytest_override(rules: Rules, override: str, depth: int) -> None:
         rules.ask()
 
 
+_FORMATTERS = {
+    "prettier",
+    "black",
+    "gofmt",
+    "rustfmt",
+    "clang-format",
+    "ruff",
+    "eslint",
+}
+
+
+def _file_glob(arg: str) -> bool:
+    return (
+        not arg.startswith(("-", "~", "/"))
+        and ".." not in Path(arg).parts
+        and any(c in arg for c in "*?[")
+        and bool(re.fullmatch(r"(?:[\w./*?-]|\[[\w-]+\])+", arg))
+    )
+
+
+def _forwarded_write(arg: str) -> bool:
+    flag, assigned, value = arg.partition("=")
+    # Unknown values cannot rule out writes. Disabling a dry run also
+    # requires review, just as an explicit write does.
+    if flag == "--fix-dry-run":
+        return bool(assigned) and value.casefold() not in {"true", "1", "yes", "on"}
+    if flag in {"--fix", "--fix-only", "--write", "-w"}:
+        return value.casefold() not in {"false", "0", "no", "off"}
+    return False
+
+
 def _project_command(
     rules: Rules, cmd: str, args: list[str], *, depth: int = 0
 ) -> bool:
@@ -978,6 +1079,15 @@ def _project_command(
                 value = args[1] if len(args) > 1 else ""
             _cargo_config(rules, value)
             args = args[1 if equals else 2 :]
+    if cmd in {"npm", "yarn", "pnpm"}:
+        scripts = args[1:] if args[:1] == ["run"] else args
+        if scripts and scripts[0] in {"test", "lint", "typecheck"}:
+            # A script can append forwarded flags to its own default targets.
+            # Check the whole working tree as well as any named operands.
+            if any(_forwarded_write(arg) for arg in scripts[1:]):
+                rules.tree(".", CHANGE)
+            # Use the same operand and forwarded-option checks as test.
+            args = ["test", *scripts[1:]]
     install = _install(cmd, args)
     if install or (cmd in _INSTALL_TARGETS and args and args[0] in {"install", "sync"}):
         # Unrecognized modes still fall through to mandatory review below.
@@ -1156,6 +1266,13 @@ def _project_command(
             if options and args[0] in {"show", "cat-file"} and not arg.startswith(":"):
                 # REV:path has already been checked at the worktree root.
                 continue
+        if checker and cmd in _FORMATTERS and _file_glob(arg):
+            rules.check(arg, READ)
+            rules.check(arg, CHANGE)
+            prefix = str(_prefix(Path(arg)))
+            rules.tree(prefix, READ)
+            rules.tree(prefix, CHANGE)
+            continue
         if runner and options and _COMMAND_SYNTAX.search(arg):
             rules.ask()
         if "::" in arg and cmd == "pytest":
@@ -1342,6 +1459,13 @@ def _simple(rules: Rules, tokens: list[str], *, final: bool = False) -> None:
             rules.ask()
         rules.previous, rules.cwd = rules.cwd, directory
         return
+    if cmd in {"find", "awk", "sed"} and any(arg != arg.strip() for arg in args):
+        rules.ask()
+    if cmd == "find":
+        _find(rules, args)
+        return
+    if cmd in {"sed", "awk"} and _print_only(rules, cmd, args):
+        return
     if cmd in {"cp", "mv", "install", "ln"}:
         _copy(rules, cmd, args, files)
         return
@@ -1396,6 +1520,7 @@ def _tokens(rules: Rules, command: str, pattern: tuple[int, int]):
     escaped = False
     cleaned = []
     comment = False
+    unquoted_glob = False
     for index, c in enumerate(command):
         if c == "\n":
             rules.ask()
@@ -1422,12 +1547,16 @@ def _tokens(rules: Rules, command: str, pattern: tuple[int, int]):
             comment = True
             continue
         else:
+            unquoted_glob |= c in "*?["
             boundary = c in " \t\n" + _PUNCT
         cleaned.append(" ; " if c == "\n" and not quote else c)
     lexer = shlex.shlex("".join(cleaned), posix=True, punctuation_chars=_PUNCT)
     lexer.whitespace_split = True
     lexer.commenters = ""
     for token in lexer:
+        if unquoted_glob and token in {"-name", "-iname"}:
+            # Expansion before find runs can introduce additional predicates.
+            rules.ask()
         if re.fullmatch(r"[;&|<>()]+", token) and token not in _REDIRECT | _SEPARATE:
             # shlex merges arbitrary runs. Keep looking for a concrete
             # denial, but never trust this recovery for an allow.
@@ -1442,9 +1571,13 @@ def classify(rules: Rules, command: str) -> None:
         raise ValueError
     # Never interpolate substitutions, variables, nested shell syntax or
     # unbounded path expansions. A later explicit denial still wins.
-    # Only a quoted Go test expression can contain literal alternation
-    # and a terminal end anchor. Keep the original tokens for path checks.
+    # Mask only recognized literal expressions. Keep tokens for path checks.
     match = _GO_TEST_PATTERN.match(command)
+    if not match:
+        # Only single quotes suppress shell expansion of awk field numbers.
+        awk = re.match(r"^\s*awk\s+(')([^']+)'(?=\s|$)", command)
+        if awk and _AWK_PRINT.fullmatch(awk[2]):
+            match = awk
     pattern = match.span(2) if match else (0, 0)
     syntax = command[: pattern[0]] + command[pattern[1] :]
     if _QUOTED_SELECTION.search(command) and re.search(r"[;&|<>]", syntax):
@@ -1465,10 +1598,24 @@ def classify(rules: Rules, command: str) -> None:
             _simple(rules, tokens)
             tokens = []
         else:
-            if any(c in token for c in "*?[") and (
-                not tokens
-                or tokens[0] not in _PRINT
-                or tokens[-1].startswith(("<", ">", "&"))
+            pattern_operand = (
+                len(tokens) >= 2
+                and tokens[0] == "find"
+                and tokens[-1] in {"-name", "-iname"}
+            ) or (
+                tokens
+                and tokens[0] in _FORMATTERS
+                and _file_glob(token)
+                and tokens[-1] not in _REDIRECT
+            )
+            if (
+                not pattern_operand
+                and any(c in token for c in "*?[")
+                and (
+                    not tokens
+                    or tokens[0] not in _PRINT
+                    or tokens[-1].startswith(("<", ">", "&"))
+                )
             ):
                 rules.ask()
             tokens.append(token)

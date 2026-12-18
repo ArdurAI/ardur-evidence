@@ -11,6 +11,24 @@ All notable changes to Ardur will be documented in this file.
   without prompt support deny uncertain calls.
 
 ### Fixed
+- Reduce unnecessary Protect prompts for local copies, moves, links,
+  read-only searches and filters, formatter globs and conventional project
+  scripts. Check forwarded write flags against the current tree and named
+  paths. Resolve missing folder steps while retaining checks on real links.
+- The CLI pre-call hook and app-server adapter now evaluate declared
+  forbid rules and Cedar policies alongside native checks, with or without
+  Protect. Previously both skipped additional policies. A matching veto
+  can now block a call that previously passed.
+- Check individual paths and URLs in text on explicitly listed MCP tools.
+  Only Never send data out blocks a visible remote URL. Transfers and
+  publishing inside the server remain outside visibility.
+- In the personal-firewall template, replace the argument-wide
+  `personal_secret_like_argument` rule with `personal_secret_like_content`.
+  It checks new text, including patch additions, so removing a credential
+  can pass. It catches more dotted and slash-containing tokens. Secrets
+  under innocent names, split keys, encoded headers and short passwords
+  can still pass. Update existing template rules and reissue the grant
+  to adopt the change.
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also
   updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
   pip and its bundled dependencies after checking the installation.

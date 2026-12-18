@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .claude_code_hook import MissionLoadError, load_active_passport
 from .denial import DenialReason
+from .hook_protect import evaluate_host_policy, map_listed_mcp
 from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
@@ -855,39 +856,6 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(
-    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None = None
-) -> tuple[str, list[Any]]:
-    from .policy_backend import compose_decisions, get_backend, timed_evaluate
-
-    backend = get_backend("native")
-    decision = timed_evaluate(
-        backend,
-        tool_name=event.tool_name,
-        arguments=event.arguments,
-        principal=event.actor,
-        target=event.target,
-        context={
-            "hook_scope": hook_scope,
-            "passport": dict(claims),
-            "session": {},
-            "policy_metadata": {
-                "action_class": event.action_class,
-                "resource_family": event.resource_family,
-                "side_effect_class": event.side_effect_class,
-            },
-        },
-        policy_spec={},
-    )
-    decisions = [decision]
-    if "hook_protect" in claims:
-        from .hook_protect import protect_decision
-
-        decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
-    final, _denier = compose_decisions(decisions)
-    return final, decisions
-
-
 def _policy_decision_dicts(decisions: Iterable[Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for item in decisions:
@@ -1017,6 +985,8 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
     tool_key = tool_name.lower().replace("-", "_")
     tool_args = _normalize_tool_args(host_event)
     arguments, mapping_confidence = _map_tool_call(tool_name, tool_args, key=tool_key)
+    if mapping_confidence == "unknown" and map_listed_mcp(claims, host_event, arguments):
+        mapping_confidence = "listed_invocation"
     trace_id = _trace_id_from_input(host_event, claims)
 
     # Extract canonical event type and tool source class from host event.
@@ -1090,7 +1060,7 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
         if tool_args.get("workdir", directory) != directory:
             directory = None
         tool_args = {**tool_args, "workdir": directory}
-    final, decisions = _evaluate_native_policy(
+    final, decisions = evaluate_host_policy(
         event,
         claims,
         HookScope("codex", tool_args, host_event.get("cwd"))

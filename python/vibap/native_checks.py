@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, Mapping
 
-from .hook_scope import HookScope, OutsideScope
+from .hook_scope import HookScope, OutsideScope, listed_mcp
 from .passport import MAX_DELEGATION_DEPTH
 
 
@@ -144,6 +144,7 @@ def _check_resource_scope(
             arguments = arguments.copy()
             arguments.pop("target", None)
             arguments.update(hook_scope.raw)
+        listed = listed_mcp(passport_dict, tool_name, hook_scope.raw) is not None
         try:
             projected = hook_scope.project(
                 tool_name,
@@ -151,6 +152,7 @@ def _check_resource_scope(
                 cwd,
                 resource_scope,
                 protected="hook_protect" in passport_dict,
+                listed=listed,
             )
         except OutsideScope:
             outside = True
@@ -159,11 +161,14 @@ def _check_resource_scope(
             pass
         else:
             if projected is not arguments:
-                ok, _ = proxy_module._check_resource_scope(
+                ok, reason = proxy_module._check_resource_scope(
                     projected, resource_scope, cwd=cwd
                 )
                 if ok:
                     return []
+                if listed:
+                    # The generic scan can miss resources embedded in prose.
+                    return [reason]
     ok, reason = proxy_module._check_resource_scope(arguments, resource_scope, cwd=cwd)
     if not ok:
         return [reason]

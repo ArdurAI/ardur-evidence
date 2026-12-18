@@ -706,7 +706,7 @@ def _evaluate_composed_policy(
                 principal=event.actor,
                 target=event.target,
                 context={**context, "hook_scope": hook_scope}
-                if backend_name == "native"
+                if backend_name in {"native", "forbid_rules"}
                 else context,
                 policy_spec={} if backend_name == "native" else dict(spec),
             )

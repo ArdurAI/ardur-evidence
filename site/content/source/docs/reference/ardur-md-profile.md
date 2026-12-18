@@ -2,7 +2,7 @@
 title: "ARDUR.md` Profile Format"
 description: "The `ARDUR.md` profile is a plain-Markdown guardrail file that compiles into"
 source_path: "docs/reference/ardur-md-profile.md"
-source_sha256: "20260cfcf51f24f16a9cf9809dceca5b2bf4e5f9665af66f11aa5c5f30549af1"
+source_sha256: "f25b654f816019de2f38dba10ae71a8db15ab1d65114db04d05c4695af56a21c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -168,6 +168,18 @@ for local pre-call hooks. The claim is absent without rules. The hook uses
 the signed folder and rules until you run setup again. Other integrations
 do not automatically enforce them.
 
+### Listed MCP tools
+
+An exact `mcp__server__tool` in `## Allowed tools` trusts that server and
+tool name. With Protect enabled, the hook checks nested keys and values
+that contain a slash, start with a dot or tilde, or name an existing entry.
+In prose it checks individual path-like words and visible URLs.
+Local read forms of `read`, `get`, `list`, `search` and `fetch` check Never
+read. Other names, including `read_write_file`, also check Never change.
+Never send data out blocks visible remote URLs. **Never send data out and
+Never publish cannot be enforced on listed MCP tools** because Ardur
+cannot see what the server does. Only list servers you trust.
+
 ## Friendly Tool Aliases
 
 Items inside the `## Allow` and `## Block` sections are expanded through a
@@ -211,8 +223,14 @@ Passport:
 - `safe-coding` — allow Read, Search, Edit, Write inside the protected
   folder; block shell commands.
 - `personal-firewall` — allow Read, Search, Edit, Write; block shell commands
-  and external network access; adds a forbid rule that blocks secret-like
-  arguments (API keys, tokens, private key material).
+  and external network tools. Its `personal_secret_like_content` rule checks
+  proposed text for private-key headers, token shapes and secret-like
+  assignments. It skips replaced text and removed patch lines. This is
+  defense in depth. Examples can trigger it and real credentials can pass.
+  See [known limitations](/__ardur_internal__/source/docs/known-limitations/). To update an existing
+  profile, replace the old template forbid rules with
+  `- personal_secret_like_content: forbid_when secret_like_content true`
+  under `## Forbid Rules` and rerun setup. Keep any custom rules you need.
 
 Template source is in
 [`python/vibap/ardur_profile.py`](https://github.com/ArdurAI/ardur-evidence/blob/__ARDUR_SOURCE_REF__/python/vibap/ardur_profile.py)

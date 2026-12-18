@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "1899fa05d645baf4b55c70880debf4997728f80a9af37c17e20d8b619268ab76"
+source_sha256: "9481eeb396c6f8e20ddee4c2b4b79ff91ff150319c6f1baf25300df48c05c0fa"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -28,6 +28,24 @@ All notable changes to Ardur will be documented in this file.
   without prompt support deny uncertain calls.
 
 ### Fixed
+- Reduce unnecessary Protect prompts for local copies, moves, links,
+  read-only searches and filters, formatter globs and conventional project
+  scripts. Check forwarded write flags against the current tree and named
+  paths. Resolve missing folder steps while retaining checks on real links.
+- The CLI pre-call hook and app-server adapter now evaluate declared
+  forbid rules and Cedar policies alongside native checks, with or without
+  Protect. Previously both skipped additional policies. A matching veto
+  can now block a call that previously passed.
+- Check individual paths and URLs in text on explicitly listed MCP tools.
+  Only Never send data out blocks a visible remote URL. Transfers and
+  publishing inside the server remain outside visibility.
+- In the personal-firewall template, replace the argument-wide
+  `personal_secret_like_argument` rule with `personal_secret_like_content`.
+  It checks new text, including patch additions, so removing a credential
+  can pass. It catches more dotted and slash-containing tokens. Secrets
+  under innocent names, split keys, encoded headers and short passwords
+  can still pass. Update existing template rules and reissue the grant
+  to adopt the change.
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also
   updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
   pip and its bundled dependencies after checking the installation.

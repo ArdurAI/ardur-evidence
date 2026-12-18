@@ -15,9 +15,12 @@ from .ardur_profile import ProtectProfileError
 from .hook_scope import (
     HookScope,
     OutsideScope,
+    _REMOTE_URL,
     _local,
     _resolve,
     expand_path,
+    listed_mcp,
+    mcp_resources,
     path_input,
 )
 from .policy_backend import PolicyDecision
@@ -215,20 +218,20 @@ class Rules:
             )
             raise Block(f"{rule} — cannot verify path") from exc
 
-    def _search_links(self, base: Path) -> None:
+    def _search_links(self, base: Path, action: str = READ) -> None:
         """A disjoint spelling alone cannot exclude aliases in the search tree."""
-        rule = next((s for s in self.lines if s.startswith(READ + ":")), None)
+        rule = next((s for s in self.lines if s.startswith(action + ":")), None)
         if not rule or self.prompt or not base.is_dir():
             return
         try:
-            self._walk_links(base, rule)
+            self._walk_links(base, rule, action)
         except Block as exc:
-            # A link discovered below the root is only a possible read.
+            # A link below the root is only a possible target.
             self.ask(f"{exc} — search may follow this link")
         except (OSError, RuntimeError, ValueError, OutsideScope):
             self.ask(f"{rule} — cannot verify linked paths")
 
-    def _walk_links(self, base: Path, rule: str) -> None:
+    def _walk_links(self, base: Path, rule: str, action: str) -> None:
         pending = [base]
         seen = set()
         remaining = _SEARCH_LIMIT
@@ -250,12 +253,14 @@ class Rules:
                         try:
                             path = path.resolve(strict=True)
                         except FileNotFoundError:
+                            if action == CHANGE:
+                                self.ask(f"{rule} — unresolved output link")
                             continue  # Dangling links expose no contents.
                         is_dir = stat.S_ISDIR(path.stat().st_mode)
                         # Never trim a name supplied by the filesystem.
                         if path_input(str(path), self.adapter) != str(path):
                             raise ValueError
-                        self.check(str(path), READ, search=is_dir)
+                        self.check(str(path), action, search=is_dir)
                         if self.prompt:
                             return
                     else:
@@ -287,6 +292,36 @@ class Rules:
                     leaf = path.name
         self.check(str(base), READ, search=True, leaf=leaf)
         self._search_links(base)
+
+    def tree(self, value: str, action: str) -> Path:
+        base = self.check(value, action, search=True)
+        self._search_links(base, action)
+        return base
+
+    def mcp(self, tool: str, args: Mapping[str, Any]) -> None:
+        """An exact grant trusts the server's verb, never its path arguments."""
+        # Only unambiguous local read forms qualify. Mixed verbs, unknown
+        # suffixes and remote operations all retain the change check.
+        read_only = re.fullmatch(
+            r"(?:read|get|list|search|fetch)"
+            r"(?:[_.-](?:local|files?|dir|director(?:y|ies)|paths?|text|contents?|"
+            r"data|metadata|lines|entries|tree))*",
+            tool.lower(),
+        )
+        for value in mcp_resources(args, self.cwd):
+            if _REMOTE_URL.match(value.strip()):
+                self.forbid(SEND)
+                continue
+            path = path_input(value, self.adapter)
+            if path != value or any(c in path for c in "*?[{"):
+                self.ask()
+            if path.startswith(("$", "~")) and not path.startswith(
+                ("~/", "$HOME/", "${HOME}/")
+            ):
+                self.ask()
+            self.tree(path, READ)
+            if not read_only:
+                self.tree(path, CHANGE)
 
     def patch(self, args: Mapping[str, Any]) -> None:
         patch = args.get("command") or args.get("patch") or args.get("input")
@@ -393,6 +428,40 @@ class Rules:
             self.ask("Protect — unrecognized tool")
 
 
+def map_listed_mcp(
+    claims: Mapping[str, Any], event: Mapping[str, Any], arguments: dict[str, Any]
+) -> bool:
+    """Map only an explicitly granted invocation with one argument object."""
+    name = event.get("tool_name")
+    if not isinstance(name, str):
+        return False
+    fields = [
+        event[k]
+        for k in ("tool_args", "tool_input", "args", "arguments", "parameters")
+        if k in event
+    ]
+    if len(fields) != 1 or not isinstance(fields[0], Mapping):
+        return False
+    if not listed_mcp(claims, name, fields[0]):
+        return False
+    if "hook_protect" not in claims and (
+        event.get("tool_source_class", "built_in") != "built_in"
+        or "mcp_context" in event
+        or "extension" in event
+    ):
+        # These events may lack a trusted hook scope for URL projection.
+        return False
+    arguments.update(
+        action_class="invoke",
+        resource_family="external_tool",
+        content_class="user_input",
+        side_effect_class="state_change",
+        visibility="tool_boundary_only",
+        budget_delta=5,
+    )
+    return True
+
+
 def protect_decision(
     claims: Mapping[str, Any],
     name: str,
@@ -419,7 +488,10 @@ def protect_decision(
         if not cwd.is_absolute():
             raise ValueError
         rules = Rules(root, cwd, hook.adapter, lines)
-        rules.evaluate(name, hook.raw)
+        if tool := listed_mcp(claims, name, hook.raw):
+            rules.mcp(tool, hook.raw)
+        else:
+            rules.evaluate(name, hook.raw)
         if rules.prompt:
             if BLOCK_UNSURE in lines:
                 reason = BLOCK_UNSURE
@@ -453,3 +525,17 @@ def protect_decision(
             "protect", "Protect", "Deny", ("Protect — cannot verify call",)
         )
     return PolicyDecision("protect", "Protect", "Allow", ("within Protect rules",))
+
+
+def evaluate_host_policy(
+    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None
+) -> tuple[str, list[PolicyDecision]]:
+    """Apply the shared backend chain and the host's optional Protect checks."""
+    from .claude_code_hook import _evaluate_composed_policy
+    from .policy_backend import compose_decisions
+
+    _, decisions = _evaluate_composed_policy(event, dict(claims), hook_scope=hook_scope)
+    if "hook_protect" in claims:
+        decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
+    final, _ = compose_decisions(decisions)
+    return final, decisions
