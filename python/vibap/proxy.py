@@ -97,6 +97,7 @@ from .passport import (
     DEFAULT_HOME,
     MAX_DELEGATION_DEPTH,
     MissionPassport,
+    PassportKeyError,
     UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
     _ensure_default_home_dir,
     delegation_chain_entries,
@@ -1309,11 +1310,15 @@ def _check_resource_scope(
         # Only path fields and standalone path-shaped values expand homes.
         shell = field in {"command", "cmd", "script"}
         path_field = field in path_hints and not shell
-        expand = not unrestricted and field not in prose_hints and (
-            field in path_hints
-            or (
-                field not in {"pattern", "new_source", "data"}
-                and not any(c.isspace() for c in raw_value)
+        expand = (
+            not unrestricted
+            and field not in prose_hints
+            and (
+                field in path_hints
+                or (
+                    field not in {"pattern", "new_source", "data"}
+                    and not any(c.isspace() for c in raw_value)
+                )
             )
         )
         if expand and shell and ("~" in raw_value or "$" in raw_value):
@@ -2364,8 +2369,7 @@ class GovernanceProxy:
             if not isinstance(keys, list) or not keys:
                 raise ValueError("Biscuit peer trust bundle must contain JWT keys")
             if not any(
-                isinstance(key, dict)
-                and ("use" not in key or key["use"] == "jwt-svid")
+                isinstance(key, dict) and ("use" not in key or key["use"] == "jwt-svid")
                 for key in keys
             ):
                 raise ValueError(
@@ -4572,7 +4576,10 @@ class GovernanceProxy:
                                         event = target.events[-1]
                                     else:
                                         (
-                                            decision, reason, event, receipt_entry,
+                                            decision,
+                                            reason,
+                                            event,
+                                            receipt_entry,
                                         ) = self._evaluate_ordinary_tool_policy(
                                             target,
                                             tool_name,
@@ -7596,7 +7603,9 @@ def serve_proxy(
                             )
                         )
                     except _ReceiptRefused:
-                        self._send_json(403, {"decision": "DENY", "error": "receipt_refused"})
+                        self._send_json(
+                            403, {"decision": "DENY", "error": "receipt_refused"}
+                        )
                     except LineageBudgetConflictError as exc:
                         # Controlled string (not a path/secret leak), but log
                         # full detail for operator triage parity with the
@@ -7941,12 +7950,18 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("\n")
         return 1
 
-    private_key, public_key = generate_keypair(keys_dir=args.keys_dir)
+    try:
+        private_key, public_key = generate_keypair(keys_dir=args.keys_dir)
+    except PassportKeyError as exc:
+        failure = {"ok": False, "error": "passport_key_invalid", "message": str(exc)}
+        print(json.dumps(failure))
+        return 1
     proxy = GovernanceProxy(
         log_path=args.log_path,
         state_dir=args.state_dir,
         keys_dir=args.keys_dir,
         public_key=public_key,
+        private_key=private_key,
     )
 
     if args.revoke is not None:

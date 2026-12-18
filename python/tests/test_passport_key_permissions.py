@@ -27,7 +27,7 @@ def test_failed_publication_keeps_old_key(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "replace", fail_publish)
     with pytest.raises(OSError, match="publication failed"):
-        passport._write_public_bytes(public, b"replacement")
+        passport._publish_key(public, b"replacement", 0o644, replace=True)
     assert public.read_bytes() == b"original"
     assert list(tmp_path.iterdir()) == [public]
 
@@ -112,11 +112,16 @@ def test_optional_public_repair(tmp_path, monkeypatch, capsys, failure):
     elif failure == "unreadable":
         path.chmod(0)
     else:
+
         def refuse(fd, mode):
             raise OSError(getattr(errno, failure), failure)
 
         monkeypatch.setattr(os, "fchmod", refuse)
     for load in (passport.load_private_key, passport.load_existing_private_key):
+        if failure == "unreadable" and os.geteuid() != 0:
+            with pytest.raises(passport.PassportKeyError, match="Cannot check"):
+                load(tmp_path)
+            continue
         loaded = load(tmp_path)
         assert loaded.public_key().public_numbers() == key.public_key().public_numbers()
     if failure in ("EROFS", "EPERM"):

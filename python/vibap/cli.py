@@ -42,10 +42,13 @@ from .passport import (
     DEFAULT_KEYS_DIR,
     KeyDirectoryError,
     MissionPassport,
+    PassportKeyError,
     UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
     _ensure_default_home_dir,
+    check_existing_keypair,
     derive_mission_id,
     generate_keypair,
+    recover_public_key,
     load_existing_private_key,
     load_existing_public_key,
     issue_passport,
@@ -303,6 +306,13 @@ def _handle_output_and_redact(
     if redact:
         response = _redact_paths_deep(response)
     if output is not None:
+        # Never replace a disputed key with the report about that key.
+        if response.get("error") == "passport_key_invalid" and Path(output).name in {
+            "passport_private.pem",
+            "passport_public.pem",
+        }:
+            _print_json(response)
+            return 1
         try:
             payload = _write_json_report_to_file(output, response)
         except ValueError as exc:
@@ -2001,6 +2011,30 @@ def _issue_tool_list_invalid_failure(
     return None
 
 
+def cmd_recover_public_key(args: argparse.Namespace) -> int:
+    failure = _path_arg_invalid_failure(args)
+    if failure is not None:
+        _print_json(failure)
+        return 1
+    try:
+        fingerprint = recover_public_key(args.keys_dir)
+    except PassportKeyError:
+        raise
+    except (OSError, ValueError, TypeError) as exc:
+        raise PassportKeyError(
+            "Cannot publish passport_public.pem. Check directory access and "
+            "that passport_private.pem is a trusted regular file with mode 0600."
+        ) from exc
+    _print_json(
+        {
+            "ok": True,
+            "message": "Restored passport_public.pem.",
+            "spki_fingerprint": fingerprint,
+        }
+    )
+    return 0
+
+
 def cmd_issue(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -2231,8 +2265,8 @@ def _verify_public_key_invalid_next_steps(
                 "action": "restore_issuing_public_key",
                 "command": "ardur verify --attestation-token <token> --keys-dir <keys-dir>",
                 "detail": (
-                    "Replace passport_public.pem with the EC public key that "
-                    "issued this Behavioral Attestation, then retry verification. "
+                    "Use a separate directory with the trusted issuer's "
+                    "passport_public.pem, then retry verification. "
                     "Keep raw tokens, private keys, and local paths out of shared logs."
                 ),
             },
@@ -2252,8 +2286,8 @@ def _verify_public_key_invalid_next_steps(
             "action": "restore_issuing_public_key",
             "command": "ardur verify --token <token> --keys-dir <keys-dir>",
             "detail": (
-                "Replace passport_public.pem with the EC public key that issued this "
-                "Mission Passport, then retry verification. Keep raw tokens, private "
+                "Use a separate directory with the trusted issuer's passport_public.pem, "
+                "then retry verification. Keep raw tokens, private "
                 "keys, and local paths out of shared logs."
             ),
         },
@@ -3845,7 +3879,7 @@ def _safe_exception_message(exc: BaseException) -> str:
     # Domain exception types with safe, intentional messages.
     from vibap.transparency import TransparencyError
 
-    if isinstance(exc, TransparencyError):
+    if isinstance(exc, (TransparencyError, PassportKeyError)):
         return text
     try:
         from vibap.offline_verification import OfflineVerificationError
@@ -5200,6 +5234,18 @@ def cmd_kill_switch(args: argparse.Namespace) -> int:
         return 1
 
 
+def _key_failure(exc: PassportKeyError, *, doctor: bool = False) -> dict[str, Any]:
+    failure: dict[str, Any] = {
+        "ok": False,
+        "error": "passport_key_invalid",
+        "message": str(exc),
+    }
+    if doctor:
+        failure["checks"] = [{"name": "passport_keys", "ok": False, "detail": str(exc)}]
+        failure["next_steps"] = [{"action": "check_passport_keys", "detail": str(exc)}]
+    return failure
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -5207,6 +5253,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         return 1
     try:
         response = setup_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -5336,6 +5384,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 1
     try:
         response = doctor_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc, doctor=True)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -6146,7 +6196,9 @@ def _claude_code_doctor_next_steps(
 
 
 def claude_code_doctor(
-    plugin_dir: Path | None = None, home: Path | None = None
+    plugin_dir: Path | None = None,
+    home: Path | None = None,
+    keys_dir: Path | None = None,
 ) -> dict[str, object]:
     plugin = (plugin_dir or _default_claude_plugin_dir()).expanduser().resolve()
     plugin_checks = _claude_code_plugin_checks(plugin)
@@ -6164,6 +6216,20 @@ def claude_code_doctor(
     active_passport = (
         home.expanduser() if home else DEFAULT_HOME
     ) / "active_mission.jwt"
+    if keys_dir is None:
+        keys_dir = Path(
+            os.environ.get("VIBAP_KEYS_DIR", active_passport.parent / "keys")
+        )
+    try:
+        check_existing_keypair(keys_dir.expanduser())
+    except RuntimeError:
+        return _key_failure(
+            PassportKeyError("Cannot expand the key directory."), doctor=True
+        )
+    except PassportKeyError as exc:
+        failure = _key_failure(exc, doctor=True)
+        failure["checks"] = checks + failure["checks"]
+        return failure
     checks.append(
         {
             "name": "active_passport",
@@ -7376,6 +7442,7 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
         command_title="Claude Code doctor",
         specs=(
             ("home", "--home", "home", "doctor_claude_code_home_empty", False),
+            ("keys_dir", "--keys-dir", "key directory", "keys_dir_empty", False),
             (
                 "plugin_dir",
                 "--plugin-dir",
@@ -7388,7 +7455,9 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
     if path_failure is not None:
         _print_json(path_failure)
         return 1
-    response = claude_code_doctor(plugin_dir=args.plugin_dir, home=args.home)
+    response = claude_code_doctor(
+        plugin_dir=args.plugin_dir, home=args.home, keys_dir=args.keys_dir
+    )
     return _handle_output_and_redact(
         args,
         response,
@@ -7719,6 +7788,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="DISABLE Bearer auth — DO NOT USE IN PRODUCTION",
     )
     start.set_defaults(func=cmd_start, require_auth=True)
+
+    recover = subparsers.add_parser(
+        "recover-public-key",
+        help="restore a missing public key from a trusted private key",
+        description=(
+            "Confirm passport_private.pem is trusted, then move the disputed "
+            "passport_public.pem to a safe backup. This command only creates "
+            "a missing public file and never replaces either key."
+        ),
+    )
+    recover.add_argument("--keys-dir", required=True, help="signing key directory")
+    recover.set_defaults(func=cmd_recover_public_key)
 
     issue = subparsers.add_parser("issue", help="issue a mission passport JWT")
     issue.add_argument("--agent-id", required=True, help="agent subject identifier")
@@ -8588,6 +8669,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--home", type=str, help="Ardur home containing active_mission.jwt"
     )
     doctor_cc.add_argument(
+        "--keys-dir", type=str, help="check the same key directory as the hook"
+    )
+    doctor_cc.add_argument(
         "--plugin-dir",
         type=str,
         default=str(_default_claude_plugin_dir()),
@@ -9094,7 +9178,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.argv = saved_argv
     if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
-    return args.func(args)
+    try:
+        return args.func(args)
+    except PassportKeyError as exc:
+        _print_json(_key_failure(exc))
+        return 1
 
 
 if __name__ == "__main__":

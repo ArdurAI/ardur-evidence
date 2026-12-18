@@ -39,6 +39,16 @@ ardur verify --token <token-from-issue-output>
 That walks through key generation, mission compilation, ES256-signed passport
 issuance, and verification - all local, no LLM calls.
 
+Use the same `--keys-dir DIR` for issuance and verification. A verifier only
+needs a trusted `passport_public.pem`. In a non-root Kubernetes pod, copy the
+private key from the Secret to a `0600` file owned by the signing user.
+
+Ardur refuses a partial private key. If the first start crashed, stop signers
+and confirm the private file is incomplete and no public key exists. Delete
+only the partial `passport_private.pem` and restart. If the files disagree,
+preserve both and confirm the signing identity before following the
+[key setup and recovery instructions](../docs/reference/cli.md#mission-passport-key-setup-and-recovery).
+
 Run the conservative personal action-firewall proof with one command:
 
 ```bash

@@ -346,10 +346,10 @@ $ARDUR_CC_HOOK_DIR/<trace_id>/subagents.jsonl
 PYTHONPATH=python python3 -c "
 from pathlib import Path
 from vibap.receipt import verify_chain
-from vibap.passport import load_public_key
+from vibap.passport import load_existing_public_key
 jwts = Path('~/.vibap/claude-code-hook/<trace>/receipts.jsonl').expanduser().read_text().splitlines()
 jwts = [j.strip() for j in jwts if j.strip()]
-pk = load_public_key()
+pk = load_existing_public_key()
 verify_chain(jwts, pk)
 print('chain ok:', len(jwts), 'receipts')
 "

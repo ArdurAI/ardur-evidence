@@ -24,7 +24,7 @@ from vibap.cli import (
     cmd_protect_claude_code,
     protect_claude_code,
 )
-from vibap.passport import load_public_key, verify_passport
+from vibap.passport import generate_keypair, load_public_key, verify_passport
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1803,8 +1803,9 @@ def test_claude_code_doctor_missing_setup_uses_placeholder_only_diagnostics(tmp_
     )
 
 
+@pytest.mark.parametrize("mismatch", [False, True])
 def test_claude_code_doctor_omits_next_steps_when_setup_is_healthy(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, mismatch
 ):
     plugin_dir = tmp_path / "healthy-plugin"
     plugin_dir.mkdir()
@@ -1855,8 +1856,24 @@ def test_claude_code_doctor_omits_next_steps_when_setup_is_healthy(
 
     monkeypatch.setattr(_sp, "run", _fake_run)
 
+    keys = tmp_path / "external"
+    monkeypatch.setenv("VIBAP_KEYS_DIR", str(keys))
+    if mismatch:
+        generate_keypair(keys_dir=keys)
+        other = tmp_path / "other"
+        generate_keypair(keys_dir=other)
+        (other / "passport_public.pem").replace(keys / "passport_public.pem")
+
     response = claude_code_doctor(plugin_dir=plugin_dir, home=home)
 
+    assert not (home / "keys").exists()
+    if mismatch:
+        assert not response["ok"]
+        assert any(
+            c["name"] == "passport_keys" and not c["ok"] for c in response["checks"]
+        )
+        return
+    assert not keys.exists()
     assert response["ok"] is True
     assert "next_steps" in response
     assert response["next_steps"] == []

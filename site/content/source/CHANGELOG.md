@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "9481eeb396c6f8e20ddee4c2b4b79ff91ff150319c6f1baf25300df48c05c0fa"
+source_sha256: "1caacd8842aef8555ad8ff0fb67be23928c859c787f5b46040ed2e5d3dd62fdd"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -46,6 +46,24 @@ All notable changes to Ardur will be documented in this file.
   under innocent names, split keys, encoded headers and short passwords
   can still pass. Update existing template rules and reissue the grant
   to adopt the change.
+- Keep the Mission Passport signing identity when the public file is missing.
+  Signing now stops if the private key is missing from a public-only directory
+  or the files disagree. Verification still works with the public key alone.
+  Ardur can read a private-key symlink if it resolves to a readable regular
+  file with no group or other permissions (`0600` or stricter). It never
+  writes through either key symlink or changes the target's permissions.
+  Kubernetes Secret files are root-owned and `fsGroup` adds group permissions
+  that Ardur refuses on a private key link. In non-root pods, use an init
+  container to make a `0600` copy owned by the signing user.
+  First use publishes only synced files. Without hard links it requires
+  an atomic rename that refuses to overwrite an existing file.
+  If a crash leaves a partial private key, Ardur refuses it. Stop signers,
+  confirm this was first use with no public key, delete only the incomplete
+  `passport_private.pem` and restart. A directory sync failure after publication
+  now warns once and lets startup continue. File sync failures still stop it.
+  Use `ardur recover-public-key --keys-dir DIR` to restore a missing public
+  file and compare the printed fingerprint with a trusted key ID. Restart
+  long-running signers after any key-file change. See [recovery steps](/__ardur_internal__/source/docs/reference/cli/#mission-passport-key-setup-and-recovery).
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also
   updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
   pip and its bundled dependencies after checking the installation.
