@@ -271,6 +271,25 @@ def test_directory_sync_failure_warns_once_and_keeps_pair(
     assert receipt_key_id(private.public_key()) == receipt_key_id(public)
 
 
+def test_directory_open_failure_warns_once_and_keeps_pair(
+    tmp_path, monkeypatch, capsys
+):
+    real_open = os.open
+
+    def opener(path, flags, *args, **kwargs):
+        if flags & getattr(os, "O_DIRECTORY", 0) and str(path) == str(tmp_path):
+            raise PermissionError(errno.EACCES, "directory not readable")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", opener)
+    _, public = passport.generate_keypair(keys_dir=tmp_path)
+    assert capsys.readouterr().err.count("could not sync the key directory") == 1
+    assert set(tmp_path.iterdir()) == {tmp_path / PRIVATE, tmp_path / PUBLIC}
+    monkeypatch.setattr(os, "open", real_open)
+    private = passport.load_existing_private_key(tmp_path)
+    assert receipt_key_id(private.public_key()) == receipt_key_id(public)
+
+
 @pytest.mark.parametrize("failure", ["temp", "link", "fallback"])
 def test_failed_publication_cleanup(tmp_path, monkeypatch, failure):
     def publish(*args):

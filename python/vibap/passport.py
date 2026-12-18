@@ -645,13 +645,17 @@ def _publish_key(path: Path, data: bytes, mode: int, *, replace: bool = False) -
                 _write_new_key(path, data, mode)
     finally:
         _unlink_key_file(temp, created)
-    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
     try:
-        os.fsync(directory)
+        directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
     except OSError:
         _warn_directory_sync(path.parent)
-    finally:
-        os.close(directory)
+    else:
+        try:
+            os.fsync(directory)
+        except OSError:
+            _warn_directory_sync(path.parent)
+        finally:
+            os.close(directory)
     if mode == 0o600:
         actual_mode = path.stat().st_mode & 0o777
         if actual_mode != mode:
