@@ -25,6 +25,9 @@ from .ardur_profile import (
     PROFILE_TEMPLATES,
     ArdurProfile,
     InvalidProfilePathError,
+    ProtectProfileError,
+    ProtectScopeError,
+    resolve_protect_scope,
     load_ardur_profile,
     write_profile_template,
 )
@@ -6865,7 +6868,18 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         if profile_path.is_dir():
             return _protect_claude_code_profile_invalid_response()
     try:
-        profile = load_ardur_profile(args.profile) if args.profile else None
+        profile = (
+            load_ardur_profile(args.profile, scope=args.scope) if args.profile else None
+        )
+    except ProtectScopeError:
+        return _protect_claude_code_scope_invalid_response()
+    except ProtectProfileError as exc:
+        return {
+            **_protect_claude_code_profile_invalid_response(),
+            "message": "Check the Protect section of your profile.",
+            "detail": str(exc),
+            "next_steps": [],
+        }
     except (FileNotFoundError, IsADirectoryError):
         return _protect_claude_code_missing_profile_response()
     mode_name = _normalize_protect_mode(
@@ -6874,57 +6888,23 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     if mode_name not in CLAUDE_CODE_PROTECT_MODES:
         raise ValueError(f"unsupported Claude Code protection mode: {mode_name}")
     mode = CLAUDE_CODE_PROTECT_MODES[mode_name]
-    raw_scope = args.scope
-    if raw_scope is None and profile and profile.scope:
-        profile_scope = Path(profile.scope).expanduser()
-        if profile_scope.is_absolute():
-            raw_scope = profile_scope
+    try:
+        if args.scope is None and not (profile and profile.scope):
+            return _protect_claude_code_missing_scope_response(
+                profile_present=bool(args.profile)
+            )
+        if profile and profile.protect_root is not None:
+            # Sign the exact root used to compile the rules, even if a
+            # symlink in the original spelling now points elsewhere.
+            scope = profile.protect_root
+        elif args.scope is not None:
+            scope = resolve_protect_scope(args.scope)
         else:
-            raw_scope = Path(args.profile).expanduser().parent / profile_scope
-    if raw_scope is None:
-        return _protect_claude_code_missing_scope_response(
-            profile_present=bool(args.profile)
-        )
-    # Reject empty/whitespace-only --scope before any key generation or directory
-    # creation. ``args.scope`` is ``type=str`` so an empty or whitespace-only
-    # value survives here as-is (previously ``type=Path`` normalized ``""`` to
-    # ``PosixPath('.')`` which silently resolved to the CWD and created real
-    # signing keys for the wrong directory).
-    if isinstance(raw_scope, str) and not raw_scope.strip():
+            scope = resolve_protect_scope(
+                profile.scope, base=Path(args.profile).expanduser().parent
+            )
+    except ProtectScopeError:
         return _protect_claude_code_scope_invalid_response()
-    # Reject --scope pointing to an existing regular file OR a dangling
-    # symlink before any key generation or directory creation.  A regular
-    # file cannot serve as a project folder and would silently succeed with
-    # the old type=Path behaviour.  A dangling symlink (a symlink whose
-    # target does not exist) looks like it points somewhere but resolves to
-    # a non-existent directory; ``Path.exists()`` returns False for it so
-    # the regular-file branch alone is insufficient.  Without this check
-    # Ardur resolves the scope to the missing target, generates real signing
-    # keys, writes ``active_mission.jwt``, and configures protection against
-    # a directory that does not exist.  Non-symlink nonexistent paths and
-    # real directories pass through.
-    scope_path = Path(raw_scope).expanduser()
-    if scope_path.is_symlink() and not scope_path.exists():
-        return _protect_claude_code_scope_invalid_response()
-    if scope_path.exists() and scope_path.is_file():
-        return _protect_claude_code_scope_invalid_response()
-    # Reject --scope whose parent chain crosses a dangling symlink or an
-    # existing non-directory, before any key generation, JWT issuance, or
-    # plugin/hook artifact creation.  Mirrors the ``--home`` and
-    # ``--keys-dir`` parent-component walks from ad96e40 and f167304.  A
-    # dangling parent symlink is invisible to the leaf-only checks above:
-    # ``Path(<dangling>/scope)`` is not itself a symlink, and
-    # ``Path.resolve()`` follows the symlink chain to the missing target
-    # before the check can see it.  Without this walk Ardur silently
-    # resolves the scope through the dangling parent, bakes the resolved
-    # path into the JWT ``resource_scope``, and configures protection for
-    # a directory that does not exist.  Non-symlink nonexistent parents
-    # and real directory parents pass through.
-    for parent in scope_path.parents:
-        if parent.is_symlink() and not parent.exists():
-            return _protect_claude_code_scope_invalid_response()
-        if parent.exists() and not parent.is_dir():
-            return _protect_claude_code_scope_invalid_response()
     # Reject empty/whitespace-only --agent-id and explicitly-provided
     # empty/whitespace-only --mission before any key generation, Mission
     # Passport JWT issuance, or plugin/hook artifact creation. ``--agent-id``
@@ -7069,7 +7049,6 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         except ClaudeChildBindingError as exc:
             return _protect_claude_code_child_policy_invalid_response(exc.code)
         child_policy_path = child_policy_input.resolve()
-    scope = Path(raw_scope).expanduser().resolve()
     home = Path(args.home).expanduser().resolve() if args.home else DEFAULT_HOME
     if args.home:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -7154,7 +7133,14 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         max_delegation_depth=1 if child_policies else 0,
         additional_policies=additional_policies,
     )
-    token = issue_passport(mission, private_key, ttl_s=args.ttl_s or max_duration_s)
+    token = issue_passport(
+        mission,
+        private_key,
+        ttl_s=args.ttl_s or max_duration_s,
+        extra_claims={"hook_protect": profile.protect}
+        if profile and profile.protect
+        else None,
+    )
     claims = verify_passport(token, public_key)
     # Seed additional policies (Cedar / forbid_rules) into the persistent
     # store so the proxy picks them up at session-start time. Policies are

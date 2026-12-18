@@ -25,7 +25,10 @@ def _policy_metadata(
         action_class = policy_metadata.get("action_class")
         resource_family = policy_metadata.get("resource_family")
         side_effect_class = policy_metadata.get("side_effect_class")
-        if all(isinstance(item, str) and item for item in (action_class, resource_family, side_effect_class)):
+        if all(
+            isinstance(item, str) and item
+            for item in (action_class, resource_family, side_effect_class)
+        ):
             return str(action_class), str(resource_family), str(side_effect_class)
 
     proxy_module = _proxy_module()
@@ -142,7 +145,13 @@ def _check_resource_scope(
             arguments.pop("target", None)
             arguments.update(hook_scope.raw)
         try:
-            projected = hook_scope.project(tool_name, arguments, cwd, resource_scope)
+            projected = hook_scope.project(
+                tool_name,
+                arguments,
+                cwd,
+                resource_scope,
+                protected="hook_protect" in passport_dict,
+            )
         except OutsideScope:
             outside = True
         except (OSError, ValueError, RuntimeError):
@@ -150,7 +159,9 @@ def _check_resource_scope(
             pass
         else:
             if projected is not arguments:
-                ok, _ = proxy_module._check_resource_scope(projected, resource_scope, cwd=cwd)
+                ok, _ = proxy_module._check_resource_scope(
+                    projected, resource_scope, cwd=cwd
+                )
                 if ok:
                     return []
     ok, reason = proxy_module._check_resource_scope(arguments, resource_scope, cwd=cwd)
@@ -193,7 +204,10 @@ def _check_side_effect_class(
     allowed_side_effect_classes = list(
         passport_dict.get("allowed_side_effect_classes", []) or []
     )
-    if allowed_side_effect_classes and side_effect_class not in allowed_side_effect_classes:
+    if (
+        allowed_side_effect_classes
+        and side_effect_class not in allowed_side_effect_classes
+    ):
         return [
             (
                 f"side_effect_class '{side_effect_class}' not in allowed "

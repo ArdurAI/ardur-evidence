@@ -4,6 +4,12 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Add optional `## Protect` rules to local hook profiles. Protect files
+  and folders, block common deletion, transfer and publishing commands,
+  and record requests for confirmation in signed receipts. Local adapters
+  without prompt support deny uncertain calls.
+
 ### Fixed
 - Refresh the proxy and demo images to Python 3.13.18. The proxy also
   updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes

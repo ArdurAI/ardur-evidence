@@ -375,6 +375,7 @@ Protect folder: ./project
     claims = verify_passport(
         active_passport.read_text().strip(), load_public_key(keys_dir)
     )
+    assert "hook_protect" not in claims
     assert claims["mission"] == "Read-only review for a non-technical user."
     assert claims["allowed_tools"] == ["Read", "Glob", "Grep"]
     assert claims["forbidden_tools"] == ["Bash", "Edit", "MultiEdit", "Write"]
@@ -2141,3 +2142,146 @@ def test_profile_init_existing_file_target_rejected(tmp_path, capsys):
     response = json.loads(captured.out)
     assert response["condition"] == "profile_exists"
     assert existing.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_protect_section_uses_effective_scope_before_issuing(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    source = tmp_path / "ARDUR.md"
+    home, keys = tmp_path / "home", tmp_path / "keys"
+    args = _protect_args(profile=source, home=home, keys_dir=keys, scope=project)
+    source.write_text("## Protect\n- Never read: ../outside\n")
+    assert protect_claude_code(args)["condition"] == "protect_profile_invalid"
+    assert not keys.exists() and not home.exists()
+    source.write_text(f"## Protect\n- Never change: {project}/.env\n")
+    result = protect_claude_code(args)
+    token = Path(result["active_passport"]).read_text().strip()
+    assert verify_passport(token, load_public_key(keys))["hook_protect"] == [
+        "Never change: .env"
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Protect rules",
+        "## protect",
+        "## PROTECT",
+        "##Protect",
+        "## Protect files",
+        "## Protected paths",
+        "### Protect",
+        "#### pRoTeCtEd: paths",
+        "## Protect-files",
+        "# Protected",
+    ],
+)
+def test_invalid_protect_heading_stops_setup_even_without_bullets(tmp_path, heading):
+    source = tmp_path / "ARDUR.md"
+    source.write_text(f"Protect folder: .\n{heading}\n")
+    home = tmp_path / "home"
+    result = protect_claude_code(_protect_args(profile=source, home=home))
+    assert result["condition"] == "protect_profile_invalid"
+    assert "exact heading '## Protect'" in result["detail"]
+    assert not home.exists()
+
+
+@pytest.mark.parametrize(
+    "section, bullet",
+    [
+        ("## Allow", "- Never change: .env"),
+        ("## Block", "- NEVER READ: private/"),
+        ("# Protect this workspace", "- Never delete files"),
+        ("# Protected project", "* Never send data out"),
+        ("## Notes", "- Never publish"),
+        ("", "- IF UNSURE: BLOCK"),
+        ("## Protect\n- Never publish\n## Allow", "- If unsure: ask"),
+    ],
+)
+def test_misplaced_protect_rule_stops_setup(tmp_path, section, bullet):
+    source = tmp_path / "ARDUR.md"
+    source.write_text(f"Protect folder: .\n{section}\n  {bullet}\n")
+    home = tmp_path / "home"
+    result = protect_claude_code(_protect_args(profile=source, home=home))
+    assert result["condition"] == "protect_profile_invalid"
+    line = section.count("\n") + 3
+    assert result["detail"] == f"Line {line}: Protect rules must be under '## Protect'."
+    assert not home.exists()
+
+
+@pytest.mark.parametrize(
+    "title", ["# Protect this workspace", "# Protected project", "# My project"]
+)
+def test_protect_title_and_prose(tmp_path, title):
+    source = tmp_path / "ARDUR.md"
+    source.write_text(
+        f"{title}\nProtect important files.\nProtect folder: .\n## Allow\n- Read files\n"
+    )
+    profile = load_ardur_profile(source)
+    assert profile.scope == "." and "Read" in profile.allowed_tools
+    assert not profile.protect
+    args = _protect_args(profile=source, home=tmp_path / "home")
+    assert protect_claude_code(args)["scope"] == str(tmp_path)
+
+
+def test_protect_override_ignores_unknown_user(tmp_path):
+    source = tmp_path / "ARDUR.md"
+    source.write_text(
+        "Protect folder: ~ardur-nonexistent-account/project\n## Protect\n- Never publish\n"
+    )
+    assert load_ardur_profile(source, scope=tmp_path).protect == ["Never publish"]
+    args = _protect_args(profile=source, scope=tmp_path, home=tmp_path / "home")
+    assert protect_claude_code(args)["scope"] == str(tmp_path)
+    args.scope = None
+    assert protect_claude_code(args)["condition"] == "protect_scope_invalid"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_protect_loop_scope(tmp_path, monkeypatch, legacy):
+    link = tmp_path / "loop"
+    link.symlink_to(link)
+    source = tmp_path / "ARDUR.md"
+    source.write_text("## Protect\n- Never read: private/\n")
+    home = tmp_path / "home"
+    if legacy:
+        resolve = Path.resolve
+
+        def legacy_resolve(path, *args, **kwargs):
+            if path == link:
+                raise RuntimeError("Symlink loop")
+            return resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", legacy_resolve)
+    result = protect_claude_code(_protect_args(profile=source, scope=link, home=home))
+    assert result["condition"] == "protect_scope_invalid"
+    assert not home.exists()
+
+
+def test_protect_retargeted_scope(tmp_path, monkeypatch):
+    from vibap import hook_protect
+
+    first, second, link = (tmp_path / name for name in ("first", "second", "link"))
+    first.mkdir()
+    second.mkdir()
+    link.symlink_to(first)
+    source = tmp_path / "ARDUR.md"
+    source.write_text(f"## Protect\n- Never read: {first}/private\n")
+    compile_rules = hook_protect.compile_rules
+
+    def retarget_after_compile(items, root):
+        compiled = compile_rules(items, root)
+        link.unlink()
+        link.symlink_to(second)
+        return compiled
+
+    monkeypatch.setattr(hook_protect, "compile_rules", retarget_after_compile)
+    keys = tmp_path / "keys"
+    result = protect_claude_code(
+        _protect_args(profile=source, scope=link, home=tmp_path / "home", keys_dir=keys)
+    )
+    token = Path(result["active_passport"]).read_text().strip()
+    claims = verify_passport(token, load_public_key(keys))
+    assert link.resolve() == second
+    assert claims["cwd"] == str(first)
+    assert claims["resource_scope"] == [str(first), f"{first}/*"]
+    assert claims["hook_protect"] == ["Never read: private"]

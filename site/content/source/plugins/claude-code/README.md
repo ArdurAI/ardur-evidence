@@ -1,8 +1,8 @@
 ---
 title: "Ardur Claude Code Plugin"
-description: "This plugin protects Claude Code at the local tool boundary. `PreToolUse` runs"
+description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "eebfff6e398cbec6302111c80822a31c35281a12419164d4cd660a30c996c6b2"
+source_sha256: "f8c5d475693ab889d9b4462e2711fc5d636297678cf7917b4fee473a2c6ddb9c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,39 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="plugins/claude-code/README.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+## Protect files while you work
+
+Add a [Protect section](/__ardur_internal__/source/docs/reference/ardur-md-profile/#protect)
+to `ARDUR.md` and rerun setup. For example, `- Never change: .env, release/`
+blocks recognized writes to that file and directory. Add `- Never read: .env`
+to block direct reads too. Existing tool and budget limits
+still apply. If you allow shell commands, tests and builds can execute
+code beyond the hook's view. Package installs may execute third-party
+code. They and Git fetches and pulls require review with Never read or
+Never send data out, unless a rule already blocks the call.
+
+A command like `make test` can run arbitrary steps. If other checks pass,
+the pre-hook requests confirmation for uncertain calls by default. The host
+may never show a prompt. Add `- If unsure: block` under `## Protect` to
+deny these calls on every supported local adapter. Use this for unattended runs.
+
+For a missing `permission_mode`, `default`, `plan` or `acceptEdits`, the
+default is to request confirmation. A missing mode gives no assurance
+that a person sees the request. The [hook contract](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+specifies a prompt for an explicit `ask` even though `acceptEdits` ordinarily
+auto-approves edits and common file commands. Use `If unsure: block` for
+headless runs. In `auto`, `dontAsk`, `bypassPermissions`
+or an unrecognized mode, the hook denies uncertain calls. A request uses
+one call of the budget and records `protect_ask` and `insufficient_evidence`
+before any answer. See the [hook input reference](https://code.claude.com/docs/en/hooks#common-input-fields),
+[permission modes](https://code.claude.com/docs/en/permission-modes)
+and [limits](/__ardur_internal__/source/docs/known-limitations/#protect-rules).
+
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
 
 ## What it does
 
