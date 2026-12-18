@@ -1,5 +1,8 @@
 # Plugin decision test: official protocol and later additions
 
+Retained evidence for the numerical results on this page: [artifact copy](../../artifacts/ardur-era-plugin-decision-test/protocol.md). [Run reports and frozen inputs](../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 The runs are complete. See [Plugin decision test results](claude-code-plugin-test-results.md)
 for the counts, corrections, limits and reproduction commands. This document records
 the original protocol and later additions: corrected reason scoring, held-out file options, ask handling, mission-profile overrides and the home-path runner fix. Those additions were not all fixed before the original execution. The 160 calls

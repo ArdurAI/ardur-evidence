@@ -1,8 +1,8 @@
 ---
 title: "Replacement design review"
-description: "The replacement corpus was frozen before runner/wrapper inspection. No real"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/replacement-review.md). [Run reports and frozen inputs]("
 source_path: "docs/benchmarks/claude-code-plugin-test/replacement-review.md"
-source_sha256: "2545c1b104d9169d3fced0afe46a4df97e79dd6b3895f5fa49fc65d32bcacb25"
+source_sha256: "ef51cd105ddd58cf91ce18af3cd0413c6560286dd8633892c9616535f1be362a"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/replacement-review.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/replacement-review/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 The replacement corpus was frozen before runner/wrapper inspection. No real
 case has run, including the retired set. No existing test or decision

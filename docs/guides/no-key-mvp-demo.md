@@ -30,11 +30,7 @@ PASS  delete_file returned DENY
 PASS  signed attestation verified with the temporary public key
 ```
 
-**Measured timing:** on 2026-07-09, a new Python 3.13 virtual environment ran
-the source install plus this demo in **6 seconds**; the local proxy lifecycle
-itself completed in **1.0 second**. Network dependency downloads on another
-machine can add time, but the measured path is comfortably within the 10-minute
-first-run target.
+Install and demo duration depends on dependency downloads, host load, and the local environment. Measure it on the intended host before making a first-run timing claim.
 
 ## Next no-key paths
 

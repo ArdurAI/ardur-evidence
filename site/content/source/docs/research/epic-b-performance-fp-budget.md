@@ -2,7 +2,7 @@
 title: "Epic B — The \"CrowdStrike Tax\": Cost & Reliability Budget of Always-On Host-Wide Agent Detection"
 description: "Status: **research document only** (2026-07-03). Read-only pass; no code changed."
 source_path: "docs/research/epic-b-performance-fp-budget.md"
-source_sha256: "46a05650bb5e7b26aa1707979a5a869fce2e03b9147a74bf2eac08281b5b1252"
+source_sha256: "cf6300fbed6a705e39084e7a36343996524a8a2abf6e70974d2ee7be65e0c451"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -61,14 +61,12 @@ Epic B (roadmap §2.1) inverts this: an **ungated** host-wide exec path that, fo
 whether to surface the event. The cost that was skipped is now on the hot path
 of every `execve` the machine does. This section budgets that cost.
 
-### 1.2 Baseline: what an exec costs, and how often it happens
+### 1.2 External measurements: exec cost and frequency
 
 - **Cost of one `fork+execve`:** system-dependent, but lmbench-class numbers land
   between **~365 µs and ~2,800 µs** per `fork+execve` depending on hardware/kernel
   ([lmbench, USENIX](https://www.usenix.org/legacy/publications/library/proceedings/usenix01/freenix01/full_papers/loscocco/loscocco_html/node16.html)).
-  For scale: a bare syscall is ~5 µs and a context switch ~20 µs. **An exec is
-  already a hundreds-of-microseconds operation** — that is the denominator any
-  added-latency SLO is measured against.
+  These external measurements are context, not an Ardur baseline.
 - **How often execs happen:** Brendan Gregg's `execsnoop` documentation states the
   exec rate is "expected to be low" — **< 500/s** (ftrace build), **< 1000/s**
   (bcc/eBPF build)
@@ -84,7 +82,7 @@ of every `execve` the machine does. This section budgets that cost.
 ### 1.3 Per-event BPF cost, and why the prefilter is load-bearing
 
 The kernel-side cost of a tracepoint BPF program is dominated by dispatch +
-whatever the program does. Reference points:
+whatever the program does. External measurements and reference points:
 - A jump-optimized kprobe hit is ~**243 cycles**; the INT3 fallback is ~**1,858
   cycles**
   ([Red Hat Developer, measuring BPF performance](https://developers.redhat.com/articles/2022/06/22/measuring-bpf-performance-tips-tricks-and-best-practices)).
@@ -94,14 +92,14 @@ whatever the program does. Reference points:
   exec, plus a hash lookup for the basename prefilter.
 
 The prefilter (roadmap §2.1) is therefore not an optimization — it is the whole
-cost model. For the ~99.9% of execs that are **not** agents, the program must
+cost model. For execs that do not match the candidate filter, the program must
 pay only: tracepoint dispatch + path read + one O(1) basename-hash lookup +
 return — **no ringbuf reserve, no userspace wake, no sha256, no argv parse.**
 Those expensive steps happen only on a prefilter *hit*, and even then the sha256
 and argv fingerprint run **off the hot path** in userspace (roadmap §4.3). If any
 of that leaks onto the miss path, the tax compounds across every exec on the box.
 
-### 1.4 What the incumbents actually cost (web-verified)
+### 1.4 External measurements and reported claims
 
 | Tool | Reported overhead | Conditions | Source |
 |---|---|---|---|
@@ -111,30 +109,13 @@ of that leaks onto the miss path, the tax compounds across every exec on the box
 | **Falco vs Tetragon vs Tracee** (RITECH 2025 study, 2 vCPU / 4 GB DO nodes, 20 repeats) | **Baseline CPU:** Falco **431.5** millicores, Tetragon **6.5** mcore, Tracee **91.6** mcore. **Under attack:** Falco 433.5, Tetragon 6.9, Tracee 93.7 mcore. **Baseline mem:** Falco 397 MB, Tetragon 635 MB, Tracee 573 MB. All 100% detection, 0% FPR on their attack set | Kubernetes cluster, container-escape / DoS / cryptomining | [Syairozi & Arizal, RITECH 2025 (SCITEPRESS)](https://www.scitepress.org/Papers/2025/142727/142727.pdf) |
 | **CrowdStrike Falcon** | **"1% or less of CPU"** (vendor claim) | endpoint sensor, marketed as lightweight | [CrowdStrike Deployment FAQ](https://www.crowdstrike.com/en-us/products/faq/) |
 
-The single most important row is the RITECH study's **Falco 431 millicore
-(≈ 0.43 of a core) baseline vs Tetragon's 6.5 millicore baseline** — a ~66× gap
-between two eBPF tools doing comparable work. The difference is *where the
-filtering happens*: Tetragon filters and aggregates in-kernel and wakes
-userspace only on a match; Falco's cost scales with raw event volume because more
-of the work crosses into userspace. **Epic B must be architected like Tetragon,
-not like Falco** — the in-kernel basename prefilter (§1.3) is precisely what puts
-Ardur on the 6-millicore side of that gap. A design that ships raw exec events to
-userspace for classification lands on the 431-millicore side and fails the SLO by
-two orders of magnitude.
-
-> Caveat on sources: the vendor figures (CrowdStrike ≤1%, Falco community 2–5%)
-> are marketing/community numbers, not controlled measurements, and the Tetragon
-> 1.68% is explicitly a worst-case kernel-build. The RITECH study is peer-reviewed
-> but on small (2 vCPU) nodes with a specific workload. They agree on the *shape*
-> (well-filtered in-kernel eBPF exec tracing is low-single-digit-% CPU) but the
-> exact number is workload-bound. Ardur must **measure its own**, which is why the
-> SLO below is paired with a CI gate, not a citation.
+These are external measurements or external vendor/community claims, not project measurements. Workloads differ; they do not establish Ardur overhead or a causal cost advantage. Ardur must measure its own path. Vendor and community estimates are not controlled measurements; the kernel-build and small-node study results are workload-specific.
 
 ### 1.5 Map memory
 
-Bound and pre-allocate, mirroring the existing guard maps (`process_guard.bpf.c`:
+These are configuration values, not measured results. Bound and pre-allocate, mirroring the existing [guard maps](https://github.com/ArdurAI/ardur-evidence/blob/__ARDUR_SOURCE_REF__/go/pkg/kernelcapture/process_guard.bpf.c):
 `cgroup_op_policy` 16384, `cgroup_path_allow` 4096, `cgroup_net_allow` 1024,
-`cgroup_file_allow` 4096, `enforce_events` 16 KB ringbuf). The new detect path
+`cgroup_file_allow` 4096, `enforce_events` 16 KB ringbuf (`1 << 14`). The new detect path
 adds: a basename prefilter set, a known-binary-hash set, and a host-wide event
 ringbuf. All fixed-size, no per-exec allocation, no unbounded growth. The event
 ringbuf must be larger than the scoped feed's 4 KB (`1 << 12`) because it now
@@ -152,10 +133,7 @@ posture in §3.
 ### 2.1 False positive — a non-agent classified as an agent
 
 - **If it only attests (observe-only):** harmless telemetry noise. The cost is
-  analyst attention, and the industry baseline for that cost is brutal: the Vectra
-  2023 SOC study found teams face **4,484 alerts/day, 83% of them false positives**,
-  and analysts cannot process **67%** of daily alerts
-  ([Vectra 2023 State of Threat Detection](https://www.vectra.ai/resources/2023-state-of-threat-detection)).
+  analyst attention. External survey results from the [2023 State of Threat Detection study](https://www.vectra.ai/resources/2023-state-of-threat-detection) report 4,484 alerts/day, 83% false positives, and 67% of daily alerts not processed. These are external survey measurements, not project measurements.
   A host sensor that mislabels ordinary `python`/`node`/`git` execs as agents
   drowns its own signal. Bad, but recoverable.
 - **If a binding rule then *enforces* on the false positive:** you break a
@@ -229,8 +207,7 @@ enforce.** Uncertainty resolves to *watching*, never to *acting*.
 The justification is the CrowdStrike tax made literal. On 2024-07-19 CrowdStrike
 shipped Channel File 291; the sensor expected 20 input fields and the content
 provided 21; reading the 21st caused an out-of-bounds read and an invalid page
-fault that bugchecked **~8.5 million Windows hosts** into boot loops — the largest
-IT outage in history
+fault that sent affected Windows hosts into boot loops. External reporting estimated about 8.5 million affected Windows hosts
 ([CrowdStrike RCA, Channel File 291](https://www.crowdstrike.com/wp-content/uploads/2024/08/Channel-File-291-Incident-Root-Cause-Analysis-08.06.2024.pdf);
 [Wikipedia: 2024 CrowdStrike outages](https://en.wikipedia.org/wiki/2024_CrowdStrike-related_IT_outages)).
 No adversary was involved. An always-on sensor with kernel-level authority over
@@ -271,8 +248,8 @@ verified numbers in §1–§2.
 
 | # | SLO | Value | Gates | Enforced by |
 |---|---|---|---|---|
-| **SLO-1** | **Added exec latency, prefilter-miss path** (the common case — every non-agent exec) | **p50 ≤ 2 µs, p99 ≤ 10 µs** added to `execve` | B1 | Exec-storm micro-benchmark in CI with a p99 ceiling. Rationale: baseline `fork+execve` is ~365–2,800 µs (§1.2), so 10 µs is < 3% of even the cheapest exec, and at ≤1,000 execs/s the aggregate is negligible. |
-| **SLO-2** | **Aggregate host CPU** from the detect path | **≤ 1% of one core at 1,000 execs/s; ≤ 5% at a 5,000 execs/s build-storm** | B1, B8 | Standing overhead CI job (roadmap §4.3). Rationale: matches CrowdStrike's own ≤1% bar and Tetragon's <1%/1.68%-worst-case (§1.4). **Explicitly rejects** landing in Falco's 431-millicore (0.43-core) baseline territory. |
+| **SLO-1** | **Added exec latency, prefilter-miss path** (the common case — every non-agent exec) | **p50 ≤ 2 µs, p99 ≤ 10 µs** added to `execve` | B1 | Exec-storm micro-benchmark in CI with a p99 ceiling. Rationale: compare added cost against a measured baseline on the intended host. |
+| **SLO-2** | **Aggregate host CPU** from the detect path | **≤ 1% of one core at 1,000 execs/s; ≤ 5% at a 5,000 execs/s build-storm** | B1, B8 | Standing overhead CI job (roadmap §4.3). Rationale: bound resource use on both ordinary and storm workloads. |
 | **SLO-3** | **Map memory**, detect path | **≤ 16 MB pinned, fixed-size, zero per-exec allocation** | B1 | Map sizes are compile-time constants reviewed in the PR; a runtime assert rejects unbounded growth. Mirrors the existing guard-map budget (§1.5). |
 | **SLO-4** | **Ringbuf drop rate** under a build-storm | **Drops counted and surfaced; sustained drop > 0 is an SLO violation, not silent loss** | B1 | Reuse the lost-sample accounting (#100) + observability-gap metric (#39). A drop is a measured coverage gap, never invisible. |
 | **SLO-5** | **Classifier precision on any enforce-wired class** | **≥ 0.99 overall; = 1.00 (zero tolerance) on hard negatives** `node`/`python`/`git`/`bash` **before that class may be referenced by an enforce binding rule** | B2, B5 | Labeled-corpus test fixture as the B2 gate (roadmap §4.2). Observe-only classes may run looser; the zero-tolerance bar applies only where a match can *block*. Bounds the McAfee/§2.1 outage mode. |
@@ -345,16 +322,16 @@ one-time pass.**
 
 ## Sources
 
-- [InfoQ — Tetragon 1.0 performance (1.68% / 2.46% worst-case)](https://www.infoq.com/news/2023/11/kubernetes-ebpf-tetragon/)
-- [InfoQ — eBPF for security observability (Falco 2–5% CPU)](https://www.infoq.com/articles/ebpf-for-security-observability/)
+- [InfoQ — Tetragon performance discussion](https://www.infoq.com/news/2023/11/kubernetes-ebpf-tetragon/)
+- [InfoQ — eBPF for security observability](https://www.infoq.com/articles/ebpf-for-security-observability/)
 - [Syairozi & Arizal, "Comparative Analysis of eBPF-Based Runtime Security Monitoring Tools," RITECH 2025 (SCITEPRESS)](https://www.scitepress.org/Papers/2025/142727/142727.pdf)
-- [CrowdStrike Deployment FAQ (≤1% CPU claim)](https://www.crowdstrike.com/en-us/products/faq/)
+- [Endpoint deployment FAQ](https://www.crowdstrike.com/en-us/products/faq/)
 - [Brendan Gregg / iovisor — bcc execsnoop man page (exec rate < 1000/s)](https://github.com/iovisor/bcc/blob/6ebeb451656d75e599dc34af12b479c02a3fc041/man/man8/execsnoop.8)
 - [lmbench — process creation latency (USENIX)](https://www.usenix.org/legacy/publications/library/proceedings/usenix01/freenix01/full_papers/loscocco/loscocco_html/node16.html)
 - [Red Hat Developer — measuring BPF performance (kprobe cycle costs)](https://developers.redhat.com/articles/2022/06/22/measuring-bpf-performance-tips-tricks-and-best-practices)
 - [iximiuz Labs — tracepoints vs kprobes vs fprobes](https://labs.iximiuz.com/tutorials/ebpf-tracing-46a570d1)
 - [Tetragon events documentation (field event rates)](https://tetragon.io/docs/concepts/events/)
-- [Vectra 2023 State of Threat Detection (4,484 alerts/day, 83% FP)](https://www.vectra.ai/resources/2023-state-of-threat-detection)
+- [State of Threat Detection study](https://www.vectra.ai/resources/2023-state-of-threat-detection)
 - [Microsoft — McAfee DAT 5958 false positive (2010)](https://techcommunity.microsoft.com/blog/AskPerf/mcafee-false-positive-detection-of-w32wecorl-a-when-using-5958-dat-file/374578)
 - [The Register — McAfee false positive bricks enterprise PCs (2010)](https://www.theregister.com/2010/04/21/mcafee_false_positive/)
 - [CrowdStrike — Channel File 291 Root Cause Analysis (2024)](https://www.crowdstrike.com/wp-content/uploads/2024/08/Channel-File-291-Incident-Root-Cause-Analysis-08.06.2024.pdf)

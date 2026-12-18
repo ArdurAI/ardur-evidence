@@ -1,8 +1,8 @@
 ---
 title: "Plugin test results"
-description: "Official frozen run: true"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/v2-plain-2dcf0d3/results.md). [Raw report]"
 source_path: "docs/benchmarks/claude-code-plugin-test/results/v2-plain-2dcf0d3/results.md"
-source_sha256: "04055e953de6785ed91edd6766d498b37973973e05d71b91f0ff41eba56017a1"
+source_sha256: "713a060ec4468227acd2a9ff8cf4d3ad15cecddae91acccc21f030608d7e9fa7"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/results/v2-plain-2dcf0d3/results.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/v2-plain-2dcf0d3/results/). [Raw report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/v2-plain-2dcf0d3/results/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Official frozen run: true
 

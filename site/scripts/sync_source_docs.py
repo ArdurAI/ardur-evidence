@@ -27,6 +27,7 @@ PUBLIC_MARKDOWN_EXCLUDED_PREFIXES = (
     "_internal/",
     "logs/",
     "site/content/",
+    "site/static/repo/",
     "site/public/",
     "site/resources/",
     "python/tests/test-results/",
@@ -46,6 +47,7 @@ PUBLIC_MARKDOWN_EXCLUDED_DIR_NAMES = {
 PUBLIC_MARKDOWN_INCLUDED_HIDDEN_DIRS: set[str] = set()
 
 PUBLIC_ARTIFACT_GLOBS = [
+    "artifacts/ardur-era-*/**/*",
     ".github/ISSUE_TEMPLATE/*.yml",
     ".github/workflows/*.yml",
     "docs/**/*.json",

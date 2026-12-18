@@ -335,8 +335,8 @@ in the 2026-04-28 hostile audit are closed by task t_dcbf560b:
 - explicit invocation-envelope signature (Section 6.3 #5) — verified via
   `envelope_signature_valid` telemetry field
 
-All 29 MIC conformance tests in `python/tests/test_mic_conformance.py`
-pass, validating all three profiles. See
+The MIC conformance suite in `python/tests/test_mic_conformance.py`
+exercises the supported profiles. See
 `docs/specs/verifier-contract-v0.1.md` Section 13 for the full conformance
 map.
 

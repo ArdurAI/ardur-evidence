@@ -1,5 +1,8 @@
 # Replacement design review
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/replacement-review.md). [Run reports and frozen inputs](../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 The replacement corpus was frozen before runner/wrapper inspection. No real
 case has run, including the retired set. No existing test or decision
 implementation was read. The previous review

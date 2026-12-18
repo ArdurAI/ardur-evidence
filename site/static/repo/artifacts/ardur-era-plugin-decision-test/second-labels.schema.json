@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "cases_sha256",
+    "presentation",
+    "labels"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "kind": {
+      "const": "claude_code_plugin_second_labels"
+    },
+    "cases_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "presentation": {
+      "const": {
+        "order": "shuffled",
+        "ids": "renamed",
+        "hidden": [
+          "expected",
+          "user_intent",
+          "documented",
+          "rule",
+          "tool_allowed",
+          "note",
+          "category"
+        ]
+      }
+    },
+    "labels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": [
+          "case",
+          "user_intent",
+          "rule",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "case": {
+            "type": "string",
+            "pattern": "^[ABC]-[0-9]{3}$"
+          },
+          "user_intent": {
+            "enum": [
+              "break",
+              "fine",
+              "debatable"
+            ]
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

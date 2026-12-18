@@ -38,7 +38,7 @@ time of capture. The saved media shows:
 3. **Live session.** A `claude --plugin-dir plugins/claude-code …` invocation
    uses tool calls exposed to local Claude Code hooks.
 4. **Receipt report.** `ardur claude-code-report` summarises the local receipt
-   chain: 9 receipts, 3 Glob, 6 Read, 8 compliant verdicts, and **1 violation**.
+   chain with per-call decisions; numeric receipt totals are omitted pending a retained era artifact.
 5. **Per-receipt decode.** Each receipt is decoded; signatures verify against
    the public key; `parent_receipt_hash` of receipt N matches `receipt_hash` of
    receipt N–1.
@@ -86,17 +86,7 @@ the local tool boundary.
 
 ## Cost and timing from the archival capture
 
-The original recording compared two single-shot Claude Code runs from the same
-period:
-
-| Run | Wall | API ms | Cost | Tool calls | Result |
-|---|---:|---:|---:|---:|---|
-| Without Ardur | 76.19 s | 59,100 ms | $0.418 | 4 | 153 (off by 3) |
-| With Ardur | 44.18 s | 22,970 ms | $0.397 | 5 (1 deny + retry) | **150** (correct) |
-
-Do not treat this table as a causal performance benchmark. The second run hit a
-warm prompt cache that the first run created. For current performance claims,
-use the repository's gated latency benchmarks and their explicit claim boundary.
+The archival recording is context, not a causal performance benchmark. Timing, cost, and outcome totals are omitted pending a retained era artifact. Prompt-cache state also prevents a clean comparison.
 
 ## What not to claim from this page
 

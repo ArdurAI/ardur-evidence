@@ -1,5 +1,8 @@
 # Protect rules for missions A, B, C (2026-12-17)
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../artifacts/ardur-era-plugin-decision-test/protect-column/authoring-notes.md). [Run reports and frozen inputs](../../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Read only `missions-input.json` and `ardur-md-profile.md`. Ran no code and used no network.
 Existing lines in B and C are kept exactly; the Protect section is appended after a blank line.
 `If unsure` is left at the default (ask) in every mission: no plain rule asks for `block`.

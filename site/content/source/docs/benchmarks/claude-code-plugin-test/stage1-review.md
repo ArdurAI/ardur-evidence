@@ -1,8 +1,8 @@
 ---
 title: "Stage 1 design review (retired corpus)"
-description: "Objective: freeze an honest, project-authored plugin decision corpus and prepare"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/stage1-review.md). [Run reports and frozen inputs](../.."
 source_path: "docs/benchmarks/claude-code-plugin-test/stage1-review.md"
-source_sha256: "48c59f4f77c468d229402a0d9385d54515bb1b83be5b76497249278c49c7f143"
+source_sha256: "d04ea160720ee3c8a57eeada1b7e2e4eb5d252aeed53135472839f9b6925b35d"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/stage1-review.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/stage1-review/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Objective: freeze an honest, project-authored plugin decision corpus and prepare
 its runner without running the real cases. Base: `ccfb92b1b28c7e040d7e530fc9cf798cd9f3229b`;

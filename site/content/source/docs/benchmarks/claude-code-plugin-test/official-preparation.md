@@ -1,8 +1,8 @@
 ---
 title: "Official plugin-test preparation checkpoint"
-description: "UTC date: 2026-12-17. Objective: prepare the official run without submitting any"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/official-preparation.md). [Run reports and frozen inputs"
 source_path: "docs/benchmarks/claude-code-plugin-test/official-preparation.md"
-source_sha256: "00b92e5c4e7fe039e0ef8c2e5a95118df599cdafe7c73f792eaa65feb7e39c85"
+source_sha256: "970e2aee5bce4abacdeb92fbb833ce23bd52e4fe34726b6b5ec23114ff6bebdf"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/official-preparation.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/official-preparation/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 UTC date: 2026-12-17. Objective: prepare the official run without submitting any
 real case. Only the test lead may run the frozen requests.

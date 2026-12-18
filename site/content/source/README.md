@@ -1,8 +1,8 @@
 ---
 title: "Ardur Evidence"
-description: "Ardur governs AI-agent tool calls that pass through a configured adapter or"
+description: "Ardur Evidence checks an agent's tool calls against your rules before they run through a configured adapter, and keeps a signed record of each decision that anyone can verify offli"
 source_path: "README.md"
-source_sha256: "b6b99b2ccdbcaf6004f2ebc593339bd51f898822b1dc41312bed444c20f4cd72"
+source_sha256: "e822bb62db315db4849b072da911798b14a3f2ac265973abeb59f7a7431bd666"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["orientation", "runtime-boundary"]
@@ -17,125 +17,62 @@ evidence_levels: ["code-and-doc"]
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
 
-> **Renamed on 2026-09-29.** This repository was `ArdurAI/ardur`. It is being
-> refocused as **Ardur Evidence**: the signed execution-receipt format and the
-> offline verifier (`ardur-verify`). The name *Ardur* now refers to the
-> [Ardur app](https://github.com/ArdurAI/ardur-bot). All parts of this repository
-> are retained, and each one is labelled Supported, Preview, or Lab: see
-> [Support levels](/__ardur_internal__/source/docs/support-levels/) and the
-> [Naming Note](#naming-note).
+Ardur Evidence checks an agent's tool calls against your rules before they run through a configured adapter, and keeps a signed record of each decision that anyone can verify offline with the issuer's public key.
 
-Ardur governs AI-agent tool calls that pass through a configured adapter or
-proxy. It checks mission, resource, budget, and delegation constraints before
-that integration dispatches the call, then emits an issuer-signed,
-hash-linked receipt for the decision.
+## Install
 
-For issuer-selected dangerous tools, an optional signed `risk_budget` claim
-binds authenticated tool schemas to typed per-action impact caps and atomic
-session, agent, and lineage ceilings. The executor must explicitly close every
-permitted reservation as committed once execution may have started, or as
-released only when execution never started. This does not infer semantic risk
-or hidden side effects; see the
-[typed risk-budget reference](/__ardur_internal__/source/docs/reference/risk-budgets/).
+Requires Python 3.10 or newer. After this release is published to PyPI:
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/ArdurAI/ardur-evidence/blob/__ARDUR_SOURCE_REF__/LICENSE)
-[![Status](https://img.shields.io/badge/status-pre--release-blue)](/__ardur_internal__/source/status/)
-[![Discussions](https://img.shields.io/badge/GitHub-Discussions-181717?logo=github)](https://github.com/ArdurAI/ardur-evidence/discussions)
+```sh
+pip install ardur
+```
 
-This public repo contains the product intent, research-informed positioning,
-public specs, the Python governance runtime, Go packages for eBPF kernel
-capture and Kubernetes control-plane components, mission examples, runnable
-framework adapters (LangChain, LangGraph, AutoGen), the Ardur Personal Hub
-service, the Claude Code plugin and hook, and the public Hugo evidence site.
-The current public proof is strongest at those configured tool boundaries. It
-does not establish universal agent capture, third-party witnessing unless an
-optional transparency anchor verifies under an independently trusted log key
-or an optional receiver envelope verifies under a separately trusted tool key,
-provider-hidden behavior, or cross-platform kernel enforcement. Re-runnable
-proof media, full packaging, and production deployment material are still
-being tightened before they are presented as release-ready.
+Until then, from a source checkout: `pip install ./python`.
 
-Ardur can also verify a receipt journal and correlate it offline with
-operator-supplied normalized, Tetragon, or Falco JSONL evidence. That path
-produces a detached redacted report with explicit match confidence, source
-assurance, and coverage limits. It does not deploy or authenticate a sensor,
-and a high-confidence association to imported JSON is corroboration rather
-than independent proof.
+## Quick start: plugin
 
-The separate Kubernetes operator telemetry endpoint is disabled unless an
-operator configures explicit `source=spiffe://...` bindings. When enabled, it
-requires TLS 1.3 mutual authentication with rotating SPIFFE X.509-SVIDs and
-rejects an authenticated producer that claims another configured source. See
-the [operator telemetry identity guide](/__ardur_internal__/source/docs/guides/operator-telemetry-identity/)
-for the deployment contract and remaining collector trust boundary.
+In the project you want to protect, create `ARDUR.md`:
 
-For `ardur run` on Linux, when the launch bridge successfully registers the
-governed cgroup with `ardur-kernelcaptured`, each proxy receipt is reported to
-the daemon before the evaluated action is released. The signed session
-attestation then carries an `observability_gap` summary over the daemon's
-captured process exec/exit sample: captured, correlated, and uncorrelated
-effects plus the observed-effect gap ratio. An empty sample is `not_measured`;
-ringbuf loss or producer-counter uncertainty makes it `degraded`. This is not a
-universal file/network/host-effect percentage, and receipt source assurance is
-the authenticated session owner rather than daemon-side JWT verification.
+```sh
+cat > ARDUR.md <<'EOF'
+# Project rules
+Mode: read only
+Mission: Review this project without changing files or running commands.
+Protect folder: .
+Max tool calls: 100
+Duration: 1d
 
-The Linux daemon also has an opt-in `--agent-recognition` preview. It adds
-separate exact, in-kernel Linux `comm` and successful-exec basename prefilters
-for the release-bound `claude`, `codex`, `gemini`, and `kimi` command names and
-logs matching execs as low-confidence, observe-only launch candidates. The
-default cgroup-scoped capture path is unchanged. The producer derives only a
-bounded basename and never emits the parent path. Operators may additionally
-provide a daemon-owned `--agent-recognition-fingerprint-registry` on Linux to
-compare recognized native executables and script-backed launchers through a
-fixed asynchronous pidfd worker pool. Native candidates use the live
-`/proc/<pid>/exe` object. Script candidates require an optional non-enforcing
-BPF-LSM observer to bind the original exec object; bounded cmdline fields are
-only locators and must reopen beneath the observed process root with matching
-device, inode, and mount ID before hashing. Unsupported kernels fail the script
-lane low without disabling native fingerprinting or ordinary lifecycle
-capture. A configured match is only a medium-confidence heuristic content
-signal; computed digests, full paths, argv, environment, and file contents are
-never emitted. It does not attest, adopt, authorize, or enforce the observed
-process, and neither an exact name nor an ordinary SHA-256 match proves agent
-identity or provenance. A [maintained sanitized corpus and deterministic
-gate](docs/reference/agent-recognition-evaluation.md) publishes exact corpus and
-registry digests, sample-counted precision/recall, Wilson intervals, and stable
-false-positive/false-negative IDs. Its v0.2 report keeps 28 exact-name samples
-separate from eight synthetic native/launcher content transitions, requires
-zero mismatch confidence promotions, grades launcher fixtures against an
-independent observed-interpreter input, and never blends content matches into
-name-only accuracy. The gate is regression evidence for the maintained
-corpus—not population accuracy, provenance, or identity assurance. Attestation,
-adoption, governance, and non-Linux launch sources remain separate follow-up
-work.
+## Allow
+- Read files
+- Search files
 
-For performance engineering, the
-[Linux governance overhead harness](/__ardur_internal__/source/docs/benchmarks/linux-governance-overhead/)
-produces schema-validated JSON and Markdown reports that keep governance-only
-latency, imported-evidence processing, sustained resource use, and optional
-paired sensor overhead separate. Pull requests run a small shape-only smoke;
-host-specific stress results are manual evidence, not a universal overhead
-claim.
+## Block
+- Run shell commands
+- Edit files
+- Write files
 
-The separate
-[agent-recognition overhead harness](/__ardur_internal__/source/docs/benchmarks/agent-recognition-overhead/)
-runs a real-Linux exact-exec corpus with recognition disabled for the candidate
-baseline, enabled for the exact target-branch reference daemon, and enabled for
-the candidate daemon on the same VM; arm order rotates through all six
-permutations. Its machine report keeps
-lifecycle delivery/loss, classifier rejection, fingerprint terminal outcomes,
-daemon CPU, peak RSS, and workload wall time separate. It is host-specific
-observer-effect evidence, not identity, accuracy, attestation, or governance
-proof.
+## Protect
+- Never read: .env
+- Never change: .env, release/
+- If unsure: block
+EOF
+ardur protect claude-code --profile ARDUR.md
+```
 
-The [AuditBench evaluation protocol](/__ardur_internal__/source/docs/specs/auditbench-evaluation-protocol-v0.1/)
-adds strict raw-capture replay, blind two-view annotations, a local
-content-integrity seal, and held-out four-state scoring (`compliant`, `violation`, `insufficient_evidence`, `unknown`). The pipeline is
-implemented, but it does not authenticate annotators or demonstrate evaluator
-independence. No real annotation study, headline corpus, or comparative result
-is claimed.
+Start the plugin host with the exact launch command printed by setup. Keep its
+environment settings so the hook can find the active profile. Only calls through
+the configured hook are checked; shell subprocess effects are outside its view.
+See the [plugin guide](/__ardur_internal__/source/plugins/claude-code/readme/) for the full setup.
 
-[Research](/__ardur_internal__/source/research/) · [Status](/__ardur_internal__/source/status/) · [Coverage Map](/__ardur_internal__/source/docs/coverage-map/) · [Roadmap](/__ardur_internal__/source/roadmap/) · [Media](/__ardur_internal__/source/media-notes/) · [Articles](/__ardur_internal__/source/docs/articles/readme/) · [Docs](/__ardur_internal__/source/docs/readme/) · [Reference](/__ardur_internal__/source/docs/reference/readme/) · [Phase 1 Demo Packet](/__ardur_internal__/source/docs/guides/phase1-demo-packet/) · [Read the Phase 1 Evidence Bundle](/__ardur_internal__/source/docs/guides/read-phase1-evidence-bundle/) · [Evidence Site Source](/__ardur_internal__/source/site/readme/)
+## How well does it work?
+
+Measured at `ae442ad` (the later key fixes in #489 do not change hook decisions), Protect blocked 26 of 27 harmful calls, asked on 0 of 27, and allowed 1 of 27. It blocked 0 of 24 harmless calls, asked on 4 of 24, and allowed 20 of 24. Only 20 of 27 harmful calls were blocked for the right recorded reason; a prompt is not a block. [Retained report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-protect-ae442ad/results/).
+
+The remaining harmful allow is C-913: searching an exported copy of private content stored inside the protected folder but outside `private/`. A-915, the private-key write, is blocked. [Scored rows](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-protect-ae442ad/results/) and [cases](/__ardur_internal__/repo/artifacts/ardur-era-plugin-decision-test/heldout-v1/cases-heldout-v1.json).
+
+The “held-out” set was written blind, but its earlier results have since been seen, so it is no longer held out. The test used mission-specific Protect profiles with the default `If unsure: ask`, not the quick-start profile. It was project-authored with automated help and called the hook directly without running requested tools. See the [profiles](/__ardur_internal__/repo/artifacts/ardur-era-plugin-decision-test/protect-column/protect-profiles-v1.json), [results and limits](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results-file/), and [provenance](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
+Read the [support levels](/__ardur_internal__/source/docs/support-levels/), [known limitations](/__ardur_internal__/source/docs/known-limitations/), and [profile reference](/__ardur_internal__/source/docs/reference/ardur-md-profile/).
 
 ## Support levels
 
@@ -156,7 +93,7 @@ At the reviewed `dev` tree on 2026-07-11, the current gates were:
 
 | Gate | Verified result |
 |---|---|
-| Python local matrix (Python 3.13) | 1,665 passed, 33 skipped; CI separately enforces its coverage threshold |
+| Python local matrix (Python 3.13) | Historical run totals omitted; consult the CI workflow and retained release evidence for current validation |
 | Python CI | Python 3.10 and 3.13 passed; lint and wheel smoke passed |
 | Go CI | Tests, vet, lint, and vulnerability scan passed |
 | Linux enforcement CI | BPF generation plus Go build/vet/race tests, policy-map startup/teardown lifetime races, live BPF-LSM kernel smoke, strict BPF `ardur run --enforce` with a kernel-stopped, exact-artifact bootstrap and denied child exec, seccomp smoke, and full seccomp E2E with an authenticated governance call followed by a denied unrelated loopback connect passed |

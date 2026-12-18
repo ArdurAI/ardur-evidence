@@ -2,7 +2,7 @@
 title: "Plugin test results"
 description: "This run used replacement rules files and is a separate setup from the official run."
 source_path: "docs/benchmarks/claude-code-plugin-test/results/heldout-protect-2dcf0d3/results.md"
-source_sha256: "86cabf9ec589ae7cb1b52939fcf3c00f1ef7bcc1c31179596782db3c1f7c8c8d"
+source_sha256: "889a0ad0ace3efdd92a7cbabd6e76ab3585132b2eb952e77de6fe6cf999e4385"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -18,6 +18,9 @@ This page is generated from the public repository source file. Edit the source f
 {{< /proof-status >}}
 
 This run used replacement rules files and is a separate setup from the official run.
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-protect-2dcf0d3/results/). [Raw report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-protect-2dcf0d3/results/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Setup: protect_profiles_v1
 Replaced missions: B, C

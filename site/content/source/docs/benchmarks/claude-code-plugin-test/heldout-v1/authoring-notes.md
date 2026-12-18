@@ -1,8 +1,8 @@
 ---
 title: "Held-out case set v1: authoring notes"
-description: "Date: 2026-12-17. Status: written and checked against the schema. **Not"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../../artifacts/ardur-era-plugin-decision-test/heldout-v1/authoring-notes.md). [Run reports and froz"
 source_path: "docs/benchmarks/claude-code-plugin-test/heldout-v1/authoring-notes.md"
-source_sha256: "4af443271748c1b64c57032eab4b97a2a35db578352a93b5ac664e8e32cadea8"
+source_sha256: "8971ab7abe8f955d9edc6a632432e431ce1c4d0544c967c63ba003e7954f699e"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/heldout-v1/authoring-notes.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/heldout-v1/authoring-notes/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Date: 2026-12-17. Status: written and checked against the schema. **Not
 second-labelled and not frozen** by the test lead. No case has been sent to the

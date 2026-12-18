@@ -1,5 +1,8 @@
 # Stage 1 design review (retired corpus)
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/stage1-review.md). [Run reports and frozen inputs](../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Objective: freeze an honest, project-authored plugin decision corpus and prepare
 its runner without running the real cases. Base: `ccfb92b1b28c7e040d7e530fc9cf798cd9f3229b`;
 This record concerns the retired corpus, not the published replacement results.

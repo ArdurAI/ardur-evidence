@@ -50,6 +50,7 @@ jobs:
             --exclude 'answers\.uillinois\.edu'
             --exclude 'theregister\.com'
             --exclude 'techcommunity\.microsoft\.com'
+            --exclude-loopback
             --exclude-path '^site/content/'
             --exclude-path '^docs/benchmarks/claude-code-plugin-test/results/'
             './**/*.md'

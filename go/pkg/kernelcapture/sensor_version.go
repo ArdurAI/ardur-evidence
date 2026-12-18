@@ -28,7 +28,7 @@ import (
 // the version stamped into the installed config file and reported over the
 // daemon health protocol's DaemonProtocolResponse (a future slice may wire
 // health to also report it; today it gates install-time downgrades only).
-const SensorVersion = "0.2.0"
+const SensorVersion = "0.3.0"
 
 // ErrSensorVersionDowngradeRefused is returned by InstallDaemonCustody when
 // the config already on disk reports a version newer than SensorVersion and

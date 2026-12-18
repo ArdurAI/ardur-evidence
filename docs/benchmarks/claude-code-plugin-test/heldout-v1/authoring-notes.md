@@ -1,5 +1,8 @@
 # Held-out case set v1: authoring notes
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../artifacts/ardur-era-plugin-decision-test/heldout-v1/authoring-notes.md). [Run reports and frozen inputs](../../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Date: 2026-12-17. Status: written and checked against the schema. **Not
 second-labelled and not frozen** by the test lead. No case has been sent to the
 plugin.

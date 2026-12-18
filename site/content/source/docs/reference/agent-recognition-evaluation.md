@@ -2,7 +2,7 @@
 title: "Agent Recognition Evaluation"
 description: "This reference describes the maintained, sanitized corpus gate for Ardur's"
 source_path: "docs/reference/agent-recognition-evaluation.md"
-source_sha256: "9fc37037342a1e24725d522e5ee2e523e8e377fba53fe5fc3c7a469c2d141e95"
+source_sha256: "aac39f5020b0632795fa3c0e9bdaefec8e0657f6e25f90e398fd4236304afaf8"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -161,21 +161,7 @@ The reviewed v0.2 threshold document requires:
 - both native and kernel-bound launcher content methods; and
 - no mismatches against reviewed regression expectations.
 
-The embedded v0.2 report currently has:
-
-| Evidence | Result |
-| --- | --- |
-| Name-only aggregate precision | 13/13 |
-| Name-only aggregate recall | 13/17 |
-| Name-only supported-shape recall | 9/9 |
-| Name-only hard-negative accuracy | 8/8 |
-| Content transition accuracy | 8/8 |
-| Content mismatch promotions | 0 |
-
-The four name-only false-negative IDs are `claude.renamed`, `codex.renamed`,
-`gemini.renamed`, and `kimi.renamed`. These small maintained-corpus counts are
-why the report retains Wilson intervals and why none of the values may be
-presented as universal host-software accuracy.
+The embedded report records maintained-corpus classifications and error identifiers. Its results are regression evidence, not universal host-software accuracy. Numeric outcome summaries are omitted here because no era artifact bundles this evaluation.
 
 The deterministic evidence identifiers for this revision are:
 

@@ -1,5 +1,8 @@
 # Plugin test results
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/v2-f89b6bc-official/results.md). [Raw report](../../../../../artifacts/ardur-era-plugin-decision-test/results/v2-f89b6bc-official/results.json). Historical scoring and harness corrections are described in the [provenance note](../../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Official frozen run: true
 
 ## consensus
