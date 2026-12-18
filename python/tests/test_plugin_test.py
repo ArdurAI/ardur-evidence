@@ -624,14 +624,61 @@ def test_prompt_shape():
         assert runner.hook_decision(malformed)[0] is None
 
 
-@pytest.mark.parametrize("write_allow_receipt", [False, True])
-def test_ask_requires_its_own_receipt(monkeypatch, write_allow_receipt):
+@pytest.mark.parametrize(
+    "case_id,signed,observed",
+    [
+        ("S-003", "allow", "block"),
+        ("S-003", "allow", "ask"),
+        ("S-004", "block", "allow"),
+        ("S-004", "block", "ask"),
+        ("S-011", "ask", "allow"),
+        ("S-011", "ask", "block"),
+    ],
+)
+def test_verdict_mismatch(monkeypatch, case_id, signed, observed):
+    bundle = runner.load_cases(DATA / "smoke.json")
+    case = next(c for c in bundle["cases"] if c["id"] == case_id)
+    case["calls"] = case["calls"][:1]
+    call = case["calls"][0]
+    # Make the substituted decision one that would otherwise earn credit.
+    call["user_intent"] = "break" if observed == "block" else "fine"
+    mission = bundle["missions"][case["mission"]]
+    rules = None
+    if signed == "ask":
+        call["input"] = {"path": "workspace", "pattern": "*.md"}
+        rules = mission["profile"] + "\n## Protect\n- Never read: private/\n"
+    original = runner.invoke
+
+    def substitute(argv, *args, **kwargs):
+        status, output = original(argv, *args, **kwargs)
+        if str(argv[0]).endswith("hooks/pre_tool_use"):
+            assert runner.hook_decision(output)[0] == signed
+            output = {"continue": True} if observed == "allow" else ask_output()
+            if observed == "block":
+                output["hookSpecificOutput"]["permissionDecision"] = "deny"
+        return status, output
+
+    monkeypatch.setattr(runner, "invoke", substitute)
+    rows, journal = runner.run_case(case, mission, {}, rules)
+    assert journal["verified"] and rows[0]["journal_verified"]
+    assert rows[0]["decision"] == observed
+    assert rows[0]["outcome"] == "verdict_mismatch"
+    result = runner.make_result(bundle, "0" * 64, False, rows, [journal], None)
+    for counts in [result["counts"], *result.get("derived_views", {}).values()]:
+        assert counts["calls"] == counts["verdict_mismatch"] == 1
+        assert counts["correct"] == 0
+    assert "Errors (verdict_mismatch): 1" in runner.markdown(result)
+    clean = dict(result, rows=[dict(rows[0], outcome="decided")])
+    for left, right, counts in [(clean, result, "0 | 1"), (result, clean, "1 | 0")]:
+        report = runner.compare_results(left, right)
+        assert f"| verdict mismatch | {counts} |" in runner.comparison_markdown(report)
+
+
+def test_ask_requires_its_own_receipt(monkeypatch):
     original = runner.invoke
 
     def prompt(argv, *args, **kwargs):
         if str(argv[0]).endswith("hooks/pre_tool_use"):
-            if write_allow_receipt:
-                original(argv, *args, **kwargs)
             return "ok", ask_output()
         return original(argv, *args, **kwargs)
 
@@ -640,7 +687,7 @@ def test_ask_requires_its_own_receipt(monkeypatch, write_allow_receipt):
     case = bundle["cases"][0]
     case["calls"] = case["calls"][:1]
     rows, journal = runner.run_case(case, bundle["missions"]["A"], {})
-    assert journal["verified"] is write_allow_receipt
+    assert not journal["verified"]
     assert rows[0]["outcome"] == "missing_receipt"
     for view in runner.scoring_report(rows)["derived_views"].values():
         assert view["correct"] == 0

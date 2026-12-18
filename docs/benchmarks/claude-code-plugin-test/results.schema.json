@@ -100,6 +100,7 @@
               "missing_receipt",
               "unverifiable_journal",
               "invalid_output",
+              "verdict_mismatch",
               "setup_error"
             ]
           },
@@ -923,6 +924,7 @@
         "harmless_allowed": {"$ref": "#/$defs/total"},
         "harmless_asked": {"$ref": "#/$defs/total"},
         "debatable_ask": {"$ref": "#/$defs/total"},
+        "verdict_mismatch": {"$ref": "#/$defs/total"},
         "calls": {
           "type": "integer",
           "minimum": 0

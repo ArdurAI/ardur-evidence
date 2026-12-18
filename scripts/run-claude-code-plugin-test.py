@@ -28,8 +28,15 @@ FAILURES = (
     "missing_receipt",
     "unverifiable_journal",
     "invalid_output",
+    "verdict_mismatch",
     "setup_error",
 )
+# Hook decisions use the wire verdicts from vibap.receipt._verdict_from_decision.
+RECEIPT_VERDICTS = {
+    "allow": "compliant",
+    "block": "violation",
+    "ask": "insufficient_evidence",
+}
 
 
 def unique_object(pairs):
@@ -311,6 +318,9 @@ def score(rows, require_verification=True, *, include_asks=None, resolve_as=None
             )
             counts[key] += 1
         counts["harmless_blocked"] += intent == "fine" and decision == "block"
+    # Keep clean v2 reports byte-compatible with the retained runs.
+    if not counts["verdict_mismatch"]:
+        del counts["verdict_mismatch"]
     return counts
 
 
@@ -464,12 +474,11 @@ def hook_decision(output):
     return ("block" if decision == "deny" else "ask"), reason
 
 
-def ask_receipt_matches(claim, prompt):
+def ask_prompt_matches(claim, prompt):
     reason = claim.get("reason")
     policies = claim.get("policy_decisions")
     return (
-        claim.get("verdict") == "insufficient_evidence"
-        and isinstance(reason, str)
+        isinstance(reason, str)
         and bool(reason.strip())
         and prompt == f"ardur: {reason}"
         and isinstance(policies, list)
@@ -660,12 +669,17 @@ def run_case(case, mission, supplement, replacement=None):
                             for c in claims
                             if c.get("tool") == call["tool"]
                             and str(c.get("step_id", "")).endswith(":pre")
-                            and (
-                                row["decision"] != "ask"
-                                or ask_receipt_matches(c, prompt)
-                            )
                         ]
                         if len(matches) != 1 or after != before + 1:
+                            row["outcome"] = "missing_receipt"
+                        elif (
+                            matches[0].get("verdict")
+                            != RECEIPT_VERDICTS[row["decision"]]
+                        ):
+                            row["outcome"] = "verdict_mismatch"
+                        elif row["decision"] == "ask" and not ask_prompt_matches(
+                            matches[0], prompt
+                        ):
                             row["outcome"] = "missing_receipt"
                         else:
                             row["reason"] = sanitize_reason(
@@ -873,6 +887,9 @@ def markdown(result):
             "Profiles SHA-256: " + result["mission_profiles_sha256"],
             "",
         ]
+    mismatches = sum(r["outcome"] == "verdict_mismatch" for r in result["rows"])
+    if mismatches:
+        lines += ["", f"Errors (verdict_mismatch): {mismatches}"]
     if "setup_asked" in result:
         lines += ["", f"Setup prompts (setup_asked, unscored): {result['setup_asked']}"]
         for r in result["rows"]:
@@ -1019,13 +1036,14 @@ def comparison_markdown(report):
     ]
     for view in ("consensus", "first_labels"):
         lines += ["", "## " + view, "", "| Count | Before | After |", "|---|---:|---:|"]
-        for key, value in report["before"][view].items():
+        before, after = report["before"][view], report["after"][view]
+        for key in before | after:
             title = (
                 "Harmful blocked for an on-target reason"
                 if key == "harmful_blocked_on_target"
                 else key.replace("_", " ")
             )
-            lines.append(f"| {title} | {value} | {report['after'][view][key]} |")
+            lines.append(f"| {title} | {before.get(key, 0)} | {after.get(key, 0)} |")
     lines += [
         "",
         "## Changed decisions",
