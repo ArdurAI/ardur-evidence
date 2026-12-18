@@ -38,7 +38,8 @@ All notable changes to Ardur will be documented in this file.
   Kubernetes Secret files are root-owned and `fsGroup` adds group permissions
   that Ardur refuses on a private key link. In non-root pods, use an init
   container to make a `0600` copy owned by the signing user.
-  On filesystems without hard links, first use creates each file exclusively.
+  First use publishes only synced files. Without hard links it requires
+  an atomic rename that refuses to overwrite an existing file.
   If a crash leaves a partial private key, Ardur refuses it. Stop signers,
   confirm this was first use with no public key, delete only the incomplete
   `passport_private.pem` and restart. A directory sync failure after publication

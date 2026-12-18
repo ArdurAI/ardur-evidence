@@ -306,6 +306,13 @@ def _handle_output_and_redact(
     if redact:
         response = _redact_paths_deep(response)
     if output is not None:
+        # Never replace a disputed key with the report about that key.
+        if response.get("error") == "passport_key_invalid" and Path(output).name in {
+            "passport_private.pem",
+            "passport_public.pem",
+        }:
+            _print_json(response)
+            return 1
         try:
             payload = _write_json_report_to_file(output, response)
         except ValueError as exc:
@@ -5227,6 +5234,18 @@ def cmd_kill_switch(args: argparse.Namespace) -> int:
         return 1
 
 
+def _key_failure(exc: PassportKeyError, *, doctor: bool = False) -> dict[str, Any]:
+    failure: dict[str, Any] = {
+        "ok": False,
+        "error": "passport_key_invalid",
+        "message": str(exc),
+    }
+    if doctor:
+        failure["checks"] = [{"name": "passport_keys", "ok": False, "detail": str(exc)}]
+        failure["next_steps"] = [{"action": "check_passport_keys", "detail": str(exc)}]
+    return failure
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -5234,6 +5253,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         return 1
     try:
         response = setup_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -5363,6 +5384,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 1
     try:
         response = doctor_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc, doctor=True)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -6173,7 +6196,9 @@ def _claude_code_doctor_next_steps(
 
 
 def claude_code_doctor(
-    plugin_dir: Path | None = None, home: Path | None = None
+    plugin_dir: Path | None = None,
+    home: Path | None = None,
+    keys_dir: Path | None = None,
 ) -> dict[str, object]:
     plugin = (plugin_dir or _default_claude_plugin_dir()).expanduser().resolve()
     plugin_checks = _claude_code_plugin_checks(plugin)
@@ -6191,7 +6216,20 @@ def claude_code_doctor(
     active_passport = (
         home.expanduser() if home else DEFAULT_HOME
     ) / "active_mission.jwt"
-    check_existing_keypair(active_passport.parent / "keys")
+    if keys_dir is None:
+        keys_dir = Path(
+            os.environ.get("VIBAP_KEYS_DIR", active_passport.parent / "keys")
+        )
+    try:
+        check_existing_keypair(keys_dir.expanduser())
+    except RuntimeError:
+        return _key_failure(
+            PassportKeyError("Cannot expand the key directory."), doctor=True
+        )
+    except PassportKeyError as exc:
+        failure = _key_failure(exc, doctor=True)
+        failure["checks"] = checks + failure["checks"]
+        return failure
     checks.append(
         {
             "name": "active_passport",
@@ -7404,6 +7442,7 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
         command_title="Claude Code doctor",
         specs=(
             ("home", "--home", "home", "doctor_claude_code_home_empty", False),
+            ("keys_dir", "--keys-dir", "key directory", "keys_dir_empty", False),
             (
                 "plugin_dir",
                 "--plugin-dir",
@@ -7416,7 +7455,9 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
     if path_failure is not None:
         _print_json(path_failure)
         return 1
-    response = claude_code_doctor(plugin_dir=args.plugin_dir, home=args.home)
+    response = claude_code_doctor(
+        plugin_dir=args.plugin_dir, home=args.home, keys_dir=args.keys_dir
+    )
     return _handle_output_and_redact(
         args,
         response,
@@ -8628,6 +8669,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--home", type=str, help="Ardur home containing active_mission.jwt"
     )
     doctor_cc.add_argument(
+        "--keys-dir", type=str, help="check the same key directory as the hook"
+    )
+    doctor_cc.add_argument(
         "--plugin-dir",
         type=str,
         default=str(_default_claude_plugin_dir()),
@@ -9137,7 +9181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return args.func(args)
     except PassportKeyError as exc:
-        _print_json({"ok": False, "error": "passport_key_invalid", "message": str(exc)})
+        _print_json(_key_failure(exc))
         return 1
 
 

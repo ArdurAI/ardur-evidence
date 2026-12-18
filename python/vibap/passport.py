@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 import stat
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -597,6 +598,14 @@ def _unlink_key_file(path: Path, created: os.stat_result) -> None:
         pass
 
 
+def _cleanup_key_temp(path: Path, created: os.stat_result) -> None:
+    # Cleanup must neither undo a successful publish nor mask the original error.
+    try:
+        _unlink_key_file(path, created)
+    except OSError:
+        warn(f"Warning: could not remove staged key {path.name}. Keep it private.")
+
+
 def _write_new_key(path: Path, data: bytes, mode: int) -> os.stat_result:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     created = None
@@ -608,11 +617,12 @@ def _write_new_key(path: Path, data: bytes, mode: int) -> os.stat_result:
                 handle.write(data)
                 handle.flush()
                 os.fsync(fd)
+                created = os.fstat(fd)
         finally:
             os.close(fd)
     except BaseException:
         if created is not None:
-            _unlink_key_file(path, created)
+            _cleanup_key_temp(path, created)
         raise
     return created
 
@@ -623,6 +633,32 @@ def _warn_directory_sync(directory: Path) -> None:
         f"Warning: could not sync the key directory {str(directory)!r}. "
         "New key files may be lost if the system crashes."
     )
+
+
+def _rename_key_exclusive(source: Path, destination: Path) -> None:
+    """Move the synced inode into place without ever replacing a winner."""
+    # Python's POSIX rename can overwrite the destination. Use the native
+    # no-replace variant or fail closed if neither atomic operation works.
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(destination)
+    if sys.platform == "linux" and hasattr(libc, "renameat2"):
+        at_fdcwd, rename_noreplace = -100, 1
+        result = libc.renameat2(at_fdcwd, src, at_fdcwd, dst, rename_noreplace)
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename_excl = 0x00000004
+        result = libc.renamex_np(src, dst, rename_excl)
+    else:
+        raise PassportKeyError("Key storage requires atomic no-replace publication.")
+    if result != 0:
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise FileExistsError(error, os.strerror(error))
+        raise PassportKeyError(
+            f"Cannot publish {destination.name} atomically. "
+            "Check directory access and filesystem support for exclusive rename."
+        )
 
 
 def _publish_key(path: Path, data: bytes, mode: int, *, replace: bool = False) -> None:
@@ -640,24 +676,19 @@ def _publish_key(path: Path, data: bytes, mode: int, *, replace: bool = False) -
             except OSError as exc:
                 if exc.errno not in _LINK_UNSUPPORTED:
                     raise
-                # Readers racing this exclusive create can see incomplete
-                # bytes. They must fail closed, never replace the winner.
-                _write_new_key(path, data, mode)
+                _rename_key_exclusive(temp, path)
     finally:
-        _unlink_key_file(temp, created)
+        _cleanup_key_temp(temp, created)
     try:
         directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
-    except OSError:
-        _warn_directory_sync(path.parent)
-    else:
         try:
             os.fsync(directory)
-        except OSError:
-            _warn_directory_sync(path.parent)
         finally:
             os.close(directory)
+    except OSError:
+        _warn_directory_sync(path.parent)
     if mode == 0o600:
-        actual_mode = path.stat().st_mode & 0o777
+        actual_mode = created.st_mode & 0o777
         if actual_mode != mode:
             warn(
                 f"WARNING: {path} permissions are {actual_mode:o}, expected 600; "
@@ -776,10 +807,23 @@ def check_existing_keypair(keys_dir: Path) -> None:
     """Inspect a configured pair without creating files or repairing modes."""
     private = keys_dir / "passport_private.pem"
     public = keys_dir / "passport_public.pem"
-    if private.is_symlink() or private.exists():
-        key = _read_private(private)
-        if public.is_symlink() or public.exists():
-            _matching_public(public, key, repair=False)
+
+    def present(path: Path) -> bool:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return False
+        return True
+
+    try:
+        has_private = present(private)
+        has_public = present(public)
+        if has_private:
+            key = _read_private(private)
+            if has_public:
+                _matching_public(public, key, repair=False)
+    except (OSError, KeyDirectoryError) as exc:
+        raise PassportKeyError("Check access to the passport key directory.") from exc
 
 
 def _publish_public(
@@ -882,7 +926,13 @@ def load_existing_private_key(
 
 def recover_public_key(keys_dir: Path) -> str:
     """Publish only a missing public half, never a fresh signing identity."""
-    public = keys_dir.expanduser() / "passport_public.pem"
+    try:
+        keys_dir = keys_dir.expanduser()
+    except RuntimeError as exc:
+        raise PassportKeyError(
+            "Cannot expand --keys-dir. Use a valid directory."
+        ) from exc
+    public = keys_dir / "passport_public.pem"
     if public.exists() or public.is_symlink():
         raise PassportKeyError(
             "passport_public.pem already exists. Preserve it and check the trusted pair."

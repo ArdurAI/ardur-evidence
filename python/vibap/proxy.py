@@ -7961,6 +7961,7 @@ def main(argv: list[str] | None = None) -> int:
         state_dir=args.state_dir,
         keys_dir=args.keys_dir,
         public_key=public_key,
+        private_key=private_key,
     )
 
     if args.revoke is not None:

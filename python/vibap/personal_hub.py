@@ -2464,6 +2464,7 @@ def setup_personal(args: argparse.Namespace) -> dict[str, Any]:
     host = _validated_setup_host(getattr(args, "host", DEFAULT_HUB_HOST))
     if host is None:
         return setup_host_failure_response()
+    validate_personal_home_path_components(paths.home)
     check_existing_keypair(paths.keys_dir)
     _ensure_personal_home_directory(paths)
     config = _ensure_hub_config(
@@ -2595,8 +2596,9 @@ def _doctor_personal_next_steps(
 
 def doctor_personal(args: argparse.Namespace) -> dict[str, Any]:
     paths = HubPaths.from_home(args.home)
-    check_existing_keypair(paths.keys_dir)
     try:
+        validate_personal_home_directory(paths)
+        check_existing_keypair(paths.keys_dir)
         token = resolve_hub_token(
             home=args.home, explicit=getattr(args, "hub_token", None)
         )

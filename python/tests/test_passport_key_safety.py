@@ -5,8 +5,10 @@ import json
 import multiprocessing
 import os
 import stat
+import uuid
 from concurrent.futures import ProcessPoolExecutor
 
+import jwt
 import pytest
 
 from vibap import cli, passport, personal_hub, proxy as proxy_module
@@ -235,13 +237,21 @@ def test_publication_sync_order_and_exclusive_create(tmp_path, monkeypatch, fail
         link(source, destination)
 
     def sync(fd):
-        events.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            events.append("directory")
+        else:
+            for name in (PRIVATE, PUBLIC):
+                target = tmp_path / name
+                assert not target.exists() or not os.path.samestat(
+                    target.stat(), os.fstat(fd)
+                )
+            events.append("file")
         fsync(fd)
 
     monkeypatch.setattr(os, "link", publish)
     monkeypatch.setattr(os, "fsync", sync)
     passport.generate_keypair(keys_dir=tmp_path)
-    per_key = ["file", "link"] + (["file"] if failure else []) + ["directory"]
+    per_key = ["file", "link", "directory"]
     assert events == per_key * 2
     before = _snapshot(tmp_path)
     assert set(before) == {PRIVATE, PUBLIC}
@@ -296,12 +306,13 @@ def test_failed_publication_cleanup(tmp_path, monkeypatch, failure):
         raise OSError(errno.EIO if failure == "link" else errno.EXDEV, "link")
 
     def sync(fd):
-        nonlocal calls
-        calls += 1
-        if calls == {"temp": 1, "link": 0, "fallback": 2}[failure]:
+        if failure == "temp":
             raise OSError(errno.EIO, failure)
 
-    calls = 0
+    def fail_rename(*args):
+        raise OSError(errno.EIO, "fallback")
+
+    monkeypatch.setattr(passport, "_rename_key_exclusive", fail_rename)
     monkeypatch.setattr(os, "link", publish)
     monkeypatch.setattr(os, "fsync", sync)
     with pytest.raises(OSError, match=failure):
@@ -393,3 +404,181 @@ def test_cli_refuses_mismatch_before_signing(tmp_path, example_mission, capsys):
         assert PRIVATE in out and PUBLIC in out, argv[0]
         assert "do not match" in out and "BEGIN" not in out
         assert _snapshot(keys) == before
+
+
+@pytest.mark.parametrize("name", [PRIVATE, PUBLIC])
+def test_fallback_never_exposes_unsynced_destination(tmp_path, monkeypatch, name):
+    if name == PUBLIC:
+        passport.generate_keypair(keys_dir=tmp_path)
+        (tmp_path / PUBLIC).unlink()
+    destination = tmp_path / name
+    real_sync = os.fsync
+    winner = None
+
+    def no_links(*args):
+        raise OSError(errno.EXDEV, "link")
+
+    def race(fd):
+        nonlocal winner
+        # Run another initializer before the first file sync can finish.
+        assert not destination.exists()
+        monkeypatch.setattr(os, "fsync", real_sync)
+        _, winner = passport.generate_keypair(keys_dir=tmp_path)
+        raise OSError(errno.EIO, "sync failed")
+
+    monkeypatch.setattr(os, "link", no_links)
+    monkeypatch.setattr(os, "fsync", race)
+    with pytest.raises(OSError, match="sync failed"):
+        passport.generate_keypair(keys_dir=tmp_path)
+    assert set(_snapshot(tmp_path)) == {PRIVATE, PUBLIC}
+    assert receipt_key_id(
+        passport.load_existing_private_key(tmp_path).public_key()
+    ) == receipt_key_id(winner)
+
+
+def test_staging_cleanup_does_not_change_publication_result(
+    tmp_path, monkeypatch, capsys
+):
+    _, public = passport.generate_keypair(keys_dir=tmp_path)
+    (tmp_path / PUBLIC).unlink()
+    synced = []
+    real_sync = os.fsync
+
+    def sync(fd):
+        real_sync(fd)
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced.append(True)
+
+    def refuse(*args):
+        raise PermissionError("cleanup failed")
+
+    monkeypatch.setattr(os, "fsync", sync)
+    monkeypatch.setattr(passport, "_unlink_key_file", refuse)
+    assert cli.main(["recover-public-key", "--keys-dir", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["spki_fingerprint"] == receipt_key_id(public)
+    assert "could not remove staged key" in captured.err
+    assert synced == [True]
+    passport.load_existing_private_key(tmp_path)
+    with pytest.raises(FileExistsError):
+        passport._publish_public(tmp_path / PUBLIC, public)
+
+
+def test_recovery_expands_only_valid_home(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    args = ["recover-public-key", "--keys-dir"]
+    missing = "~missing_" + uuid.uuid4().hex
+    assert cli.main([*args, missing]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == "passport_key_invalid"
+    assert "--keys-dir" in result["message"] and missing not in result["message"]
+    passport.generate_keypair(keys_dir=tmp_path)
+    (tmp_path / PUBLIC).unlink()
+    assert cli.main([*args, "~"]) == 0
+
+
+@pytest.mark.parametrize("name", [PRIVATE, PUBLIC])
+def test_preflight_probe_failure_is_safe(tmp_path, monkeypatch, name):
+    original = type(tmp_path).lstat
+
+    def deny(path):
+        if path == tmp_path / name:
+            raise PermissionError("sensitive detail")
+        return original(path)
+
+    monkeypatch.setattr(type(tmp_path), "lstat", deny)
+    with pytest.raises(passport.PassportKeyError, match="Check access") as exc:
+        passport.check_existing_keypair(tmp_path)
+    assert "sensitive detail" not in str(exc.value)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("command", ["setup", "doctor"])
+def test_rejected_pair_replaces_stale_report_only(tmp_path, command):
+    keys = tmp_path / "keys"
+    passport.generate_keypair(keys_dir=keys)
+    _mismatch(keys)
+    before = _snapshot(keys)
+    report = tmp_path / "report.json"
+    report.write_text('{"ok": true}')
+    existing = set(tmp_path.iterdir())
+    args = [command, "--home", str(tmp_path), "--output"]
+    assert cli.main([*args, str(report)]) == 1
+    result = json.loads(report.read_text())
+    assert not result["ok"] and result["error"] == "passport_key_invalid"
+    assert "do not match" in result["message"]
+    if command == "doctor":
+        assert any(
+            c["name"] == "passport_keys" and not c["ok"] for c in result["checks"]
+        )
+    assert cli.main([*args, str(keys / PRIVATE)]) == 1
+    assert _snapshot(keys) == before
+    assert set(tmp_path.iterdir()) == existing
+
+
+def test_proxy_uses_one_validated_snapshot(tmp_path, monkeypatch):
+    keys = tmp_path / "keys"
+    private, public = passport.generate_keypair(keys_dir=keys)
+    served = []
+
+    def swap(**kwargs):
+        _mismatch(keys)
+        return private, public
+
+    def serve(*, proxy, private_key, **kwargs):
+        assert proxy.receipt_private_key is private_key is private
+        assert proxy.public_key is public
+        served.append(True)
+
+    monkeypatch.setattr(proxy_module, "generate_keypair", swap)
+    monkeypatch.setattr(proxy_module, "serve_proxy", serve)
+    assert (
+        proxy_module.main(
+            [
+                "--keys-dir",
+                str(keys),
+                "--state-dir",
+                str(tmp_path / "state"),
+                "--log-path",
+                str(tmp_path / "log"),
+            ]
+        )
+        == 0
+    )
+    assert served == [True]
+
+
+def test_revoke_requires_restored_pair(tmp_path, capsys):
+    keys = tmp_path / "keys"
+    state = tmp_path / "state"
+    passport.generate_keypair(keys_dir=keys)
+    (keys / PUBLIC).rename(tmp_path / "trusted")
+    _mismatch(keys)
+    jti = str(uuid.uuid4())
+    args = [
+        "--revoke",
+        jti,
+        "--keys-dir",
+        str(keys),
+        "--state-dir",
+        str(state),
+        "--log-path",
+        str(tmp_path / "log"),
+    ]
+    assert proxy_module.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "passport_key_invalid"
+    assert not state.exists()
+    (tmp_path / "trusted").replace(keys / PUBLIC)
+    assert proxy_module.main(args) == 0
+    assert jti in json.loads((state / "revoked.json").read_text())["jtis"]
+
+
+def test_rotation_requires_reissue(tmp_path, example_mission):
+    private, _ = passport.generate_keypair(keys_dir=tmp_path)
+    active = passport.issue_passport(example_mission, private)
+    replacement, public = passport.generate_keypair(force=True, keys_dir=tmp_path)
+    with pytest.raises(jwt.InvalidSignatureError):
+        passport.verify_passport(active, public)
+    assert passport.verify_passport(
+        passport.issue_passport(example_mission, replacement), public
+    )

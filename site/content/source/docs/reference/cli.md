@@ -2,7 +2,7 @@
 title: "ardur` CLI Reference"
 description: "The `ardur` console entry point ships with the Python package. After installing"
 source_path: "docs/reference/cli.md"
-source_sha256: "2d03a8d779e1fd04c47ae4b3a76f03aa046d8b9030ae6dfdf67bc2b9fa265064"
+source_sha256: "c00bff4d4d101cf41f83f2978c61c8fb4ae99aa5b753eae795cf93a4d1131b4f"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -290,10 +290,13 @@ so the init container copies the new pair.
 
 #### Interrupted first start
 
-On filesystems without hard links, Ardur creates each missing file exclusively.
-A concurrent reader may fail while the file is being written. Retry after the
-writer finishes. If a crash leaves a partial private key, Ardur refuses to
-use it or replace it automatically.
+Ardur syncs each new key before publishing its filename. If hard links are
+unavailable, it uses an atomic rename that refuses to overwrite an existing
+file. If neither operation is supported, use a filesystem that supports one
+of them or provision a trusted pair before startup.
+
+If an interrupted setup left a partial private key, Ardur refuses to use
+or replace it automatically.
 
 1. Stop every signer using that directory.
 2. Confirm this was the first start in an empty directory, the private file
@@ -310,6 +313,22 @@ directory entry. Back up the pair.
 **Restart the proxy, Hub and any signing daemon after any key-file change.**
 Long-running signers keep the key they loaded at startup. They do not recheck
 the files for every signature.
+
+If the signing identity changed, reissue active passports before resuming
+traffic. For a protected hook, rerun the original `ardur protect` command
+with the intended profile and key directory. The hook rejects passports
+signed by the previous key. Restoring the original public key does not
+require reissuing otherwise valid passports.
+
+For hook diagnostics, pass the same `--keys-dir` override as the hook.
+Without it, the hook doctor checks `VIBAP_KEYS_DIR` first, then the
+`keys` directory under the selected home.
+
+The proxy's `--revoke JTI` command initializes the proxy before updating
+revocation state. A mismatched pair blocks the command and leaves the
+revocation list unchanged. Keep traffic stopped, restore the trusted pair,
+then retry with the same state directory and confirm the revocation before
+resuming traffic.
 
 #### `ardur recover-public-key`
 
