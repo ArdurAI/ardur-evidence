@@ -686,17 +686,17 @@ def _target_from_args(tool_name: str, args: Mapping[str, Any]) -> str:
     return tool_name
 
 
-def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
-    normalized_name = str(tool_name or "").strip()
-    key = normalized_name.lower().replace("-", "_")
+def _map_tool_call(
+    tool_name: str, tool_args: Mapping[str, Any], *, key: str
+) -> tuple[dict[str, Any], str]:
     mapping = _MAPPED_TOOLS.get(key)
-    target = _target_from_args(normalized_name, tool_args)
+    target = _target_from_args(tool_name, tool_args)
     base = dict(tool_args)
     if mapping is None:
         return (
             {
                 **base,
-                "tool_name": normalized_name,
+                "tool_name": tool_name,
                 "target": target,
                 "action_class": "observe",
                 "resource_family": "general",
@@ -722,7 +722,7 @@ def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[s
     return (
         {
             **base,
-            "tool_name": normalized_name,
+            "tool_name": tool_name,
             "target": target,
             "action_class": mapping["action_class"],
             "resource_family": mapping["resource_family"],
@@ -1013,8 +1013,10 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
         return _missing_active_passport_response()
 
     tool_name = str(host_event.get("tool_name", "") or "").strip() or "unknown_codex_tool"
+    # Preserve the reported identity for exact tool grants and receipts.
+    tool_key = tool_name.lower().replace("-", "_")
     tool_args = _normalize_tool_args(host_event)
-    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args)
+    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args, key=tool_key)
     trace_id = _trace_id_from_input(host_event, claims)
 
     # Extract canonical event type and tool source class from host event.
@@ -1080,7 +1082,7 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
 
     if (
         "hook_protect" in claims
-        and tool_name == "apply_patch"
+        and tool_key == "apply_patch"
         and "workdir" in host_event
     ):
         # Keep conflicting values unverifiable and on the normal receipt path.

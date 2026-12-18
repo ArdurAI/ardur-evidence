@@ -1993,3 +1993,58 @@ def test_compression_deletes_input(project, handler, shell):
     for cmd in ("gzip", "gunzip", "bzip2", "xz"):
         _expect_command(call, handler, shell, f"{cmd} docs/data", "deny")
         _expect_command(call, handler, shell, f"{cmd} -c docs/data", "ask")
+
+
+@pytest.mark.parametrize("tool", ["apply-patch", "APPLY_PATCH", "apply_patch"])
+def test_patch_alias_workdir(project, tool):
+    _, call, _, _ = project
+    args = {"command": "*** Begin Patch\n*** Add File: out\n+ok\n*** End Patch"}
+    assert call(tool, args, handle_host_event, workdir="release")[0] == "deny"
+    assert call(tool, args, handle_host_event, workdir="src")[0] == "allow"
+    assert (
+        call(tool, dict(args, workdir="src"), handle_host_event, workdir="release")[0]
+        == "deny"
+    )
+
+
+@pytest.mark.parametrize("name", ["café.txt", "cafe\u0301.txt", "cafß.txt"])
+def test_unicode_single_wildcard(project, name):
+    root, call, activate, _ = project
+    (root / name).touch()
+    activate(["Never read: caf?.txt"])
+    assert call("Read", {"file_path": name})[0] == "deny"
+    assert call("Read", {"file_path": "cafe2.txt"})[0] == "allow"
+
+
+@pytest.mark.parametrize("cmd", ["head", "tail"])
+@pytest.mark.parametrize(
+    "option",
+    ["-n 5", "-c 5", "--lines 5", "--bytes 5", "-n5", "-c5", "--lines=5", "--bytes=5"],
+)
+def test_count_operand(project, cmd, option):
+    _, call, activate, _ = project
+    activate(["Never read: 5"])
+    assert call("Bash", {"command": f"{cmd} {option} README.md"})[0] == "allow"
+    assert call("Bash", {"command": f"{cmd} {option} 5"})[0] == "deny"
+    assert call("Bash", {"command": f"{cmd} -- 5"})[0] == "deny"
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("git branch push", "allow"),
+        ("git branch clean", "allow"),
+        ("git -C . branch push", "allow"),
+        ("git -C . push", "deny"),
+        ("git clean -fd", "deny"),
+        ("git push", "deny"),
+        ("git -C . -c color.ui=false --work-tree . push", "deny"),
+        ("git -c a.b=c --no-pager push", "deny"),
+        ("git --git-dir .git --work-tree=. clean", "deny"),
+        ("git --namespace=project rm file", "deny"),
+    ],
+)
+def test_git_global_options(project, command, expected):
+    _, call, activate, _ = project
+    activate(["Never publish", "Never delete files"])
+    assert call("Bash", {"command": command})[0] == expected

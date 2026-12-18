@@ -29,7 +29,6 @@ _NETWORK = {
     "ftp",
 }
 _PUBLISH = {
-    ("git", "push"),
     ("npm", "publish"),
     ("pnpm", "publish"),
     ("yarn", "publish"),
@@ -264,6 +263,26 @@ def _review_outputs(
                 rules.check(target, CHANGE)
 
 
+def _git_subcommand(args: list[str]) -> str:
+    """Skip global flags and their values, never branch names or pathspecs."""
+    stream = iter(args)
+    for arg in stream:
+        if arg in {
+            "-C",
+            "-c",
+            "--git-dir",
+            "--work-tree",
+            "--namespace",
+            "--config-env",
+            "--super-prefix",
+            "--attr-source",
+        }:
+            next(stream, None)
+        elif not arg.startswith("-"):
+            return arg
+    return ""
+
+
 def _global_rules(rules: Rules, cmd: str, args: list[str], verbs: list[str]) -> None:
     if (
         cmd in _DELETE
@@ -426,6 +445,24 @@ _OUTPUT_FLAGS = {
     "--output-directory",
     "--temporary-directory",
 }
+
+
+def _without_counts(args: list[str]) -> list[str]:
+    """Strip only recognizable head/tail counts before the first operand."""
+    remaining = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--" or arg == "-" or not arg.startswith("-"):
+            break
+        if arg in {"-n", "-c", "--lines", "--bytes"} and i + 1 < len(args):
+            if re.fullmatch(r"[+-]?[0-9]+", args[i + 1]):
+                i += 2
+                continue
+        if not re.fullmatch(r"(?:-[nc]|--(?:lines|bytes)=)[+-]?[0-9]+", arg):
+            remaining.append(arg)
+        i += 1
+    return remaining + args[i:]
 
 
 def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) -> None:
@@ -1235,13 +1272,17 @@ def _simple(rules: Rules, tokens: list[str], *, final: bool = False) -> None:
         rules.check(".", READ)
     if "/" in executable and not executable.startswith(("/bin/", "/usr/bin/")):
         rules.ask()
+    if cmd in {"head", "tail"}:
+        args = _without_counts(args)
     stop = args.index("--") if "--" in args else len(args)
     files = [
         a for i, a in enumerate(args) if i > stop or a == "-" or not a.startswith("-")
     ]
     # Subcommands after global options matter. A filename in a diff does not.
     verbs = files
-    if args and args[0] in _RUN.get(cmd, set()):
+    if cmd == "git":
+        verbs = [_git_subcommand(args)]
+    elif args and args[0] in _RUN.get(cmd, set()):
         verbs = [args[0]]
     _global_rules(rules, cmd, args, verbs)
     if cmd == "git" and verbs[:1] == ["rm"]:

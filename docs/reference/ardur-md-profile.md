@@ -141,6 +141,11 @@ may still answer or skip it. Use `If unsure: block` for headless runs.
 The hook denies uncertain calls in `auto`, `dontAsk`, `bypassPermissions` and
 unrecognized modes. Other local adapters deny when they cannot ask.
 
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
+
 Setup adds the validated rules to the signed passport as `hook_protect`
 for local pre-call hooks. The claim is absent without rules. The hook uses
 the signed folder and rules until you run setup again. Other integrations

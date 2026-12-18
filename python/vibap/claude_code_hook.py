@@ -1139,6 +1139,7 @@ def handle_pre_tool_use(
                     tool_name,
                     HookScope("claude", tool_input_dict, hook_input.get("cwd")),
                     permission_mode=hook_input.get("permission_mode"),
+                    bound_child=binding is not None and binding.handle is not None,
                 )
 
             if binding is not None and binding.handle is not None:
@@ -1195,6 +1196,13 @@ def handle_pre_tool_use(
                         budget_remaining=budget_remaining,
                         measurements=child_metadata,
                     )
+                child_metadata = _child_authority_metadata(
+                    hook_input,
+                    trace_id=trace_id,
+                    tool_name=tool_name,
+                    binding_state="bound",
+                    policy_fingerprint=binding.policy_fingerprint,
+                )
                 if protection and protection.decision == "Deny":
                     event.budget_delta, remaining = _hook_budget_evidence(
                         passport_claims=claims,
@@ -1211,6 +1219,7 @@ def handle_pre_tool_use(
                         trace_id=trace_id,
                         hook_input=hook_input,
                         budget_remaining=remaining,
+                        measurements=child_metadata,
                     )
                 result = runtime.authorize_child_tool(
                     handle=binding.handle,
@@ -1231,13 +1240,6 @@ def handle_pre_tool_use(
                         reason=result.reason,
                     )
                 ]
-                child_metadata = _child_authority_metadata(
-                    hook_input,
-                    trace_id=trace_id,
-                    tool_name=tool_name,
-                    binding_state="bound",
-                    policy_fingerprint=binding.policy_fingerprint,
-                )
                 if not permitted:
                     return _emit_pre_tool_deny_unlocked(
                         state=state,
@@ -1253,19 +1255,6 @@ def handle_pre_tool_use(
                 authorized_child = (binding.handle, operation_id)
                 if protection:
                     decisions.append(protection)
-                    if protection.backend == "protect_ask":
-                        return _emit_pre_tool_deny_unlocked(
-                            state=state,
-                            private_key=private_key,
-                            event=event,
-                            decisions=decisions,
-                            reason_text=protection.reasons[0],
-                            trace_id=trace_id,
-                            ask=True,
-                            hook_input=hook_input,
-                            budget_remaining=budget_remaining,
-                            measurements=child_metadata,
-                        )
                 receipt_obj, notice = _emit_chained_receipt_unlocked(
                     state=state,
                     private_key=private_key,

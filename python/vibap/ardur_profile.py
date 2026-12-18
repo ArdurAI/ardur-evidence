@@ -188,6 +188,7 @@ class ArdurProfile:
     forbid_rules: list[dict[str, Any]] = field(default_factory=list)
     cedar_policy: str | None = None
     protect: list[str] = field(default_factory=list)
+    protect_root: Path | None = None
 
 
 # Only exact section headers can end Protect. A misspelled rule with a
@@ -219,9 +220,35 @@ class ProtectProfileError(ValueError):
     """Safe to show without exposing the offending line."""
 
 
+class ProtectScopeError(ValueError):
+    """The selected folder cannot be used for protection."""
+
+
+def resolve_protect_scope(scope: str | Path, *, base: Path | None = None) -> Path:
+    """Validate the original components before following links, then pin one root."""
+    if isinstance(scope, str) and not scope.strip():
+        raise ProtectScopeError
+    try:
+        folder = Path(scope).expanduser()
+        if base is not None:
+            folder = base / folder
+        # New directories are valid. A dangling link or non-directory
+        # anywhere in the supplied path must not turn into a new scope.
+        for part in (folder, *folder.parents):
+            if part.is_symlink() and not part.exists():
+                raise ProtectScopeError
+            if part.exists() and not part.is_dir():
+                raise ProtectScopeError
+        return folder.resolve()
+    except (RuntimeError, OSError) as exc:
+        raise ProtectScopeError from exc
+
+
 def load_ardur_profile(
     path: str | Path, *, scope: str | Path | None = None
 ) -> ArdurProfile:
+    from .hook_protect import compile_rules, parse_rule, protect_rule_name
+
     source = Path(path).expanduser()
     values: dict[str, Any] = {}
     lists: dict[str, list[str]] = {
@@ -235,15 +262,22 @@ def load_ardur_profile(
     cedar_lines: list[str] = []
     section = ""
 
-    for raw_line in source.read_text(encoding="utf-8").splitlines():
+    lines = source.read_text(encoding="utf-8").splitlines()
+    for line_number, raw_line in enumerate(lines, start=1):
         line = raw_line.strip()
         if not line or (
             line.startswith("<!--") and (section != "protect" or line.endswith("-->"))
         ):
             continue
         if line.startswith("#"):
-            if line != "## Protect" and re.match(r"^#+\s*protect(?:ed)?\b", line, re.I):
-                raise ProtectProfileError("Use the exact heading '## Protect'.")
+            # Allow descriptive titles, but never treat a near miss as a section.
+            if line != "## Protect" and (
+                re.match(r"#{2,}\s*protect(?:ed)?\b", line, re.I)
+                or re.fullmatch(r"#\s*protect(?:ed)?[\s:#]*", line, re.I)
+            ):
+                raise ProtectProfileError(
+                    f"Line {line_number}: Use the exact heading '## Protect'."
+                )
             if section == "protect" and line not in _PROTECT_HEADINGS:
                 raise ProtectProfileError(
                     "Expected an exact section heading or a Protect bullet."
@@ -251,8 +285,6 @@ def load_ardur_profile(
             section = _normalize_key(line.lstrip("#").strip())
             continue
         if section == "protect":
-            from .hook_protect import parse_rule
-
             protect.extend(parse_rule(_list_item(line)))
             continue
         if ":" in line and not line.startswith(("-", "*")):
@@ -273,6 +305,10 @@ def load_ardur_profile(
             if section in {"cedar policy", "advanced cedar policy"}:
                 cedar_lines.append(raw_line)
             continue
+        if protect_rule_name(item):
+            raise ProtectProfileError(
+                f"Line {line_number}: Protect rules must be under '## Protect'."
+            )
         if section in {"allow", "allowed", "what ai can do", "what the ai can do"}:
             lists["allow"].append(item)
         elif section in {
@@ -296,14 +332,16 @@ def load_ardur_profile(
     parsed_forbid_rules = _parse_forbid_rule_items(lists["forbid_rules"])
     cedar_policy = "\n".join(cedar_lines) if cedar_lines else None
 
+    root = None
     if protect:
-        from .hook_protect import compile_rules
-
-        folder = source.parent / Path(values.get("scope") or ".").expanduser()
-        if scope is not None:
-            folder = Path(scope).expanduser()
-        protect = compile_rules(protect, folder.resolve())
+        root = (
+            resolve_protect_scope(scope)
+            if scope is not None
+            else resolve_protect_scope(values.get("scope") or ".", base=source.parent)
+        )
+        protect = compile_rules(protect, root)
     return ArdurProfile(
+        protect_root=root,
         protect=protect,
         mode=_string_or_none(values.get("mode")),
         mission=_string_or_none(values.get("mission")),

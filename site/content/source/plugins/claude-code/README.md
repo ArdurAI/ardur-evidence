@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "7279405e065548f61ab33f88dd31cd3995b99cc430aa0e358a330d9c640e7015"
+source_sha256: "f8c5d475693ab889d9b4462e2711fc5d636297678cf7917b4fee473a2c6ddb9c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -44,6 +44,11 @@ one call of the budget and records `protect_ask` and `insufficient_evidence`
 before any answer. See the [hook input reference](https://code.claude.com/docs/en/hooks#common-input-fields),
 [permission modes](https://code.claude.com/docs/en/permission-modes)
 and [limits](/__ardur_internal__/source/docs/known-limitations/#protect-rules).
+
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
 
 ## What it does
 

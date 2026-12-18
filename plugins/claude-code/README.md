@@ -28,6 +28,11 @@ before any answer. See the [hook input reference](https://code.claude.com/docs/e
 [permission modes](https://code.claude.com/docs/en/permission-modes)
 and [limits](../../docs/known-limitations.md#protect-rules).
 
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
+
 ## What it does
 
 This plugin protects Claude Code at the local tool boundary. `PreToolUse` runs

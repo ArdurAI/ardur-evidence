@@ -2,7 +2,7 @@
 title: "ARDUR.md` Profile Format"
 description: "The `ARDUR.md` profile is a plain-Markdown guardrail file that compiles into"
 source_path: "docs/reference/ardur-md-profile.md"
-source_sha256: "eb3d62068438d1a2c4edb0684de3cd7cd9ec4650a6785241eb0060026dea9c5f"
+source_sha256: "20260cfcf51f24f16a9cf9809dceca5b2bf4e5f9665af66f11aa5c5f30549af1"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -157,6 +157,11 @@ documented override for that prompt. A [host or mod](https://code.claude.com/doc
 may still answer or skip it. Use `If unsure: block` for headless runs.
 The hook denies uncertain calls in `auto`, `dontAsk`, `bypassPermissions` and
 unrecognized modes. Other local adapters deny when they cannot ask.
+
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
 
 Setup adds the validated rules to the signed passport as `hook_protect`
 for local pre-call hooks. The claim is absent without rules. The hook uses

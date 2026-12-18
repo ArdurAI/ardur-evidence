@@ -29,21 +29,28 @@ SEND = "Never send data out"
 PUBLISH = "Never publish"
 BLOCK_UNSURE = "If unsure: block"
 _SEARCH_LIMIT = 4096
+_WITH_ARGUMENT = {rule.casefold(): rule for rule in (CHANGE, READ, "If unsure")}
+_STANDALONE = {rule.casefold(): rule for rule in (DELETE, SEND, PUBLISH)}
+
+
+def protect_rule_name(item: str) -> str | None:
+    """Recognize reserved bullet forms even before validating their arguments."""
+    name, sep, _ = item.partition(":")
+    return (_WITH_ARGUMENT if sep else _STANDALONE).get(name.strip().casefold())
 
 
 def parse_rule(item: str | None) -> list[str]:
-    name, sep, paths = (item or "").partition(":")
-    if name.strip().casefold() == "if unsure" and paths.strip() in {"ask", "block"}:
-        return [f"If unsure: {paths.strip()}"]
-    for rule in (CHANGE, READ, DELETE, SEND, PUBLISH):
-        if name.strip().casefold() != rule.casefold():
-            continue
-        if rule in (CHANGE, READ) and sep:
-            values = [p.strip() for p in paths.split(",")]
-            if all(values):
-                return [f"{rule}: {p}" for p in values]
-        elif rule not in (CHANGE, READ) and not sep:
-            return [rule]
+    rule = protect_rule_name(item or "")
+    paths = (item or "").partition(":")[2]
+    if rule == "If unsure":
+        if paths.strip() in {"ask", "block"}:
+            return [f"If unsure: {paths.strip()}"]
+    elif rule in (CHANGE, READ):
+        values = [p.strip() for p in paths.split(",")]
+        if all(values):
+            return [f"{rule}: {p}" for p in values]
+    elif rule:
+        return [rule]
     raise ProtectProfileError(
         "Invalid Protect rule. Use a listed bullet and supply any required paths."
     )
@@ -95,9 +102,18 @@ def compile_rules(items: list[str], root: Path) -> list[str]:
     return list(dict.fromkeys(rules))
 
 
-def _fold(value: str) -> str:
-    # Conservatively include aliases even for a not-yet-created file.
-    return unicodedata.normalize("NFD", value.casefold())
+def _matches(value: str, pattern: str) -> bool:
+    # Both normalization and case folding can change the number of
+    # characters consumed by ? or a bracket expression.
+    for name, glob in ((value, pattern), (value.casefold(), pattern.casefold())):
+        if fnmatch.fnmatchcase(name, glob):
+            return True
+        for form in ("NFC", "NFD"):
+            if fnmatch.fnmatchcase(
+                unicodedata.normalize(form, name), unicodedata.normalize(form, glob)
+            ):
+                return True
+    return False
 
 
 def _overlap(pattern: Path, target: Path, *, descendants: bool) -> bool:
@@ -115,7 +131,7 @@ def _overlap(pattern: Path, target: Path, *, descendants: bool) -> bool:
         states = {
             i if parts[i] == "**" else i + 1
             for i in states
-            if fnmatch.fnmatchcase(_fold(segment), _fold(parts[i]))
+            if _matches(segment, parts[i])
         }
     return False
 
@@ -181,10 +197,7 @@ class Rules:
                         leaf
                         and spec == prefix
                         and (self.root / spec).is_file()
-                        and not any(
-                            fnmatch.fnmatchcase(_fold(p.name), _fold(leaf))
-                            for p in patterns
-                        )
+                        and not any(_matches(p.name, leaf) for p in patterns)
                     ):
                         continue
                     if implicit_tree:
@@ -386,6 +399,7 @@ def protect_decision(
     hook: HookScope | None,
     *,
     permission_mode: object = None,
+    bound_child: bool = False,
 ) -> PolicyDecision:
     """Return a separate outcome so a prompt can never override a denial."""
     try:
@@ -409,6 +423,10 @@ def protect_decision(
         if rules.prompt:
             if BLOCK_UNSURE in lines:
                 reason = BLOCK_UNSURE
+            elif bound_child:
+                # A declined prompt has no guaranteed settlement event.
+                # Never lease the operation or skip the child grant check.
+                reason = "cannot confirm approval for a bound child"
             elif hook.adapter != "claude":
                 reason = "ask unavailable here"
             elif permission_mode not in (None, "default", "plan", "acceptEdits"):
