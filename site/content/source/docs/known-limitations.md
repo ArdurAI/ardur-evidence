@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "894fef9876f491d5658e18275f473758e7d2ae0b715abe2c0882b456b9221185"
+source_sha256: "8d4f31484e510ec6d9d066f37f7d53c26ba32d21a59c05f13a30caa2c3af1927"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -47,6 +47,52 @@ before dispatch. A hard link inside a project can share file contents with
 a name outside it. The original scan still applies to multiply linked files.
 A permit establishes neither inode ownership nor protection against a later
 path swap.
+
+For a missing folder, the hook checks the remaining names lexically.
+For example, `missing/../report` is checked as `report`. Existing links
+still need to resolve, including links encountered after that parent step.
+There is a race between the check and the operation. Another process could
+create the missing folder as a link and redirect the operation. Use
+filesystem isolation when another writer can change the tree.
+
+The CLI pre-call hook and app-server adapter previously ran native checks
+and optional Protect rules only. Both now use the same policy evaluator
+as the pre-use hook for mapped calls, even without Protect. Declared
+forbid rules and Cedar policies can veto a call. A nonmatching policy
+leaves the native decision in place. Cedar requires the optional
+`cedarpy` dependency. An unavailable backend or failed policy integrity
+check blocks the call. These adapters still supply an empty session
+context, so rules cannot rely on the pre-use hook's cumulative counts.
+Policies see each host's own tool names, such as `write_file` or
+`apply_patch`. A Cedar or forbid rule written against Claude Code names
+such as `Write` or `Bash` does not match Gemini CLI or Codex calls.
+
+The personal-firewall template replaces the argument-wide
+`personal_secret_like_argument` rule with `personal_secret_like_content`.
+This **defense-in-depth** check examines new file and notebook content,
+replacement text and added patch lines. A credential present only in an
+old string, patch context or removed line no longer triggers it.
+The rule also recognizes private-key headers and token shapes in shell
+commands, and examines nested MCP payload strings when those tools are
+separately allowed. The template itself blocks shell and network tools.
+
+The check looks for private-key headers (including PGP and PuTTY), paired
+JWK `kty` and `d` members, case-sensitive token shapes and explicit
+credential markers. Short assignments to `password`, `api_key`, `api-key`
+and `access_token` require a quoted literal after `=`. For other
+assignments, including YAML and JSON, it requires a secret-like name
+and at least 20 token characters with Shannon
+entropy of at least 3.5 bits per character. It skips likely paths, dotted
+identifiers, UUIDs, recognized prefixed digests and integrity hashes for
+this test. Shell commands never get the entropy test.
+
+A sample key header, unrelated `kty` and `d` fields, or a random identifier
+under a secret-like name can still trigger a denial. Secrets under innocent
+names, split keys, encoded headers, short passwords and credentials that
+look like paths or identifiers can pass. The rule does not reconstruct
+the resulting file or inspect what a command generates. Replace the old
+template rules and reissue the grant to adopt this behavior. Custom `arg_contains` rules
+still search the entire serialized argument object.
 
 For restricted scopes, the Claude Code hook trims path and selector inputs
 using ECMAScript whitespace and line terminators, including U+FEFF. The
@@ -120,6 +166,36 @@ interpret a full shell language. Unknown scripts, substitutions and pipelines
 into a shell can require review. Aliases, option syntax, wrappers, expansion,
 environment settings and executable substitutions can hide effects.
 
+- **Copies and moves.** A copy checks visible sources and destinations,
+  including the source name under an existing destination folder. A move
+  also changes the source name, so Never delete files requests confirmation
+  even within one folder. A link can expose a new name for the same data.
+  Future changes to its target remain outside the check.
+- **Search and printing.** Simple read-only `find` expressions check each
+  search root and any `-newer` reference. Only a limited set of printing
+  and substitution forms in `sed` and printing forms in `awk` are recognized.
+  Script files, execution and output commands can require review.
+- **Project scripts.** The names `test`, `lint` and `typecheck` assume a
+  trusted project, just like `npm test`. Forwarding `--fix`, `--fix-only`,
+  `--write`, `-w` or `--fix-dry-run=false` checks the current tree for
+  possible writes as well as any named paths.
+  A project can define any command behind those names, including uploads
+  or deletion.
+- **MCP tools.** Listing an exact `mcp__server__tool` name under
+  `## Allowed tools` trusts that server and its reported tool name.
+  The hook checks path-shaped mapping keys and values at every depth.
+  In prose it checks individual path-like words and remote URLs. This can
+  miss filenames containing spaces, a bare protected name in prose such as
+  `rm -rf release`, a path wrapped in markdown emphasis or typographic
+  quotes, and Windows-style separators. It can also mistake an example path
+  for a target.
+  It checks Never read for local read names and both Never read and
+  Never change for other names, including mixed verbs. A bare name that
+  does not exist can be missed. A wildcard grant supplies no such trust.
+  **Never send data out and Never publish cannot be enforced on listed
+  MCP tools.** Ardur cannot see what the server does. Never send data out
+  blocks visible remote URLs, but the server can send or publish data
+  without a URL, ignore a path or resolve it elsewhere.
 - **Working directory.** The hook tracks simple `cd` steps within a command.
   If a command ends with `cd` and the shell keeps the new directory, the
   host must report that directory as `cwd` on the next call. The hook
@@ -134,7 +210,9 @@ environment settings and executable substitutions can hide effects.
 - **Formatters.** The hook checks visible targets for `black`, `ruff format`,
   `prettier --write`, `gofmt -w`, `cargo fmt`, `eslint --fix`, `rustfmt` and
   `clang-format -i`. It assumes the current folder for a write with no
-  target. Configuration, plugins and workspace discovery can change which
+  target. A simple star glob checks the entire folder before the first
+  wildcard. This can require review even if the suffix would exclude a
+  protected file. Configuration, plugins and workspace discovery can change which
   files a tool touches.
 - **Git history.** With Never read, unbounded content requests like
   `git show`, `git diff`, `git log -p`, `git log -L`, `git grep`, `git blame`,

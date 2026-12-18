@@ -90,7 +90,7 @@ Duration: 4h
 - External network access
 
 ## Forbid Rules
-- personal_secret_like_argument: forbid_when arg_contains api_key=, api-key=, access_token=, authorization: bearer, password=, BEGIN PRIVATE KEY, AKIA, ghp_, github_pat_, xoxb-
+- personal_secret_like_content: forbid_when secret_like_content true
 """,
 }
 
@@ -395,7 +395,7 @@ def _parse_forbid_rule_items(items: list[str]) -> list[dict[str, Any]]:
     Each line looks like:  ``rule_id: forbid_when key1 val1, key2 val2``
     Keys in the ``forbid_when`` block map directly to ForbidRulesBackend
     predicate keys (tool_name, target_matches, arg_contains, principal,
-    action_class, tool_name_in).
+    action_class, tool_name_in, secret_like_content).
     """
     rules: list[dict[str, Any]] = []
     for item in items:
@@ -415,6 +415,7 @@ def _parse_forbid_rule_items(items: list[str]) -> list[dict[str, Any]]:
                 "tool_name",
                 "tool_name_in",
                 "arg_contains",
+                "secret_like_content",
                 "target_matches",
                 "principal",
                 "action_class",

@@ -81,15 +81,21 @@ def test_local_calls(session, tool, args):
 
 def test_scope_projection_keeps_other_targets(session):
     root, allowed = session
+    assert allowed("Write", {"file_path": "missing/../note", "content": URL})
+    assert allowed("Glob", {"path": root, "pattern": "missing/../note"})
     for name in [
+        "missing/../escape/note",
+        "missing/../loop",
+        "missing/../../outside/note",
         "escape/../note",
         "alias",
         "loop/../note",
-        "missing/../note",
         "~/note",
     ]:
         assert not allowed("Write", {"file_path": name, "content": URL})
         assert not allowed("Glob", {"path": root, "pattern": name})
+    assert allowed("Bash", {"command": "cat missing/../note"})
+    assert not allowed("Bash", {"command": "cat missing/../escape/note"})
     for pattern in ["../*", "/outside/*", "escape/*", "**/../*", "{sub,../outside}/*"]:
         assert not allowed("Glob", {"path": root, "pattern": pattern})
     for cmd in [
@@ -182,6 +188,23 @@ def test_middle_wildcards_and_directory_links(session, tmp_path):
     (src / "external").symlink_to(tmp_path / "outside")
     assert not allowed("Glob", {"pattern": "src/*/note"})
     assert not allowed("Grep", {"pattern": "x", "glob": "src/*/note"})
+
+
+def test_missing_step_resumes_strict_resolution(session, monkeypatch):
+    root, allowed = session
+    (Path(root) / "broken").symlink_to("absent")
+    (Path(root) / "plain").touch()
+    original = Path.lstat
+
+    def checked(path):
+        if path.name == "unreadable":
+            raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", checked)
+    for suffix in ("broken", "plain/child", "loop", "unreadable/child"):
+        assert not allowed("Write", {"file_path": f"absent/../{suffix}"})
+    assert allowed("Write", {"file_path": "absent/deep/../../sub/new"})
 
 
 def test_incomplete_projection_preserves_original_scan(session, monkeypatch):

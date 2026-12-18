@@ -11,7 +11,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 # Only scalar strings in these positions are literal payloads. Never filter by
 # key recursively, or infer a tool schema from caller-supplied telemetry.
@@ -104,20 +104,42 @@ def _literal(value: str) -> None:
 
 
 def _resolve(path: Path) -> Path:
-    """Allow a missing output suffix, never an unresolved parent or link."""
-    missing = []
-    while True:
-        try:
-            resolved = path.resolve(strict=True)
-            info = path.stat()
-            if missing and not stat.S_ISDIR(info.st_mode):
-                raise ValueError
-            return resolved.joinpath(*reversed(missing))
-        except FileNotFoundError:
-            if path.name in ("", "..") or path.is_symlink():
-                raise ValueError
-            missing.append(path.name)
-            path = path.parent
+    """Resolve existing prefixes strictly, resuming after missing/.. pairs."""
+    try:
+        resolved = path.resolve(strict=True)
+        path.stat()
+        return resolved
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError) as exc:
+        raise OutsideScope from exc
+
+    current = Path(path.anchor)
+    missing = 0
+    try:
+        for index, part in enumerate(path.parts[1:], 1):
+            if part == "..":
+                current = current.parent
+                missing = max(0, missing - 1)
+                continue
+            current /= part
+            if missing:
+                missing += 1
+                continue
+            try:
+                info = current.lstat()
+            except FileNotFoundError:
+                missing = 1
+                continue
+            # A dangling link exists. Its target must resolve strictly too.
+            if stat.S_ISLNK(info.st_mode):
+                current = current.resolve(strict=True)
+                info = current.stat()
+            if index < len(path.parts) - 1 and not stat.S_ISDIR(info.st_mode):
+                raise OutsideScope
+    except (OSError, RuntimeError) as exc:
+        raise OutsideScope from exc
+    return current
 
 
 def _local(value: str, cwd: str | None, scope: list[str]) -> Path:
@@ -300,8 +322,41 @@ def simple_shell_output(command: str) -> bool:
     )
 
 
+def _missing_parent_paths(
+    command: str, cwd: str | None, scope: list[str]
+) -> list[Path] | None:
+    """Project plain operands only when each parent step cancels a missing name."""
+    if not cwd or not os.path.isabs(cwd) or ".." not in command:
+        return None
+    if not re.fullmatch(r"(?:cat|head|touch|cp|mv|ln|install)(?: +[\w./-]+)+", command):
+        return None
+    paths = []
+    collapsed = False
+    tool, *words = command.split()
+    if words[0] in {"cp": {"-r", "-R"}, "install": {"-m"}, "ln": {"-s"}}.get(tool, ()):
+        words.pop(0)
+    for word in words:
+        if word.startswith("-"):
+            return None
+        paths.append(_local(word, cwd, scope))
+        path = Path(cwd) / word
+        prefix = Path(path.anchor)
+        for part in path.parts[1:]:
+            if part == "..":
+                try:
+                    prefix.lstat()
+                except FileNotFoundError:
+                    collapsed = True
+                else:
+                    return None
+                prefix = prefix.parent
+            else:
+                prefix /= part
+    return paths if collapsed else None
+
+
 def _shell(command: str, cwd: str | None, scope: list[str]) -> list[Path] | None:
-    """Recognize only literal output or a single, unambiguous read."""
+    """Project only simple output, reads or checked literal parent steps."""
     from .proxy import _RESOURCE_TOKEN_MAX_LEN
 
     if len(command) > _RESOURCE_TOKEN_MAX_LEN or not command.isprintable():
@@ -309,6 +364,8 @@ def _shell(command: str, cwd: str | None, scope: list[str]) -> list[Path] | None
     command = command.rstrip(" ")
     if simple_shell_output(command):
         return []
+    if paths := _missing_parent_paths(command, cwd, scope):
+        return paths
     match = re.fullmatch(r"(?:cd ([\w./-]+) && )?(?:cat|head) ([\w./-]+)", command)
     if not match:
         return None
@@ -332,6 +389,81 @@ def _shell(command: str, cwd: str | None, scope: list[str]) -> list[Path] | None
     return paths
 
 
+_REMOTE_URL = re.compile(r"(?:https?|ftps?|wss?|ssh|git|s3)://", re.IGNORECASE)
+
+
+def _mcp_words(text: str) -> Iterator[str]:
+    """Keep standalone filenames intact. Extract visible references in prose."""
+    if not any(c.isspace() for c in text) and not (
+        "://" in text and not _REMOTE_URL.match(text)
+    ):
+        yield text
+        return
+    for match in re.finditer(r"""[^\s`'"<>()]+""", text):
+        word = match[0].rstrip(",;:!")
+        if word.startswith("...") and not word.strip("."):
+            continue
+        if word not in (".", ".."):
+            word = word.removesuffix(".")
+        if "/" in word or word.startswith((".", "~")) or "=" in word:
+            yield word
+
+
+def _mcp_references(word: str, cwd: Path) -> Iterator[str]:
+    # A URL query is part of the URL, not another local argument.
+    if _REMOTE_URL.match(word):
+        yield word
+        return
+    prefix, _, option = word.partition("=")
+    if "/" not in prefix and _REMOTE_URL.match(option):
+        yield option
+        return
+    for value in (word, option):
+        name = value.strip(_JS_TRIM)
+        if not name:
+            continue
+        if "/" in name or name.startswith((".", "~")):
+            yield value
+            continue
+        # lstat also catches dangling links.
+        if len(os.fsencode(name)) > 255 or "\x00" in name:
+            continue
+        try:
+            (cwd / name).lstat()
+        except FileNotFoundError:
+            continue
+        yield value
+
+
+def mcp_resources(args: Mapping[str, Any], cwd: Path) -> Iterator[str]:
+    """Project visible resource names from both sides of nested mappings."""
+    pending = [args]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Mapping):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str):
+            for word in _mcp_words(item):
+                yield from _mcp_references(word, cwd)
+
+
+def listed_mcp(claims: Mapping[str, Any], name: str) -> str | None:
+    allowed = claims.get("allowed_tools")
+    if (
+        "hook_protect" not in claims
+        or not isinstance(allowed, list)
+        or name not in allowed
+    ):
+        return None
+    if name.count("__") != 2:
+        return None
+    match = re.fullmatch(r"mcp__[a-zA-Z0-9_.-]+__([a-zA-Z0-9_.-]+)", name)
+    return match[1] if match else None
+
+
 @dataclass(frozen=True)
 class HookScope:
     """Passed out of band by the adapter. A proxy request cannot opt in."""
@@ -348,6 +480,7 @@ class HookScope:
         scope: list[str],
         *,
         protected: bool = False,
+        listed: bool = False,
     ) -> dict[str, Any]:
         if scope == ["**"]:
             return arguments
@@ -356,6 +489,20 @@ class HookScope:
         if self.host_cwd is not None:
             cwd = self.host_cwd if isinstance(self.host_cwd, str) else None
         cwd = cwd if isinstance(cwd, str) else None
+        if listed:
+            # Exact grants trust the server, but visible local resources must
+            # independently satisfy the native scope and Protect.
+            if not cwd or not os.path.isabs(cwd):
+                raise OutsideScope
+            try:
+                paths = [
+                    str(_local(path_input(value, self.adapter), cwd, scope))
+                    for value in mcp_resources(self.raw, Path(cwd))
+                    if not _REMOTE_URL.match(value.strip())
+                ]
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise OutsideScope from exc
+            return {"paths": paths}
         if self.adapter in ("gemini", "codex"):
             for field in ("path", "file_path"):
                 raw = self.raw.get(field)

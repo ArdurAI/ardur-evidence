@@ -309,17 +309,11 @@ def test_personal_firewall_profile_embeds_canonical_policy_and_store_key(
     ]
     assert parsed.forbidden_tools == ["Bash", "WebFetch", "WebSearch"]
     assert parsed.max_tool_calls == 40
-    assert parsed.forbid_rules[0]["forbid_when"]["arg_contains"] == [
-        "api_key=",
-        "api-key=",
-        "access_token=",
-        "authorization: bearer",
-        "password=",
-        "BEGIN PRIVATE KEY",
-        "AKIA",
-        "ghp_",
-        "github_pat_",
-        "xoxb-",
+    assert parsed.forbid_rules == [
+        {
+            "id": "personal_secret_like_content",
+            "forbid_when": {"secret_like_content": "true"},
+        }
     ]
 
     home = tmp_path / "home"
@@ -332,8 +326,31 @@ def test_personal_firewall_profile_embeds_canonical_policy_and_store_key(
         load_public_key(keys),
     )
 
+    from vibap.backends.forbid_rules import _rule_matches
+
     policies = claims["additional_policies"]
     assert policies[0]["backend"] == "forbid_rules"
+    content_rule = policies[0]["data_inline"][0]
+    for field, value, expected in (
+        ("content", "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder", True),
+        ("new_source", "-----BEGIN ENCRYPTED PRIVATE KEY-----", True),
+        ("new_string", "-----BEGIN RSA PRIVATE KEY-----", True),
+        ("old_string", "sk-" + "example" * 4, False),
+        ("content", "custom_key=" + "0123456789abcdef" * 2, True),
+        ("content", "custom_key=" + "a" * 32, False),
+        ("content", "See https://example.org/docs or ../README", False),
+        ("content", "-----BEGIN PUBLIC KEY-----", False),
+    ):
+        matched, reason = _rule_matches(
+            content_rule,
+            tool_name="Write",
+            arguments={field: value},
+            principal="local",
+            target="note",
+            context={},
+        )
+        assert matched is expected
+        assert value not in reason
     assert len(policies[0]["policy_sha256"]) == 64
     assert (
         FileBackedPolicyStore(home).get_policies(mission_id=claims["mission_id"])

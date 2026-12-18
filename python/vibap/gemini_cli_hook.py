@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from ._diagnostics import warn
 from .claude_code_hook import HOOK_INPUT_MAX_CHARS, MissionLoadError, load_active_passport
 from .denial import DenialReason
+from .hook_protect import evaluate_host_policy, map_listed_mcp
 from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
@@ -751,39 +752,6 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(
-    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None = None
-) -> tuple[str, list[Any]]:
-    from .policy_backend import compose_decisions, get_backend, timed_evaluate
-
-    backend = get_backend("native")
-    decision = timed_evaluate(
-        backend,
-        tool_name=event.tool_name,
-        arguments=event.arguments,
-        principal=event.actor,
-        target=event.target,
-        context={
-            "hook_scope": hook_scope,
-            "passport": dict(claims),
-            "session": {},
-            "policy_metadata": {
-                "action_class": event.action_class,
-                "resource_family": event.resource_family,
-                "side_effect_class": event.side_effect_class,
-            },
-        },
-        policy_spec={},
-    )
-    decisions = [decision]
-    if "hook_protect" in claims:
-        from .hook_protect import protect_decision
-
-        decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
-    final, _denier = compose_decisions(decisions)
-    return final, decisions
-
-
 def _policy_decision_dicts(decisions: Iterable[Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for item in decisions:
@@ -913,6 +881,8 @@ def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) 
     arguments, mapping_confidence = _map_tool_call(
         tool_name, tool_args, protect="hook_protect" in claims
     )
+    if mapping_confidence == "unknown" and map_listed_mcp(claims, hook_input, arguments):
+        mapping_confidence = "listed_invocation"
     trace_id = _trace_id_from_input(hook_input, claims)
     event = _build_policy_event(
         claims=claims,
@@ -966,7 +936,7 @@ def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) 
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_gemini_tool_schema"],
         }
 
-    final, decisions = _evaluate_native_policy(
+    final, decisions = evaluate_host_policy(
         event,
         claims,
         HookScope("gemini", tool_args, hook_input.get("cwd"))

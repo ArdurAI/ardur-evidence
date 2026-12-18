@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "f8c5d475693ab889d9b4462e2711fc5d636297678cf7917b4fee473a2c6ddb9c"
+source_sha256: "a176a4a0943a0be3ed70085572ba673a5942a77eec2c33a93be30565cb997a39"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -212,8 +212,11 @@ Claim boundary — per-platform numbers:
 ## Built-In Options
 
 - `ardur profile init --template personal-firewall`: workspace-scoped reads
-  and edits, common secret-like argument blocks, no shell/network tools, and a
-  signed 40-action session cap.
+  and edits, no shell or network tools, and a signed 40-action session cap.
+  Its defense-in-depth rule checks new text for private-key headers, token
+  shapes and secret-like assignments. It skips old edit text. Examples may
+  trigger it and real credentials can pass. Replace the old template forbid
+  rules and rerun setup to update an existing profile.
 - `ardur profile init --template read-only`: safest first run. Allows reading
   and searching only.
 - `ardur profile init --template safe-coding`: allows local file edits inside
@@ -224,7 +227,7 @@ Claim boundary — per-platform numbers:
   for technical users.
 - `ardur protect claude-code --scope . --mode personal-firewall`: the same
   native capability defaults without a Markdown profile; use the profile when
-  you also want its secret-like argument rules.
+  you also want its secret-like content rule.
 
 The action cap is enforced in governed tool calls. Ardur does not infer a
 dollar cost when Claude Code supplies no trusted signed billing telemetry.

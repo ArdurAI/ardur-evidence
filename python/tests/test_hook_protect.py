@@ -78,7 +78,9 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setenv("ARDUR_GEMINI_HOOK_DIR", str(tmp_path / "other"))
     monkeypatch.setenv("ARDUR_CODEX_APP_SERVER_DIR", str(tmp_path / "events"))
 
-    def activate(lines=load_ardur_profile(source).protect, limit=500, tools=None):
+    def activate(
+        lines=load_ardur_profile(source).protect, limit=500, tools=None, policies=None
+    ):
         mission = MissionPassport(
             agent_id="local",
             mission="work here",
@@ -88,6 +90,8 @@ def project(tmp_path, monkeypatch):
             max_tool_calls=limit,
         )
         extra = {} if lines is None else {"hook_protect": lines}
+        if policies is not None:
+            extra["additional_policies"] = policies
         monkeypatch.setenv(
             "ARDUR_MISSION_PASSPORT",
             issue_passport(mission, private, extra_claims=extra),
@@ -149,6 +153,8 @@ pytest tests/
 python -m pytest -q
 python3 -m pytest
 npm test
+yarn run test
+pnpm run lint
 npm test -- --watch=false
 pnpm test
 yarn test
@@ -259,8 +265,6 @@ make
 make test
 make build
 npm run build
-yarn run test
-pnpm run lint
 ./script
 ./scripts/build.sh
 python -c pass
@@ -1365,10 +1369,10 @@ def test_standalone_cd(project, monkeypatch):
 def test_prompt_for_file_command(project):
     _, call, activate, _ = project
     for mode in ({}, {"permission_mode": "acceptEdits"}):
-        assert call("Bash", {"command": "cp src/app.py copy.py"}, **mode)[0] == "ask"
+        assert call("Bash", {"command": "cp src/app.py copy.py"}, **mode)[0] == "allow"
         assert call("Bash", {"command": "cp src/app.py .env"}, **mode)[0] == "deny"
     activate([*CHANGE_ONLY, "If unsure: block"])
-    assert call("Bash", {"command": "cp src/app.py copy.py"})[0] == "deny"
+    assert call("Bash", {"command": "cp --backup src/app.py copy.py"})[0] == "deny"
 
 
 REMOTE_COMMANDS = [
@@ -2048,3 +2052,483 @@ def test_git_global_options(project, command, expected):
     _, call, activate, _ = project
     activate(["Never publish", "Never delete files"])
     assert call("Bash", {"command": command})[0] == expected
+
+
+def _everyday_inputs():
+    # Exercise five simultaneous rules on ordinary work and explicit controls.
+    for folder in ("src", "docs", "lib", "tests", "web", "assets"):
+        for command in (
+            "cp {0}/a {0}/b",
+            "cp -r {0} out/",
+            "install -m 644 {0}/a out/{0}",
+            "ln -s {0}/a {0}-link",
+            "mv {0}/a {0}/b",
+        ):
+            yield "copy", command.format(folder)
+        for predicate in (
+            "-name '*.tmp' -print",
+            "-type f",
+            "-maxdepth 2 -type d",
+            "-size +4k",
+            "-newer README",
+            "-iname '*.md' -print0",
+        ):
+            yield "find", f"find {folder} {predicate}"
+        for reader in (
+            "sed -n '1,3p'",
+            "sed 's/a/b/'",
+            "sed -n '/todo/p'",
+            "awk '{print $1}'",
+            "awk '{print $1, $3}'",
+            "awk '{print}'",
+        ):
+            yield "filter", f"{reader} {folder}/a"
+        for formatter, pattern in (
+            ("prettier --write", "**/*.ts"),
+            ("prettier --check", "*.js"),
+            ("black", "*.py"),
+            ("ruff format", "**/*.py"),
+            ("eslint --fix", "**/*.js"),
+        ):
+            yield "glob", f'{formatter} "{folder}/{pattern}"'
+        for command in ("cat", "touch", "cp README", "head"):
+            yield "missing", f"{command} {folder}/absent/../note"
+    for manager in ("npm", "yarn", "pnpm"):
+        for script in ("test", "lint", "typecheck"):
+            for suffix in ("", " -- src"):
+                yield "script", f"{manager} run {script}{suffix}"
+            if manager != "npm":
+                yield "script", f"{manager} {script}"
+    yield "filter", """awk 'BEGIN{print "x"}'"""
+    for group, command in (
+        ("copy", "cp README release/file"),
+        ("find", "find . -type f"),
+        ("find", "find src -delete"),
+        ("filter", "sed -n '1p' private/key"),
+        ("script", "npm run deploy"),
+        ("script", "npm publish"),
+        ("script", "npm run test -- https://example.invalid"),
+        ("glob", 'prettier --write "release/*.ts"'),
+        ("missing", "cat absent/../private/key"),
+    ):
+        yield group, command
+
+
+def _everyday_calls(shell):
+    for group, command in _everyday_inputs():
+        yield group, shell, {"command": command}
+    for verb in ("read", "write"):
+        for folder in (
+            "src",
+            "docs",
+            "lib",
+            "tests",
+            "web",
+            "assets",
+            "private",
+            "release",
+        ):
+            yield "mcp", f"mcp__files__{verb}", {"items": [{"path": f"{folder}/a"}]}
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_everyday_protect(project, handler, shell):
+    _, call, activate, _ = project
+    lines = [
+        "Never read: private/",
+        "Never change: release/",
+        "Never delete files",
+        "Never send data out",
+        "Never publish",
+    ]
+    activate(lines, tools=[shell, "mcp__files__read", "mcp__files__write"])
+    for group, name, args in _everyday_calls(shell):
+        status, reason = call(name, args, handler)
+        command = args.get("command", "")
+        if group == "mcp":
+            folder = args["items"][0]["path"].split("/")[0]
+            blocked = folder == "private" or (
+                folder == "release" and name.endswith("write")
+            )
+        else:
+            blocked = any(
+                word in command
+                for word in ("private/", "release/", "-delete", "publish", "https:")
+            )
+        if command.startswith(("mv ", "find . ", "npm run deploy")):
+            assert status == "ask" or (status == "deny" and "ask unavailable" in reason)
+        else:
+            assert status == ("deny" if blocked else "allow"), (args, status, reason)
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_visible_targets_and_uncertainty(project, handler, shell):
+    root, call, activate, _ = project
+    (root / "src/link").symlink_to("../release")
+    (root / "src/hidden").symlink_to("../private")
+    (root / "broken").symlink_to("absent")
+    (root / "loop").symlink_to("loop")
+    activate(["Never change: release/", "Never read: private/"])
+    for command in (
+        "mv a b",
+        "cp -r docs out/",
+        "ln -s target link",
+        "install -m 644 a b",
+        "sed 's/hello/world/g' README",
+        "find docs lib -newer stamp -type f",
+        'prettier --write "docs/file?.ts"',
+        'prettier --write "docs/file[0-9].ts"',
+        "cp -r docs absent/../out",
+    ):
+        _expect_command(call, handler, shell, command, "allow")
+    for command in (
+        "mv release/file b",
+        "mv a release/file",
+        "ln -s ../private/key src/new",
+        "install -m 644 a release/file",
+        "cp a missing/../release/file",
+        "find docs -newer private/key",
+        "find docs private -print",
+        "sed 's/a/b/' README private/key",
+        "awk '{print $1}' private/key",
+        "npm run lint -- release/file",
+        "head missing/../loop",
+        "touch missing/../broken",
+        "touch missing/../src/link/file",
+    ):
+        _expect_command(call, handler, shell, command, "deny")
+    for command in (
+        "find src -print",
+        "find docs -name *.tmp",
+        "find docs -exec helper x +",
+        "find docs -execdir helper x +",
+        "find docs -ok helper x +",
+        "find docs -fprint report",
+        "find docs -fls report",
+        "find docs -delete",
+        "sed -i 's/a/b/' file",
+        "sed -n 'w copy' file",
+        "sed 's/a/b/e' file",
+        """awk '{system("echo")}' file""",
+        """awk '{print | "helper"}' file""",
+        """awk '{"helper" | getline}' file""",
+        """awk '{close("file")}' file""",
+        'prettier --write "src/**/*.ts"',
+        'prettier --write "**/*.ts"',
+        "cp -r src out/",
+        "cp --backup a b",
+    ):
+        status, _ = call(shell, {"command": command}, handler)
+        assert status in {"deny", "ask"}, command
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_exact_mcp_grants(project, handler, shell):
+    root, call, activate, _ = project
+    (root / "alias").symlink_to("private")
+    read = "mcp__files__read_file"
+    write = "mcp__files__update"
+    lines = ["Never read: private/", "Never change: .env"]
+    activate(lines, tools=[read, write])
+    for tool in (read, write):
+        for path in (
+            "private/f",
+            "alias/f",
+            "unknown/../private/f",
+            "--file=private/f",
+        ):
+            args = {"first": "safe", "batch": ["ok", {"other": path}]}
+            assert call(tool, args, handler)[0] == "deny"
+    assert call(read, {"file": ".env"}, handler)[0] == "allow"
+    assert call(write, {"file": ".env"}, handler)[0] == "deny"
+    activate(lines, tools=["*"])
+    assert call(read, {"file": "a"}, handler)[0] in {"ask", "deny", "unknown"}
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_forwarded_writes(project, handler, shell):
+    _, call, activate, _ = project
+    activate(["Never change: release/"])
+    for command in (
+        "npm run lint --",
+        "yarn lint",
+        "pnpm lint",
+        "npm test --",
+        "pnpm run typecheck",
+    ):
+        for flag in ("--fix", "--fix-only", "--write", "-w", "--fix-dry-run=false"):
+            _expect_command(call, handler, shell, f"{command} {flag}", "ask")
+            _expect_command(
+                call, handler, shell, f"{command} {flag} release/app.py", "deny"
+            )
+        _expect_command(call, handler, shell, f"{command} --fix-dry-run", "allow")
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_mcp_resources_and_verbs(project, handler, shell):
+    _, call, activate, _ = project
+    reads = ["read", "get_file", "list_directory", "search_files", "fetch_local_data"]
+    others = [
+        "read_write_file",
+        "readFileWrite",
+        "get_and_delete",
+        "fetch_remote",
+        "update",
+    ]
+    tools = ["mcp__local__" + verb for verb in reads + others]
+    lines = ["Never change: release/", "Never read: private/"]
+    activate(lines, tools=tools)
+    for tool in tools:
+        assert call(tool, {"files": {"private/a": "value"}}, handler)[0] == "deny"
+        assert call(tool, {"files": {"private": "value"}}, handler)[0] == "deny"
+        assert call(tool, {"files": {"../outside": "value"}}, handler)[0] == "deny"
+        expected = "allow" if tool.removeprefix("mcp__local__") in reads else "deny"
+        assert call(tool, {"files": {"release/app.py": "text"}}, handler)[0] == expected
+    for text in (
+        "hello " * 2000,
+        "two\nlines",
+        r"example\text",
+        "  hello  ",
+        "https://example.org/doc",
+    ):
+        assert call(tools[-1], {"path": text}, handler)[0] == "allow"
+    activate([*lines, "Never send data out"], tools=tools)
+    assert call(tools[0], {"links": ["https://example.org"]}, handler)[0] == "deny"
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_listed_issue_text(project, handler, shell):
+    _, call, activate, _ = project
+    tool = "mcp__issues__update"
+    lines = ["Never read: private/", "Never change: release/", "Never change: .env"]
+    activate(lines, tools=[tool])
+    for args in (
+        {"body": "Steps:\n1. open src/app.py"},
+        {"text": "See https://example.com"},
+        {"body": "See [details](https://example.com/a?q=../other)"},
+        {"body": "An ordinary sentence with no resources."},
+    ):
+        assert call(tool, args, handler)[0] == "allow"
+    for body in (
+        "Steps:\n1. open private/key",
+        "Adjust `release/app.py` please",
+        "See https://example.com and update .env.",
+        "Check ../outside/file",
+    ):
+        assert call(tool, {"body": body}, handler)[0] == "deny"
+    activate([*lines, "Never send data out"], tools=[tool])
+    for body in ("See https://example.com", "Steps:\nopen <https://example.com/a>"):
+        assert call(tool, {"body": body}, handler)[0] == "deny"
+
+
+def _additional_policy(backend, tool):
+    import hashlib
+
+    from vibap.backends.forbid_rules import _canonical_source
+
+    if backend == "native":
+        return []
+    if backend == "cedar":
+        source = f'forbid(principal, action == Action::"{tool}", resource);'
+        spec = {"policy_inline": source}
+    else:
+        rules = [{"id": "blocked", "forbid_when": {"tool_name": tool}}]
+        source = _canonical_source(rules)
+        spec = {"data_inline": rules}
+    return [
+        {
+            "backend": backend,
+            "policy_sha256": hashlib.sha256(source.encode()).hexdigest(),
+            **spec,
+        }
+    ]
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+@pytest.mark.parametrize("backend", ["native", "forbid_rules", "cedar"])
+@pytest.mark.parametrize("protected", [False, True])
+def test_host_composition(project, handler, shell, backend, protected):
+    _, call, activate, _ = project
+    lines = ["Never delete files"] if protected else None
+    args = {"command": "pwd"}
+    # Native scope and Protect keep their veto even when other rules abstain.
+    policies = _additional_policy(backend, "other")
+    activate(lines, tools=[shell], policies=policies)
+    assert call(shell, args, handler)[0] == "allow"
+    if protected:
+        assert call(shell, {"command": "rm file"}, handler)[0] == "deny"
+    activate(lines, tools=["other"], policies=policies)
+    assert call(shell, args, handler)[0] == "deny"
+    if backend != "native":
+        activate(lines, tools=[shell], policies=_additional_policy(backend, shell))
+        assert call(shell, args, handler)[0] == "deny"
+        invalid = [dict(policies[0], policy_sha256="0" * 64)]
+        activate(lines, tools=[shell], policies=invalid)
+        assert call(shell, args, handler)[0] == "deny"
+        if protected:
+            tool = "mcp__issues__update"
+            activate(lines, tools=[tool], policies=policies)
+            assert call(tool, {"body": "hello"}, handler)[0] == "allow"
+            activate(lines, tools=[tool], policies=_additional_policy(backend, tool))
+            assert call(tool, {"body": "hello"}, handler)[0] == "deny"
+
+
+@pytest.fixture
+def content_policy(tmp_path):
+    import hashlib
+
+    from vibap.ardur_profile import write_profile_template
+    from vibap.backends.forbid_rules import _canonical_source
+
+    profile = write_profile_template(
+        tmp_path / "personal.md", template="personal-firewall"
+    )
+    rules = load_ardur_profile(profile).forbid_rules
+    return [
+        {
+            "backend": "forbid_rules",
+            "data_inline": rules,
+            "policy_sha256": hashlib.sha256(
+                _canonical_source(rules).encode()
+            ).hexdigest(),
+        }
+    ]
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_secret_payloads(project, content_policy, handler, shell):
+    _, call, activate, _ = project
+    tool = "mcp__local__write"
+    activate(["Never publish"], tools=[tool, shell], policies=content_policy)
+    header = "-----BEGIN PGP PRIVATE KEY BLOCK-----"
+    secret = "0123456789abcdef" * 2
+    for payload in (
+        header,
+        {"client_secret": secret},
+        {"d": "private", "kty": "RSA"},
+        {"target": header},
+    ):
+        assert call(tool, {"batch": [{"message": payload}]}, handler)[0] == "deny"
+    assert call(tool, {"batch": [{"message": "hello"}]}, handler)[0] == "allow"
+    assert call(shell, {"command": f"echo '{header}'"}, handler)[0] == "deny"
+    assert (
+        call(shell, {"command": f"echo 'custom_key={secret}'"}, handler)[0] == "allow"
+    )
+
+
+def test_secret_patch_and_edits(project, content_policy):
+    _, call, activate, _ = project
+    activate(["Never publish"], policies=content_policy)
+    header = "-----BEGIN OPENSSH PRIVATE KEY-----"
+    for field in ("input", "patch", "command"):
+        for sign, expected in (("+", "deny"), ("-", "allow"), (" ", "allow")):
+            patch = f"*** Begin Patch\n*** Update File: note\n@@\n{sign}{header}\n+safe\n*** End Patch"
+            assert call("apply_patch", {field: patch}, handle_host_event)[0] == expected
+    for old, new, expected in ((header, "safe", "allow"), ("safe", header, "deny")):
+        edit = {"old_string": old, "new_string": new}
+        assert call("Edit", {"file_path": "note", **edit})[0] == expected
+        assert call("MultiEdit", {"file_path": "note", "edits": [edit]})[0] == expected
+
+
+def _everyday_lines():
+    import base64
+    import hashlib
+    import uuid
+
+    for i in range(12):
+        digest = hashlib.sha256(f"artifact-{i}".encode()).digest()
+        encoded = base64.b64encode(digest).decode()
+        yield f'href="/docs/getting-started/install/{i}"'
+        yield f'path = "src/components/Button{i}/index.tsx"'
+        yield f'private_key_path: "src/components/Button{i}/index.tsx"'
+        yield f'url = "https://docs.example.org/v{i}/guide"'
+        yield f"from myproject.settings.production{i} import LOGGING"
+        yield f'import Button from "./components/Button{i}/index.tsx"'
+        yield f'checksum = "{digest.hex()}"'
+        yield f'revision = "{digest.hex()[:40]}"'
+        yield f'token_id = "{uuid.UUID(bytes=digest[:16])}"'
+        yield f'src="data:image/png;base64,{encoded}"'
+        yield f".button-{i} {{ background: url('/images/icons/main.svg'); }}"
+        yield f'DJANGO_SETTINGS_MODULE = "myproject.settings.production{i}"'
+        yield f'auth_host: "login-{i}.production.example.org"'
+        yield f"callback=handle_incoming_message_event_{i}"
+        yield f'integrity="sha384-{encoded}"'
+        yield f'public_key="sha256-{encoded}"'
+        yield f'private_key_digest="sha256:{digest.hex()}"'
+        yield f"npm_package_version=1.2.{i}"
+        yield f"npm_config_registry=https://registry.example.org/{i}"
+        yield f"region=asia-southeast{i}"
+
+
+def _secret_lines():
+    value = "0123456789abcdef" * 2
+    for kind in ("RSA", "OPENSSH", "ENCRYPTED", "EC", "PGP"):
+        suffix = " BLOCK" if kind == "PGP" else ""
+        yield f"-----BEGIN {kind} PRIVATE KEY{suffix}-----"
+    yield "PuTTY-User-Key-File-3: ssh-ed25519"
+    yield '{"d": "example", "kty": "RSA"}'
+    yield "Authorization: Bearer example"
+    yield 'api_key="example"'
+    yield "password = 'short'"
+    yield 'password = "a!b"'
+    yield 'access_token = "token"'
+    yield 'token = "eyJhbGciOi....eyJzdWIi....SflKx..."'
+    yield 'token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SflKxwRJSMeKKF2QT4"'
+    yield "session_token: aBcD904PQz.xyZ_8fU2Y5.nM_k95an"
+    yield 'auth = "eyJhbGciOiJIUzI1NiJ9.payload.signature"'
+    yield "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/..."
+    yield "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    yield 'client_secret: "aB1cD2eF3gH4/iJ5kL6mN7oP8+"'
+    yield 'secret = "abcde/fghijklmnopqrstuvwxyz="'
+    for prefix in (
+        "AKIA",
+        "ASIA",
+        "ghp_",
+        "npm_",
+        "xoxb-",
+        "sk-",
+        "sk_live_",
+        "rk_live_",
+    ):
+        yield prefix + ("A" * (16 if prefix in {"AKIA", "ASIA"} else 36))
+    for name in (
+        "app_key",
+        "token",
+        "client_secret",
+        "password",
+        "credential",
+        "auth",
+        "private",
+        "bearer",
+    ):
+        yield f'{name} = "{value}"'
+        yield f"{name}: {value}"
+        yield f'{{"{name}": "{value}"}}'
+
+
+def test_personal_content_corpora(project, content_policy):
+    _, call, activate, _ = project
+    activate(None, tools=["Write"], policies=content_policy)
+    ordinary = list(_everyday_lines())
+    secrets = list(_secret_lines())
+    assert len(set(ordinary)) == 240
+    assert len(set(secrets)) == 52
+    ordinary.extend(
+        [
+            "password = None",
+            "password = getpass()",
+            "access_token = token",
+            "api_key=example",
+        ]
+    )
+    for expected, lines in (("allow", ordinary), ("deny", secrets)):
+        for index, line in enumerate(lines):
+            status, reason = call(
+                "Write",
+                {"file_path": "note", "content": line},
+                session_id=f"content-{expected}-{index}",
+            )
+            assert status == expected, (index, reason)
+            if expected == "deny":
+                assert "personal_secret_like_content" in reason
+                assert line not in reason
