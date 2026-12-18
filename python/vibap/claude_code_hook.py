@@ -38,6 +38,7 @@ from .hook_run_nonce import (
 )
 from .passport import (
     DEFAULT_HOME,
+    PassportKeyError,
     _ensure_default_home_dir,
     generate_keypair,
     load_private_key,
@@ -326,7 +327,12 @@ def load_active_passport_token(
     read-only behaviour should pre-create the keypair before invoking.
     """
     keys_path = resolve_keys_dir(keys_dir)
-    _, public_key = generate_keypair(keys_dir=keys_path)
+    try:
+        _, public_key = generate_keypair(keys_dir=keys_path)
+    except PassportKeyError as exc:
+        # Host-specific fail-safe responses may suppress the underlying error.
+        warn(str(exc))
+        raise
 
     sources = _candidate_passport_sources()
     if not sources:

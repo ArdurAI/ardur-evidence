@@ -43,6 +43,7 @@ from .passport import (
     MissionPassport,
     _ensure_default_home_dir,
     _is_under_default_home,
+    check_existing_keypair,
     generate_keypair,
     issue_passport,
 )
@@ -446,8 +447,7 @@ def home_parent_not_directory_failure_response() -> dict[str, Any]:
         "error_code": condition,
         "condition": condition,
         "message": (
-            "Ardur home path has a parent component that is an existing "
-            "non-directory."
+            "Ardur home path has a parent component that is an existing non-directory."
         ),
         "detail": (
             "A parent directory in the supplied --home path already exists as a "
@@ -1645,7 +1645,11 @@ class _HubRequestHandler(BaseHTTPRequestHandler):
                 extra={"path": "<request-path-redacted>"},
             )
             self._send_json(
-                {"ok": False, "error": "internal server error", "error_code": "internal_error"},
+                {
+                    "ok": False,
+                    "error": "internal server error",
+                    "error_code": "internal_error",
+                },
                 status=500,
             )
 
@@ -1870,6 +1874,7 @@ def serve_hub(
 ) -> None:
     paths = HubPaths.from_home(home)
     validate_personal_home_directory(paths)
+    check_existing_keypair(paths.keys_dir)
 
     tls_context = None
     cert_fingerprint = None
@@ -2066,7 +2071,12 @@ def hub_request(
         try:
             return json.loads(exc.read().decode("utf-8"))
         except Exception:
-            return {"ok": False, "error": "hub_error", "error_code": "hub_error", "status": exc.code}
+            return {
+                "ok": False,
+                "error": "hub_error",
+                "error_code": "hub_error",
+                "status": exc.code,
+            }
     except OSError:
         return {
             "ok": False,
@@ -2454,6 +2464,7 @@ def setup_personal(args: argparse.Namespace) -> dict[str, Any]:
     host = _validated_setup_host(getattr(args, "host", DEFAULT_HUB_HOST))
     if host is None:
         return setup_host_failure_response()
+    check_existing_keypair(paths.keys_dir)
     _ensure_personal_home_directory(paths)
     config = _ensure_hub_config(
         paths,
@@ -2584,6 +2595,7 @@ def _doctor_personal_next_steps(
 
 def doctor_personal(args: argparse.Namespace) -> dict[str, Any]:
     paths = HubPaths.from_home(args.home)
+    check_existing_keypair(paths.keys_dir)
     try:
         token = resolve_hub_token(
             home=args.home, explicit=getattr(args, "hub_token", None)

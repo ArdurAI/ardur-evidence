@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import base64
 import copy
+import errno
 import hashlib
 import json
 import os
 import posixpath
+import re
 import stat
-import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -19,10 +20,12 @@ from pathlib import Path
 from typing import Any, BinaryIO, ClassVar, Iterator, Mapping, Optional
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from ._diagnostics import warn
+from .key_fingerprint import public_key_fingerprint, public_key_spki
 from .spend_budget import normalize_spend_budget
 
 ALGORITHM = "ES256"
@@ -549,37 +552,113 @@ def resolve_keys_dir(keys_dir: str | Path | None = None) -> Path:
     return target
 
 
-def _write_private_bytes(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+class PassportKeyError(ValueError):
+    """A safe diagnostic for an unusable Mission Passport signing pair."""
+
+
+_KEY_TEMP = re.compile(r"\.ardur-passport-([1-9][0-9]{0,8})-[0-9a-f]{32}\.tmp")
+_LINK_UNSUPPORTED = {
+    errno.EPERM,
+    errno.ENOTSUP,
+    errno.EOPNOTSUPP,
+    errno.EXDEV,
+    errno.ENOSYS,
+}
+
+
+def _remove_stale_key_temps(directory: Path) -> None:
+    # Never guess at legacy, unmarked temp files or interrupt a live writer.
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            fd = -1
-            handle.write(data)
-    finally:
-        if fd != -1:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                match = _KEY_TEMP.fullmatch(entry.name)
+                if not match:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                        continue
+                    try:
+                        os.kill(int(match[1]), 0)
+                    except ProcessLookupError:
+                        _unlink_key_file(Path(entry.path), info)
+                except OSError:
+                    continue
+    except OSError:
+        # A read-only volume may permit key reads without directory listing.
+        return
+
+
+def _unlink_key_file(path: Path, created: os.stat_result) -> None:
+    try:
+        if os.path.samestat(created, path.lstat()):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _write_new_key(path: Path, data: bytes, mode: int) -> os.stat_result:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    created = None
+    try:
+        try:
+            created = os.fstat(fd)
+            with os.fdopen(fd, "wb", closefd=False) as handle:
+                os.fchmod(fd, mode)
+                handle.write(data)
+                handle.flush()
+                os.fsync(fd)
+        finally:
             os.close(fd)
-    actual_mode = path.stat().st_mode & 0o777
-    if actual_mode != 0o600:
-        warn(
-            f"WARNING: {path} permissions are {actual_mode:o}, expected 600; "
-            f"private key may be readable by other users on this filesystem"
-        )
-
-
-def _write_public_bytes(path: Path, data: bytes) -> None:
-    # Publish a complete inode. replace never opens the destination, even
-    # if a symlink appears there after the generation preflight.
-    fd, name = tempfile.mkstemp(dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fchmod(fd, 0o644)
-        os.replace(name, path)
     except BaseException:
-        Path(name).unlink(missing_ok=True)
+        if created is not None:
+            _unlink_key_file(path, created)
         raise
+    return created
+
+
+@lru_cache(maxsize=128)
+def _warn_directory_sync(directory: Path) -> None:
+    warn(
+        f"Warning: could not sync the key directory {str(directory)!r}. "
+        "New key files may be lost if the system crashes."
+    )
+
+
+def _publish_key(path: Path, data: bytes, mode: int, *, replace: bool = False) -> None:
+    # Publish a complete inode where possible. Only rotation can replace a file.
+    temp = path.parent / f".ardur-passport-{os.getpid()}-{uuid.uuid4().hex}.tmp"
+    created = _write_new_key(temp, data, mode)
+    try:
+        if replace:
+            if path.is_symlink():
+                raise PassportKeyError(f"Cannot replace a symlink at {path.name}")
+            os.replace(temp, path)
+        else:
+            try:
+                os.link(temp, path)
+            except OSError as exc:
+                if exc.errno not in _LINK_UNSUPPORTED:
+                    raise
+                # Readers racing this exclusive create can see incomplete
+                # bytes. They must fail closed, never replace the winner.
+                _write_new_key(path, data, mode)
+    finally:
+        _unlink_key_file(temp, created)
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    except OSError:
+        _warn_directory_sync(path.parent)
+    finally:
+        os.close(directory)
+    if mode == 0o600:
+        actual_mode = path.stat().st_mode & 0o777
+        if actual_mode != mode:
+            warn(
+                f"WARNING: {path} permissions are {actual_mode:o}, expected 600; "
+                f"private key may be readable by other users on this filesystem"
+            )
 
 
 @contextmanager
@@ -605,6 +684,8 @@ def _open_public_key(path: Path, *, signing: bool = False) -> Iterator[BinaryIO]
                     _warn_keys_dir(parent)
             except (OSError, RuntimeError):
                 pass
+        yield handle
+        # Only repair a key after the caller has validated it.
         if repair and info.st_uid == os.geteuid() and info.st_mode & 0o022:
             try:
                 os.fchmod(fd, stat.S_IMODE(info.st_mode) & ~0o022)
@@ -612,114 +693,200 @@ def _open_public_key(path: Path, *, signing: bool = False) -> Iterator[BinaryIO]
                 _warn_public_repair(path)
             else:
                 warn("Removed group/other write access from passport_public.pem.")
-        yield handle
 
 
 @lru_cache(maxsize=128)
 def _warn_public_repair(path: Path) -> None:
-    warn(f"Warning: could not check or repair {str(path)!r}. Check public key permissions.")
+    warn(
+        f"Warning: could not check or repair {str(path)!r}. Check public key permissions."
+    )
 
 
-def _repair_signing_public_key(target: Path) -> None:
+def _read_private(
+    path: Path, *, strict_mode: bool = False
+) -> ec.EllipticCurvePrivateKey:
+    linked = path.is_symlink()
+    flags = os.O_RDONLY | os.O_NONBLOCK
+    if not linked:
+        flags |= os.O_NOFOLLOW
     try:
-        with _open_public_key(target / "passport_public.pem", signing=True):
-            pass
-    except FileNotFoundError:
-        # Private-only signing has never required a public file.
-        pass
-    except (OSError, ValueError):
-        _warn_public_repair(target / "passport_public.pem")
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            mode = os.fstat(fd).st_mode
+            if not stat.S_ISREG(mode):
+                raise ValueError("Expected a regular file")
+            if (linked or strict_mode) and os.name == "posix" and mode & 0o077:
+                raise PermissionError(
+                    "passport_private.pem must use mode 0600 or stricter"
+                )
+            key = serialization.load_pem_private_key(handle.read(), password=None)
+    except FileNotFoundError as exc:
+        if linked:
+            raise PassportKeyError("passport_private.pem has a missing target") from exc
+        raise FileNotFoundError(
+            "passport_private.pem is missing from the Mission Passport key directory"
+        ) from exc
+    except PermissionError as exc:
+        if linked:
+            raise PassportKeyError(
+                "passport_private.pem must link to a readable file with mode 0600 or stricter"
+            ) from exc
+        if strict_mode:
+            raise
+        raise PassportKeyError("Check read access to passport_private.pem.") from exc
+    except NotADirectoryError as exc:
+        raise KeyDirectoryError() from exc
+    except (ValueError, TypeError, OSError, UnsupportedAlgorithm) as exc:
+        raise PassportKeyError(
+            "Cannot read passport_private.pem. Restore the trusted signing key."
+        ) from exc
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise PassportKeyError("passport_private.pem must contain an EC private key")
+    return key
+
+
+def _matching_public(
+    path: Path, private: ec.EllipticCurvePrivateKey, *, repair: bool = True
+) -> ec.EllipticCurvePublicKey:
+    try:
+        with _open_public_key(path, signing=repair) as handle:
+            public = serialization.load_pem_public_key(handle.read())
+            if public_key_spki(public) != public_key_spki(private.public_key()):
+                raise PassportKeyError(
+                    "passport_private.pem and passport_public.pem do not match. "
+                    "Restore the trusted pair or see ardur recover-public-key --help."
+                )
+            return public
+    except PassportKeyError:
+        raise
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm) as exc:
+        if repair:
+            _warn_public_repair(path)
+        raise PassportKeyError(
+            "Cannot check passport_public.pem against passport_private.pem. "
+            "Check permissions or restore the trusted pair."
+        ) from exc
+
+
+def check_existing_keypair(keys_dir: Path) -> None:
+    """Inspect a configured pair without creating files or repairing modes."""
+    private = keys_dir / "passport_private.pem"
+    public = keys_dir / "passport_public.pem"
+    if private.is_symlink() or private.exists():
+        key = _read_private(private)
+        if public.is_symlink() or public.exists():
+            _matching_public(public, key, repair=False)
+
+
+def _publish_public(
+    path: Path, public: ec.EllipticCurvePublicKey, *, replace: bool = False
+) -> None:
+    _publish_key(
+        path,
+        public.public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        ),
+        0o644,
+        replace=replace,
+    )
 
 
 def generate_keypair(
     force: bool = False,
     keys_dir: str | Path | None = None,
 ) -> tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey]:
-    target_dir = resolve_keys_dir(keys_dir)
-    priv_path = target_dir / "passport_private.pem"
-    pub_path = target_dir / "passport_public.pem"
-
+    """Initialize or reuse a pair. Only an explicit boolean may request rotation."""
+    if not isinstance(force, bool):
+        raise TypeError("force must be a boolean. Use keys_dir for the directory.")
+    target = resolve_keys_dir(keys_dir)
+    _remove_stale_key_temps(target)
+    private = target / "passport_private.pem"
+    public = target / "passport_public.pem"
+    # Creators publish private first. Observe public first so that a
+    # concurrent creator cannot look like a public-only directory.
     try:
-        public_info = pub_path.lstat()
+        public_info = public.lstat()
     except FileNotFoundError:
         public_info = None
-    if public_info and priv_path.exists() and not force:
-        priv_key = serialization.load_pem_private_key(
-            priv_path.read_bytes(), password=None
+    try:
+        private_info = private.lstat()
+    except FileNotFoundError:
+        private_info = None
+
+    if force and private_info and not stat.S_ISREG(private_info.st_mode):
+        raise PassportKeyError(
+            "passport_private.pem must be a regular file, not a symlink"
         )
-        with _open_public_key(pub_path, signing=True) as handle:
-            pub_key = serialization.load_pem_public_key(handle.read())
-        return priv_key, pub_key
+    if force and public_info and not stat.S_ISREG(public_info.st_mode):
+        raise PassportKeyError(
+            "passport_public.pem must be a regular file, not a symlink"
+        )
+    if public_info and not private_info:
+        raise PassportKeyError(
+            "passport_private.pem is missing. Keep passport_public.pem for "
+            "verification and restore the matching private key to sign."
+        )
 
-    if public_info and not stat.S_ISREG(public_info.st_mode):
-        raise ValueError("passport_public.pem must be a regular file, not a symlink")
-    priv_key = ec.generate_private_key(ec.SECP256R1())
-    pub_key = priv_key.public_key()
+    if private_info and not force:
+        key = _read_private(private)
+    else:
+        key = ec.generate_private_key(ec.SECP256R1())
+        try:
+            _publish_key(
+                private,
+                key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                ),
+                0o600,
+                replace=force,
+            )
+        except FileExistsError:
+            # Reuse only a readable, valid winning key.
+            key = _read_private(private)
 
-    _write_private_bytes(
-        priv_path,
-        priv_key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ),
-    )
-    _write_public_bytes(
-        pub_path,
-        pub_key.public_bytes(
-            serialization.Encoding.PEM,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
-        ),
-    )
-    return priv_key, pub_key
+    if public_info and not force:
+        return key, _matching_public(public, key)
+    derived = key.public_key()
+    try:
+        _publish_public(public, derived, replace=force)
+    except FileExistsError:
+        return key, _matching_public(public, key)
+    return key, derived
 
 
 def load_private_key(keys_dir: str | Path | None = None) -> ec.EllipticCurvePrivateKey:
-    target_dir = resolve_keys_dir(keys_dir)
-    priv_path = target_dir / "passport_private.pem"
-    if not priv_path.exists():
-        return generate_keypair(keys_dir=target_dir)[0]
-    _repair_signing_public_key(target_dir)
-    return serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+    return generate_keypair(keys_dir=keys_dir)[0]
 
 
 def load_existing_private_key(
     keys_dir: str | Path | None = None,
 ) -> ec.EllipticCurvePrivateKey:
     """Load ``passport_private.pem`` without creating directories or key material."""
-    target_dir = (
-        Path(keys_dir).expanduser() if keys_dir is not None else DEFAULT_KEYS_DIR
-    )
-    try:
-        if target_dir.exists() and not target_dir.is_dir():
-            raise KeyDirectoryError()
-    except OSError as exc:
-        raise KeyDirectoryError() from exc
-    private_path = target_dir / "passport_private.pem"
-    try:
-        if private_path.is_symlink():
-            raise ValueError("passport_private.pem must not be a symlink")
-        if os.name == "posix" and private_path.stat().st_mode & 0o077:
-            raise PermissionError("passport_private.pem must use mode 0600 or stricter")
-        private_bytes = private_path.read_bytes()
-    except FileNotFoundError as exc:
-        raise FileNotFoundError(
-            "passport_private.pem is missing from the Mission Passport key directory"
-        ) from exc
-    except PermissionError:
-        raise
-    except NotADirectoryError as exc:
-        raise KeyDirectoryError() from exc
-    except OSError as exc:
-        raise ValueError(
-            "passport_private.pem is not a readable EC private key"
-        ) from exc
-    private_key = serialization.load_pem_private_key(private_bytes, password=None)
-    if not isinstance(private_key, ec.EllipticCurvePrivateKey):
-        raise ValueError("passport_private.pem must contain an EC private key")
+    target_dir = keys_dir_path(keys_dir)
+    private_key = _read_private(target_dir / "passport_private.pem", strict_mode=True)
     _warn_keys_dir(target_dir)
-    _repair_signing_public_key(target_dir)
+    public = target_dir / "passport_public.pem"
+    try:
+        public.lstat()
+    except FileNotFoundError:
+        return private_key
+    _matching_public(public, private_key)
     return private_key
+
+
+def recover_public_key(keys_dir: Path) -> str:
+    """Publish only a missing public half, never a fresh signing identity."""
+    public = keys_dir.expanduser() / "passport_public.pem"
+    if public.exists() or public.is_symlink():
+        raise PassportKeyError(
+            "passport_public.pem already exists. Preserve it and check the trusted pair."
+        )
+    private = load_existing_private_key(keys_dir)
+    derived = private.public_key()
+    _publish_public(public, derived)
+    return public_key_fingerprint(derived)
 
 
 def load_public_key(keys_dir: str | Path | None = None) -> ec.EllipticCurvePublicKey:

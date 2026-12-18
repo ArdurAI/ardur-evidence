@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "a176a4a0943a0be3ed70085572ba673a5942a77eec2c33a93be30565cb997a39"
+source_sha256: "05e3beba80cbf67e43ecc6767c9711418b83f454e4030ddbdaf249a719a2ef77"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -363,10 +363,10 @@ $ARDUR_CC_HOOK_DIR/<trace_id>/subagents.jsonl
 PYTHONPATH=python python3 -c "
 from pathlib import Path
 from vibap.receipt import verify_chain
-from vibap.passport import load_public_key
+from vibap.passport import load_existing_public_key
 jwts = Path('~/.vibap/claude-code-hook/<trace>/receipts.jsonl').expanduser().read_text().splitlines()
 jwts = [j.strip() for j in jwts if j.strip()]
-pk = load_public_key()
+pk = load_existing_public_key()
 verify_chain(jwts, pk)
 print('chain ok:', len(jwts), 'receipts')
 "

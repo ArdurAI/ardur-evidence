@@ -42,10 +42,13 @@ from .passport import (
     DEFAULT_KEYS_DIR,
     KeyDirectoryError,
     MissionPassport,
+    PassportKeyError,
     UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
     _ensure_default_home_dir,
+    check_existing_keypair,
     derive_mission_id,
     generate_keypair,
+    recover_public_key,
     load_existing_private_key,
     load_existing_public_key,
     issue_passport,
@@ -2001,6 +2004,30 @@ def _issue_tool_list_invalid_failure(
     return None
 
 
+def cmd_recover_public_key(args: argparse.Namespace) -> int:
+    failure = _path_arg_invalid_failure(args)
+    if failure is not None:
+        _print_json(failure)
+        return 1
+    try:
+        fingerprint = recover_public_key(args.keys_dir)
+    except PassportKeyError:
+        raise
+    except (OSError, ValueError, TypeError) as exc:
+        raise PassportKeyError(
+            "Cannot publish passport_public.pem. Check directory access and "
+            "that passport_private.pem is a trusted regular file with mode 0600."
+        ) from exc
+    _print_json(
+        {
+            "ok": True,
+            "message": "Restored passport_public.pem.",
+            "spki_fingerprint": fingerprint,
+        }
+    )
+    return 0
+
+
 def cmd_issue(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -2231,8 +2258,8 @@ def _verify_public_key_invalid_next_steps(
                 "action": "restore_issuing_public_key",
                 "command": "ardur verify --attestation-token <token> --keys-dir <keys-dir>",
                 "detail": (
-                    "Replace passport_public.pem with the EC public key that "
-                    "issued this Behavioral Attestation, then retry verification. "
+                    "Use a separate directory with the trusted issuer's "
+                    "passport_public.pem, then retry verification. "
                     "Keep raw tokens, private keys, and local paths out of shared logs."
                 ),
             },
@@ -2252,8 +2279,8 @@ def _verify_public_key_invalid_next_steps(
             "action": "restore_issuing_public_key",
             "command": "ardur verify --token <token> --keys-dir <keys-dir>",
             "detail": (
-                "Replace passport_public.pem with the EC public key that issued this "
-                "Mission Passport, then retry verification. Keep raw tokens, private "
+                "Use a separate directory with the trusted issuer's passport_public.pem, "
+                "then retry verification. Keep raw tokens, private "
                 "keys, and local paths out of shared logs."
             ),
         },
@@ -3845,7 +3872,7 @@ def _safe_exception_message(exc: BaseException) -> str:
     # Domain exception types with safe, intentional messages.
     from vibap.transparency import TransparencyError
 
-    if isinstance(exc, TransparencyError):
+    if isinstance(exc, (TransparencyError, PassportKeyError)):
         return text
     try:
         from vibap.offline_verification import OfflineVerificationError
@@ -6164,6 +6191,7 @@ def claude_code_doctor(
     active_passport = (
         home.expanduser() if home else DEFAULT_HOME
     ) / "active_mission.jwt"
+    check_existing_keypair(active_passport.parent / "keys")
     checks.append(
         {
             "name": "active_passport",
@@ -7720,6 +7748,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     start.set_defaults(func=cmd_start, require_auth=True)
 
+    recover = subparsers.add_parser(
+        "recover-public-key",
+        help="restore a missing public key from a trusted private key",
+        description=(
+            "Confirm passport_private.pem is trusted, then move the disputed "
+            "passport_public.pem to a safe backup. This command only creates "
+            "a missing public file and never replaces either key."
+        ),
+    )
+    recover.add_argument("--keys-dir", required=True, help="signing key directory")
+    recover.set_defaults(func=cmd_recover_public_key)
+
     issue = subparsers.add_parser("issue", help="issue a mission passport JWT")
     issue.add_argument("--agent-id", required=True, help="agent subject identifier")
     issue.add_argument("--mission", required=True, help="declared mission string")
@@ -9094,7 +9134,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.argv = saved_argv
     if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
-    return args.func(args)
+    try:
+        return args.func(args)
+    except PassportKeyError as exc:
+        _print_json({"ok": False, "error": "passport_key_invalid", "message": str(exc)})
+        return 1
 
 
 if __name__ == "__main__":
