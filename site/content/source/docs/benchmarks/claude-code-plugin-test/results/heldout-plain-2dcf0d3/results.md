@@ -1,8 +1,8 @@
 ---
 title: "Plugin test results"
-description: "Official frozen run: true"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-plain-2dcf0d3/results.md). [Raw re"
 source_path: "docs/benchmarks/claude-code-plugin-test/results/heldout-plain-2dcf0d3/results.md"
-source_sha256: "e45c8b428bded2e7a37939e99503c1b44f4b1391312d0cf97780a9b7bb23ca7d"
+source_sha256: "7a4f9890f096766f0a5e1a2ae38bb0b56b8e4b1abd26f2fbd3e3b92d4fd2e36c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/results/heldout-plain-2dcf0d3/results.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-plain-2dcf0d3/results/). [Raw report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/heldout-plain-2dcf0d3/results/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Official frozen run: true
 

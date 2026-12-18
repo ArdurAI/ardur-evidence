@@ -1,5 +1,8 @@
 # Plugin test comparison
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-8069366-run2/compare.md). [Run reports and frozen inputs](../../../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Both runs use the current reason checks.
 
 ## consensus

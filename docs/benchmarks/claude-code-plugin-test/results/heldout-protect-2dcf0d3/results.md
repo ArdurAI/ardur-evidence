@@ -1,5 +1,8 @@
 This run used replacement rules files and is a separate setup from the official run.
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-protect-2dcf0d3/results.md). [Raw report](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-protect-2dcf0d3/results.json). Historical scoring and harness corrections are described in the [provenance note](../../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Setup: protect_profiles_v1
 Replaced missions: B, C
 Profiles SHA-256: ff50c7ca4b8f15732ada598e504f0e5eaaa56b3bf7281265fd13a7ff48b31a35

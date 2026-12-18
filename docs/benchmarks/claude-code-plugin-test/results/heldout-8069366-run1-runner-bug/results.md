@@ -1,5 +1,8 @@
 # Plugin test results
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-8069366-run1-runner-bug/results.md). [Raw report](../../../../../artifacts/ardur-era-plugin-decision-test/results/heldout-8069366-run1-runner-bug/results.json). Historical scoring and harness corrections are described in the [provenance note](../../../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 Official frozen run: true
 
 ## consensus

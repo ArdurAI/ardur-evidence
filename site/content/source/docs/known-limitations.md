@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "8d4f31484e510ec6d9d066f37f7d53c26ba32d21a59c05f13a30caa2c3af1927"
+source_sha256: "6454cdadc248c1151527f9f106b2c9be0a02b82afc3c42530ac68e59fe79f5c4"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -352,8 +352,8 @@ in the 2026-04-28 hostile audit are closed by task t_dcbf560b:
 - explicit invocation-envelope signature (Section 6.3 #5) — verified via
   `envelope_signature_valid` telemetry field
 
-All 29 MIC conformance tests in `python/tests/test_mic_conformance.py`
-pass, validating all three profiles. See
+The MIC conformance suite in `python/tests/test_mic_conformance.py`
+exercises the supported profiles. See
 `docs/specs/verifier-contract-v0.1.md` Section 13 for the full conformance
 map.
 

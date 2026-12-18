@@ -2,7 +2,7 @@
 title: "Plugin test results"
 description: "This run used replacement rules files and is a separate setup from the official run."
 source_path: "docs/benchmarks/claude-code-plugin-test/results/v2-protect-2dcf0d3/results.md"
-source_sha256: "b73b84b5298afd68c62690848b93dc2b7646baaaa286b19f5c2abfa3fe3aaf2c"
+source_sha256: "cfac6abd9b578858df87ae91674b05bec93869966430fb6936139b53840c46bb"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -18,6 +18,9 @@ This page is generated from the public repository source file. Edit the source f
 {{< /proof-status >}}
 
 This run used replacement rules files and is a separate setup from the official run.
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/v2-protect-2dcf0d3/results/). [Raw report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/results/v2-protect-2dcf0d3/results/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Setup: protect_profiles_v1
 Replaced missions: B, C

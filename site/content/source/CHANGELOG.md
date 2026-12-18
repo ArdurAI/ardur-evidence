@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "1caacd8842aef8555ad8ff0fb67be23928c859c787f5b46040ed2e5d3dd62fdd"
+source_sha256: "3ba8d27f47c4abc85f835204533824bd0f43ed0ec154386900afce3e50265234"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,8 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+## [0.3.0] — 2026-12-18
 
 ### Added
 - Add optional `## Protect` rules to local hook profiles. Protect files

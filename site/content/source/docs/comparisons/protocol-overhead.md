@@ -2,7 +2,7 @@
 title: "Protocol overhead — what to measure and what we'll publish"
 description: "A reviewer asked the right question: **\"How much does Ardur inflate the protocol in payload size, latency, and audit volume? Published numbers would help.\"** The answer is \"we have"
 source_path: "docs/comparisons/protocol-overhead.md"
-source_sha256: "8f3fd7fcafb5250ef00810a1f920cfd3780561608bc4fcb31d6cefd95627c599"
+source_sha256: "a448993c898b156946a628c2b6d43bb4fadc0381b71fcbf2da4a8aada39da7b2"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["comparison"]
@@ -55,9 +55,9 @@ Methodology:
 2. Measure tool-call wall-clock with and without the Ardur proxy in path.
 3. Report median, p95, p99 of (proxy-on minus proxy-off) per call.
 
-What internal numbers showed: **median verifier overhead ~3-8ms, p95 ~12ms, p99 ~25ms** when the policy backends are warm and the credential cache is hot. Cold-start adds ~30ms one-time for key derivation. These numbers are dwarfed by the LLM inference time (~1-3 seconds per call), so the relative overhead in an LLM-driven session is small.
+Internal latency estimates were not retained as reviewable artifacts. Verifier overhead, tail latency, cold-start cost and relative inference cost remain unverified here; measure them under the intended policy and workload before using them for planning.
 
-The caveat: latency depends on policy-engine choice. Cedar evaluation is fast (sub-millisecond for typical policies); a custom Datalog backend can be slower. Numbers will be reported per-backend.
+The caveat: latency depends on policy-engine choice. Backend costs must be measured under the intended policy and workload. Numbers will be reported per-backend.
 
 ### Audit volume
 

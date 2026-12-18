@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "05e3beba80cbf67e43ecc6767c9711418b83f454e4030ddbdaf249a719a2ef77"
+source_sha256: "d21583797cc2c85e6b3ed3392ae5b35a70d76abb1e0a974c92c67e6cb6c24370"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -197,13 +197,12 @@ Operational toggles:
   client when benchmarking or diagnosing the fast path; do not use it if you
   want Python fallback behavior.
 
-Claim boundary — per-platform numbers:
+Configured latency targets (not measured release results):
 
 - **In-process compute** (passport validation + scope check + receipt emit,
-  no IPC): p95 **<10ms**. Gated by `test_claude_code_daemon_hot_path_latency_target`.
+  no IPC): p95 target **<10ms**. Gated by `test_claude_code_daemon_hot_path_latency_target`.
 - **Full native daemon-client path** (native binary exec + Unix-socket
-  send/recv + response parse): p95 **<20ms**, measured ~15-17ms on Apple
-  Silicon macOS. Gated by `test_claude_code_native_daemon_client_latency_target`.
+  send/recv + response parse): p95 target **<20ms**; no observed platform timing is claimed here. Gated by `test_claude_code_native_daemon_client_latency_target`.
 - **Shell wrapper path**: latency recorded as telemetry only. `/bin/bash`
   startup and workstation scheduler tails can dominate p95 even when the
   native hot path is fast; enforcing a gate here would measure shell overhead,

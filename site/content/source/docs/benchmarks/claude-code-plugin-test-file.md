@@ -1,8 +1,8 @@
 ---
 title: "Plugin decision test: official protocol and later additions"
-description: "The runs are complete. See [Plugin decision test results](claude-code-plugin-test-results.md)"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../artifacts/ardur-era-plugin-decision-test/protocol.md). [Run reports and frozen inputs](../../artifac"
 source_path: "docs/benchmarks/claude-code-plugin-test.md"
-source_sha256: "dfacf027fd4968297d40b351f2ed0ebfe10100eb950ab4945864cc2ab7ee082b"
+source_sha256: "ccaa416d91fffd84e86c492c761baae2f27497331735306f6718e37365fd8322"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/protocol/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 The runs are complete. See [Plugin decision test results](/__ardur_internal__/source/docs/benchmarks/claude-code-plugin-test-results/)
 for the counts, corrections, limits and reproduction commands. This document records

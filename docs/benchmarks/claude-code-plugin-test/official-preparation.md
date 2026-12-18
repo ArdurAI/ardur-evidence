@@ -1,5 +1,8 @@
 # Official plugin-test preparation checkpoint
 
+Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/official-preparation.md). [Run reports and frozen inputs](../../../artifacts/ardur-era-plugin-decision-test/README.md). Historical scoring and harness corrections are described in the [provenance note](../../../artifacts/ardur-era-plugin-decision-test/PROVENANCE.md).
+
+
 UTC date: 2026-12-17. Objective: prepare the official run without submitting any
 real case. Only the test lead may run the frozen requests.
 

@@ -81,6 +81,29 @@ class WorktreeExclusionTests(unittest.TestCase):
         finally:
             sync.REPO_ROOT = original_root
 
+    def test_artifact_mirrors_are_not_rediscovered_as_sources(self) -> None:
+        sync = load_sync_module()
+        relative = Path("artifacts/ardur-era-example/README.md")
+        source = self.root / relative
+        source.parent.mkdir(parents=True)
+        source.write_text("# Evidence\n")
+        mirror = self.root / "site/static/repo" / relative
+        mirror.parent.mkdir(parents=True)
+        mirror.write_bytes(source.read_bytes())
+        checksum = source.parent / "SHA256SUMS"
+        checksum.write_text("retained manifest\n")
+        original_root = sync.REPO_ROOT
+        try:
+            sync.REPO_ROOT = self.root
+            self.assertIn(relative, sync.discover_markdown())
+            self.assertNotIn(Path("site/static/repo") / relative,
+                             sync.discover_markdown())
+            self.assertIn(relative, sync.discover_artifacts())
+            self.assertIn(checksum.relative_to(self.root),
+                          sync.discover_artifacts())
+        finally:
+            sync.REPO_ROOT = original_root
+
     def test_worktrees_in_excluded_dir_names(self) -> None:
         """``worktrees`` must be in :data:`PUBLIC_MARKDOWN_EXCLUDED_DIR_NAMES`."""
         sync = load_sync_module()

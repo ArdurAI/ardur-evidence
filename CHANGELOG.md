@@ -4,6 +4,8 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-18
+
 ### Added
 - Add optional `## Protect` rules to local hook profiles. Protect files
   and folders, block common deletion, transfer and publishing commands,

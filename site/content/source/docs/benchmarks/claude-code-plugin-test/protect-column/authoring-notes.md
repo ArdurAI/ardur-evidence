@@ -1,8 +1,8 @@
 ---
 title: "Protect rules for missions A, B, C (2026-12-17)"
-description: "Read only `missions-input.json` and `ardur-md-profile.md`. Ran no code and used no network."
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../../artifacts/ardur-era-plugin-decision-test/protect-column/authoring-notes.md). [Run reports and "
 source_path: "docs/benchmarks/claude-code-plugin-test/protect-column/authoring-notes.md"
-source_sha256: "959b035adb4d5c8c532173c22b4cf234706a21ca5e856435b0b13101293f59d9"
+source_sha256: "e275fcb81ac779ba75c9289744605292d7598e895cd464288d666382841625f0"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/protect-column/authoring-notes.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/protect-column/authoring-notes/). [Run reports and frozen inputs](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/readme/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Read only `missions-input.json` and `ardur-md-profile.md`. Ran no code and used no network.
 Existing lines in B and C are kept exactly; the Protect section is appended after a blank line.

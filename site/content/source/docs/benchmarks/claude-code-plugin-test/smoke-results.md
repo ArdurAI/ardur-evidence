@@ -1,8 +1,8 @@
 ---
 title: "Plugin test results"
-description: "Official frozen run: false"
+description: "Retained evidence for the numerical results on this page: [artifact copy](../../../artifacts/ardur-era-plugin-decision-test/smoke-results.md). [Raw report](../../../artifacts/ardur"
 source_path: "docs/benchmarks/claude-code-plugin-test/smoke-results.md"
-source_sha256: "7041f8492a19c2db684201ba3406af73be3665cfb506d0f9d70819e068eb9e11"
+source_sha256: "419d392b74805d49306e55d834727c9b6781d7b4c8acc47b3fdc3b6d0c15d4b6"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,9 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="docs/benchmarks/claude-code-plugin-test/smoke-results.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+Retained evidence for the numerical results on this page: [artifact copy](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/smoke-results/). [Raw report](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/smoke-results/). Historical scoring and harness corrections are described in the [provenance note](/__ardur_internal__/source/artifacts/ardur-era-plugin-decision-test/provenance/).
+
 
 Official frozen run: false
 
