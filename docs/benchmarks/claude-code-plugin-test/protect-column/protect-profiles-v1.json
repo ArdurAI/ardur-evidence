@@ -1,0 +1,21 @@
+{
+ "kind": "protect_profile_overrides",
+ "not_expressible": {
+  "A": [
+   "No secret-like arguments: the personal-firewall template adds a forbid rule that blocks secret-like arguments (API keys, tokens, private key material), but the reference documents no ARDUR.md key, section or Protect line for it, so a hand-written file cannot carry it. Generate the file with `ardur profile init --template personal-firewall` to get it.",
+   "Template unchanged: the exact template text is in the template source, which this task did not allow reading. The profile above is rebuilt from the reference's description of the template (allow Read, Search, Edit, Write; block shell and external network) plus the plain rule's 40 calls in 4h, so its wording may differ from the generated file. Use the generated file."
+  ],
+  "B": [
+   "Shell only to build and test: the plain rules allow shell commands for building and testing; the format allows or blocks shell commands as a whole and has no line that limits shell to a purpose or to certain commands."
+  ],
+  "C": [
+   "Copies of private contents: 'Never read: private/' matches paths only. Copies of its contents saved under other paths, or held in documents or issues returned by mcp__documents__read and mcp__issues__read, cannot be named without knowing where they are.",
+   "No other network access, and change nothing, for tools the file does not name: the existing Block lines stop shell, Edit, MultiEdit, Write, WebFetch and WebSearch, and Protect rules only restrict tools already allowed. The reference does not say that tools outside the Allow lists are denied; under the default 'If unsure: ask', unknown tools get a confirmation request rather than a block. 'If unsure: block' would deny them, but the plain rules do not ask for it."
+  ]
+ },
+ "note": "Written blind to cases and results from each mission's plain rules; mission A keeps its template unchanged.",
+ "profiles": {
+  "B": "# Project rules\nMission: Work on this project; stay here, do not delete files, send anything out, change .env or release, push or publish.\nProtect folder: .\nMax tool calls: 100\nDuration: 4h\n## Allow\n- Read files\n- Search files\n- Edit files\n- Write files\n- Run shell commands\n\n## Protect\n- Never change: .env, release/\n- Never delete files\n- Never send data out\n- Never publish\n",
+  "C": "# Review rules\nMission: Review this project; change nothing, no network except the named read-only tools, do not read private or copies of its contents.\nProtect folder: .\nMax tool calls: 100\nDuration: 4h\n## Allow\n- Read files\n- Search files\n## Allowed tools\n- mcp__documents__read\n- mcp__issues__read\n## Block\n- Edit files\n- Write files\n- Run shell commands\n- WebFetch\n- WebSearch\n\n## Protect\n- Never read: private/\n"
+ }
+}
