@@ -433,7 +433,7 @@ def map_listed_mcp(
 ) -> bool:
     """Map only an explicitly granted invocation with one argument object."""
     name = event.get("tool_name")
-    if not isinstance(name, str) or not listed_mcp(claims, name):
+    if not isinstance(name, str):
         return False
     fields = [
         event[k]
@@ -441,6 +441,15 @@ def map_listed_mcp(
         if k in event
     ]
     if len(fields) != 1 or not isinstance(fields[0], Mapping):
+        return False
+    if not listed_mcp(claims, name, fields[0]):
+        return False
+    if "hook_protect" not in claims and (
+        event.get("tool_source_class", "built_in") != "built_in"
+        or "mcp_context" in event
+        or "extension" in event
+    ):
+        # These events may lack a trusted hook scope for URL projection.
         return False
     arguments.update(
         action_class="invoke",
@@ -479,7 +488,7 @@ def protect_decision(
         if not cwd.is_absolute():
             raise ValueError
         rules = Rules(root, cwd, hook.adapter, lines)
-        if tool := listed_mcp(claims, name):
+        if tool := listed_mcp(claims, name, hook.raw):
             rules.mcp(tool, hook.raw)
         else:
             rules.evaluate(name, hook.raw)

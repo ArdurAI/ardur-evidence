@@ -389,7 +389,7 @@ def _shell(command: str, cwd: str | None, scope: list[str]) -> list[Path] | None
     return paths
 
 
-_REMOTE_URL = re.compile(r"(?:https?|ftps?|wss?|ssh|git|s3)://", re.IGNORECASE)
+_REMOTE_URL = re.compile(r"(?!file:)[a-z][a-z0-9+.\-]*://", re.IGNORECASE)
 
 
 def _mcp_words(text: str) -> Iterator[str]:
@@ -409,16 +409,21 @@ def _mcp_words(text: str) -> Iterator[str]:
             yield word
 
 
-def _mcp_references(word: str, cwd: Path) -> Iterator[str]:
+def _mcp_url(word: str) -> str | None:
     # A URL query is part of the URL, not another local argument.
     if _REMOTE_URL.match(word):
-        yield word
-        return
+        return word
     prefix, _, option = word.partition("=")
     if "/" not in prefix and _REMOTE_URL.match(option):
-        yield option
+        return option
+    return None
+
+
+def _mcp_references(word: str, cwd: Path) -> Iterator[str]:
+    if url := _mcp_url(word):
+        yield url
         return
-    for value in (word, option):
+    for value in (word, word.partition("=")[2]):
         name = value.strip(_JS_TRIM)
         if not name:
             continue
@@ -435,33 +440,82 @@ def _mcp_references(word: str, cwd: Path) -> Iterator[str]:
         yield value
 
 
-def mcp_resources(args: Mapping[str, Any], cwd: Path) -> Iterator[str]:
-    """Project visible resource names from both sides of nested mappings."""
+def _mcp_strings(args: Mapping[str, Any]) -> Iterator[str]:
     pending = [args]
     while pending:
         item = pending.pop()
         if isinstance(item, Mapping):
             pending.extend(item.keys())
             pending.extend(item.values())
-        elif isinstance(item, list):
+        elif isinstance(item, (list, tuple)):
             pending.extend(item)
         elif isinstance(item, str):
-            for word in _mcp_words(item):
-                yield from _mcp_references(word, cwd)
+            yield item
 
 
-def listed_mcp(claims: Mapping[str, Any], name: str) -> str | None:
+def mcp_resources(args: Mapping[str, Any], cwd: Path) -> Iterator[str]:
+    """Project visible resource names from both sides of nested mappings."""
+    for item in _mcp_strings(args):
+        for word in _mcp_words(item):
+            yield from _mcp_references(word, cwd)
+
+
+def listed_mcp(
+    claims: Mapping[str, Any], name: str, args: Mapping[str, Any]
+) -> str | None:
     allowed = claims.get("allowed_tools")
-    if (
-        "hook_protect" not in claims
-        or not isinstance(allowed, list)
-        or name not in allowed
-    ):
+    if not isinstance(allowed, list) or name not in allowed:
         return None
     if name.count("__") != 2:
         return None
     match = re.fullmatch(r"mcp__[a-zA-Z0-9_.-]+__([a-zA-Z0-9_.-]+)", name)
-    return match[1] if match else None
+    if not match:
+        return None
+    # Without Protect, preserve the original mapping for non-URL calls.
+    if "hook_protect" not in claims and not any(
+        _mcp_url(word)
+        for text in _mcp_strings(args)
+        if "://" in text
+        for word in _mcp_words(text)
+    ):
+        return None
+    return match[1]
+
+
+def _mcp_projection(
+    args: Mapping[str, Any], cwd: str, scope: list[str], adapter: str
+) -> dict[str, Any]:
+    from .proxy import (
+        _WINDOWS_DRIVE_RE,
+        _contains_slash_like,
+        _extract_path_tokens,
+        _iter_resource_values,
+    )
+
+    # Only local paths undergo filesystem resolution. URL grants may be
+    # interleaved with local grants and are never directory names.
+    local = [grant for grant in scope if grant.startswith("/")]
+    paths = []
+    for value in mcp_resources(args, Path(cwd)):
+        if (
+            _REMOTE_URL.match(value)
+            or _WINDOWS_DRIVE_RE.match(value)
+            or _contains_slash_like(value.replace("/", ""))
+        ):
+            paths.append(value)
+        else:
+            paths.append(str(_local(path_input(value, adapter), cwd, local)))
+
+    # The filesystem walk does not see bare path-hint values, backslashes
+    # or Unicode-only separators. Preserve native tokenization and scan bounds.
+    exhausted = {"v": False}
+    for key, raw in _iter_resource_values(args, exhausted=exhausted):
+        for token in _extract_path_tokens(raw, key, exhausted=exhausted):
+            if "/" not in token:
+                paths.append(token)
+    if exhausted["v"]:
+        raise OutsideScope
+    return {"path": paths}
 
 
 @dataclass(frozen=True)
@@ -490,19 +544,13 @@ class HookScope:
             cwd = self.host_cwd if isinstance(self.host_cwd, str) else None
         cwd = cwd if isinstance(cwd, str) else None
         if listed:
-            # Exact grants trust the server, but visible local resources must
-            # independently satisfy the native scope and Protect.
+            # An exact tool grant does not grant any resource authority.
             if not cwd or not os.path.isabs(cwd):
                 raise OutsideScope
             try:
-                paths = [
-                    str(_local(path_input(value, self.adapter), cwd, scope))
-                    for value in mcp_resources(self.raw, Path(cwd))
-                    if not _REMOTE_URL.match(value.strip())
-                ]
+                return _mcp_projection(self.raw, cwd, scope, self.adapter)
             except (OSError, ValueError, RuntimeError) as exc:
                 raise OutsideScope from exc
-            return {"paths": paths}
         if self.adapter in ("gemini", "codex"):
             for field in ("path", "file_path"):
                 raw = self.raw.get(field)

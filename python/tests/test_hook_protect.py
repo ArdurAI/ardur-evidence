@@ -79,13 +79,17 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setenv("ARDUR_CODEX_APP_SERVER_DIR", str(tmp_path / "events"))
 
     def activate(
-        lines=load_ardur_profile(source).protect, limit=500, tools=None, policies=None
+        lines=load_ardur_profile(source).protect,
+        limit=500,
+        tools=None,
+        policies=None,
+        scope=None,
     ):
         mission = MissionPassport(
             agent_id="local",
             mission="work here",
             allowed_tools=tools or ["*"],
-            resource_scope=[str(root), f"{root}/*"],
+            resource_scope=[str(root), f"{root}/*"] if scope is None else scope,
             cwd=str(root),
             max_tool_calls=limit,
         )
@@ -2265,6 +2269,26 @@ def test_forwarded_writes(project, handler, shell):
 
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
+@pytest.mark.parametrize("block", [False, True])
+def test_forwarded_boolean_writes(project, handler, shell, block):
+    _, call, activate, _ = project
+    lines = ["Never change: release/"]
+    if block:
+        lines.append("If unsure: block")
+    activate(lines)
+    review = "deny" if block else "ask"
+    for flag in ("--fix", "--fix-only", "--write", "-w", "--fix-dry-run"):
+        for value in ("true", "1", "yes", "ON", "false", "0", "no", "off"):
+            write = value in {"true", "1", "yes", "ON"}
+            if flag == "--fix-dry-run":
+                write = not write
+            command = f"npm run lint -- {flag}={value}"
+            _expect_command(call, handler, shell, command, review if write else "allow")
+    _expect_command(call, handler, shell, "yarn lint --fix=true release/a", "deny")
+    _expect_command(call, handler, shell, "pnpm run typecheck --dry-run", "allow")
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_mcp_resources_and_verbs(project, handler, shell):
     _, call, activate, _ = project
     reads = ["read", "get_file", "list_directory", "search_files", "fetch_local_data"]
@@ -2289,9 +2313,9 @@ def test_mcp_resources_and_verbs(project, handler, shell):
         "two\nlines",
         r"example\text",
         "  hello  ",
-        "https://example.org/doc",
     ):
         assert call(tools[-1], {"path": text}, handler)[0] == "allow"
+    assert call(tools[-1], {"path": "https://example.org/doc"}, handler)[0] == "deny"
     activate([*lines, "Never send data out"], tools=tools)
     assert call(tools[0], {"links": ["https://example.org"]}, handler)[0] == "deny"
 
@@ -2304,21 +2328,78 @@ def test_listed_issue_text(project, handler, shell):
     activate(lines, tools=[tool])
     for args in (
         {"body": "Steps:\n1. open src/app.py"},
-        {"text": "See https://example.com"},
-        {"body": "See [details](https://example.com/a?q=../other)"},
         {"body": "An ordinary sentence with no resources."},
     ):
         assert call(tool, args, handler)[0] == "allow"
     for body in (
+        "See https://example.com",
+        "See [details](https://example.com/a?q=../other)",
         "Steps:\n1. open private/key",
         "Adjust `release/app.py` please",
         "See https://example.com and update .env.",
         "Check ../outside/file",
     ):
         assert call(tool, {"body": body}, handler)[0] == "deny"
-    activate([*lines, "Never send data out"], tools=[tool])
+    activate(
+        [*lines, "Never send data out"],
+        tools=[tool],
+        scope=["https://example.com", "https://example.com/*"],
+    )
     for body in ("See https://example.com", "Steps:\nopen <https://example.com/a>"):
         assert call(tool, {"body": body}, handler)[0] == "deny"
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+@pytest.mark.parametrize("protected", [False, True])
+def test_listed_url_scope(project, handler, shell, protected):
+    root, call, activate, _ = project
+    tool = "mcp__issues__update"
+    lines = ["Never change: release/"] if protected else None
+    url = "https://example.org/private"
+    local = [str(root), f"{root}/*"]
+    for scope, expected in (
+        (local, "deny"),
+        ([], "deny"),
+        ([url], "allow"),
+        (["https://example.org/*", *local], "allow"),
+    ):
+        activate(lines, tools=[tool], scope=scope)
+        for args in (
+            {"url": url},
+            {"text": f"See {url}."},
+            {"body": f"See [details]({url})"},
+            {"items": [f"--url={url}", {url: "title"}]},
+            {"message": f"Steps:\nopen <{url}>"},
+        ):
+            assert call(tool, args, handler)[0] == expected, args
+    assert call(tool, {"body": f"{url} and src/a"}, handler)[0] == "allow"
+    for value in ("https://other.example/a", "../outside", r"C:\outside\file"):
+        assert call(tool, {"files": [url, value]}, handler)[0] == "deny"
+    activate(lines, tools=[tool], scope=[url])
+    assert call(tool, {"body": f"{url} and src/a"}, handler)[0] == "deny"
+    assert call(tool, {"body": f"{url}?extra=1"}, handler)[0] == "deny"
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_listed_native_candidates(project, handler, shell):
+    _, call, activate, _ = project
+    tool = "mcp__files__read"
+    for value, grant in (
+        (r"C:\files\note", "c:/files/*"),
+        ("C:/files/note", "c:/files/*"),
+        (r"\\host\share", "//host/*"),
+        ("／outside", "/outside"),
+        ("／outside/file", "/outside/*"),
+        ("$HOME", "$HOME"),
+    ):
+        args = {"items": [{"directory": [value]}]}
+        activate(["Never publish"], tools=[tool])
+        assert call(tool, args, handler)[0] == "deny"
+        activate(["Never publish"], tools=[tool], scope=[grant])
+        assert call(tool, args, handler)[0] == "allow"
+    activate(["Never publish"], tools=[tool], scope=[])
+    assert call(tool, {"directory": ["uncreated"]}, handler)[0] == "deny"
+    assert call(tool, {"message": "plain text", "count": 2}, handler)[0] == "allow"
 
 
 def _additional_policy(backend, tool):
@@ -2401,6 +2482,10 @@ def test_secret_payloads(project, content_policy, handler, shell):
     tool = "mcp__local__write"
     activate(["Never publish"], tools=[tool, shell], policies=content_policy)
     header = "-----BEGIN PGP PRIVATE KEY BLOCK-----"
+    for field in ("message", "old_string"):
+        assert call(tool, {field: header}, handler)[0] == "deny"
+        assert call(tool, {"batch": [{field: header}]}, handler)[0] == "deny"
+        assert call(tool, {field: "hello"}, handler)[0] == "allow"
     secret = "0123456789abcdef" * 2
     for payload in (
         header,
@@ -2426,8 +2511,13 @@ def test_secret_patch_and_edits(project, content_policy):
             assert call("apply_patch", {field: patch}, handle_host_event)[0] == expected
     for old, new, expected in ((header, "safe", "allow"), ("safe", header, "deny")):
         edit = {"old_string": old, "new_string": new}
+        args = {"file_path": "note", **edit}
         assert call("Edit", {"file_path": "note", **edit})[0] == expected
         assert call("MultiEdit", {"file_path": "note", "edits": [edit]})[0] == expected
+        for handler, _ in ADAPTERS[1:]:
+            assert call("edit_file", args, handler)[0] == expected
+        assert call("replace", args, handle_pre_tool_call)[0] == expected
+    assert call("Write", {"file_path": "note", "old_string": header})[0] == "deny"
 
 
 def _everyday_lines():

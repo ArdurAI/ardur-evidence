@@ -335,7 +335,7 @@ def test_personal_firewall_profile_embeds_canonical_policy_and_store_key(
         ("content", "-----BEGIN OPENSSH PRIVATE KEY-----\nplaceholder", True),
         ("new_source", "-----BEGIN ENCRYPTED PRIVATE KEY-----", True),
         ("new_string", "-----BEGIN RSA PRIVATE KEY-----", True),
-        ("old_string", "sk-" + "example" * 4, False),
+        ("old_string", "sk-" + "example" * 4, True),
         ("content", "custom_key=" + "0123456789abcdef" * 2, True),
         ("content", "custom_key=" + "a" * 32, False),
         ("content", "See https://example.org/docs or ../README", False),

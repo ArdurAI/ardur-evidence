@@ -1052,6 +1052,17 @@ def _file_glob(arg: str) -> bool:
     )
 
 
+def _forwarded_write(arg: str) -> bool:
+    flag, assigned, value = arg.partition("=")
+    # Unknown values cannot rule out writes. Disabling a dry run also
+    # requires review, just as an explicit write does.
+    if flag == "--fix-dry-run":
+        return bool(assigned) and value.casefold() not in {"true", "1", "yes", "on"}
+    if flag in {"--fix", "--fix-only", "--write", "-w"}:
+        return value.casefold() not in {"false", "0", "no", "off"}
+    return False
+
+
 def _project_command(
     rules: Rules, cmd: str, args: list[str], *, depth: int = 0
 ) -> bool:
@@ -1073,13 +1084,7 @@ def _project_command(
         if scripts and scripts[0] in {"test", "lint", "typecheck"}:
             # A script can append forwarded flags to its own default targets.
             # Check the whole working tree as well as any named operands.
-            if {
-                "--fix",
-                "--fix-only",
-                "--write",
-                "-w",
-                "--fix-dry-run=false",
-            }.intersection(scripts[1:]):
+            if any(_forwarded_write(arg) for arg in scripts[1:]):
                 rules.tree(".", CHANGE)
             # Use the same operand and forwarded-option checks as test.
             args = ["test", *scripts[1:]]

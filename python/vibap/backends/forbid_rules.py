@@ -150,18 +150,25 @@ def _secret_text(text: str) -> bool:
 def _secret_like_content(arguments: Mapping[str, Any], tool_name: str = "") -> bool:
     """Inspect proposed text only. Never include a match in a denial reason."""
     tool = tool_name.lower().replace("-", "_")
+    fields = {"old_string"}
     if tool == "apply_patch":
         patch = (
             arguments.get("command") or arguments.get("patch") or arguments.get("input")
         )
-        return isinstance(patch, str) and _secret_text(
+        if isinstance(patch, str) and _secret_text(
             "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
-        )
-    if tool in {"bash", "shell", "shell_command", "run_shell_command"}:
+        ):
+            return True
+    elif tool in {"bash", "shell", "shell_command", "run_shell_command"}:
         command = arguments.get("command")
-        return isinstance(command, str) and bool(
+        if isinstance(command, str) and (
             _KEY_HEADER.search(command) or _TOKEN.search(command)
-        )
+        ):
+            return True
+    else:
+        fields.update({"content", "new_string", "new_source", "edits"})
+        if tool in {"edit", "multiedit", "edit_file", "replace"}:
+            fields.remove("old_string")
 
     mcp = tool.startswith("mcp__")
     pending = [arguments]
@@ -173,11 +180,9 @@ def _secret_like_content(arguments: Mapping[str, Any], tool_name: str = "") -> b
             if mcp and "kty" in item and "d" in item:
                 return True
             for field, value in item.items():
-                if field == "old_string":
-                    continue
                 if mcp and isinstance(value, str) and _credential(field, value):
                     return True
-                if mcp or field in {"content", "new_string", "new_source", "edits"}:
+                if mcp or field in fields:
                     pending.append(value)
         elif isinstance(item, str) and _secret_text(item):
             return True
