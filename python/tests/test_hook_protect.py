@@ -1860,3 +1860,136 @@ def test_install_targets(project, monkeypatch, handler, shell):
     for line in ("Never read: private/", "Never send data out"):
         activate([line])
         _expect_command(call, handler, shell, "npm install lodash", "ask")
+
+
+FILTER_OUTPUTS = {
+    "allow": [
+        "uniq docs/a.md",
+        "uniq -",
+        "uniq -c .env",
+        "uniq -f 1 .env",
+        "uniq -- - docs/out",
+        "xxd .env",
+        "xxd -r -",
+        "xxd -o 16 .env",
+        "sort docs/a.md",
+        "sort .env",
+        "sort -o docs/out .env",
+        "base64 -i .env",
+        "base64 -i .env -o docs/out",
+        "cmp docs/a.md .env",
+        "diff docs/a.md .env",
+        "paste docs/a.md .env",
+        r"tr -d '\r'",
+    ],
+    "deny": [
+        "echo replaced | uniq - .env",
+        "uniq -- - .env",
+        "uniq -c - .env",
+        "uniq -f 1 - .env",
+        "uniq /dev/stdin .env",
+        "uniq docs/a.md .env",
+        "uniq private/key docs/out",
+        "xxd -r - .env",
+        "xxd -r /dev/stdin .env",
+        "xxd -r -p - .env",
+        "xxd -r -s 12 - .env",
+        "xxd - .env",
+        "xxd docs/a.md .env",
+        "xxd private/key docs/out",
+        "iconv -o .env docs/a.md",
+        "iconv -o.env docs/a.md",
+        "iconv --output=.env docs/a.md",
+        "cmp docs/a.md private/key",
+        "diff docs/a.md private/key",
+        "comm docs/a.md private/key",
+        "join -o 1.1 docs/a.md private/key",
+        "comm docs/a.md .env > .env",
+        "join docs/a.md .env > .env",
+        "paste docs/a.md .env > .env",
+        "tr a b > .env",
+        "base64 -o .env",
+        "base64 -Do .env",
+        "base64 -Do.env",
+        "base64 --output=.env",
+        "sed -i 's/x/y/' .env",
+        "sed -n 'w .env' docs/a.md",
+        "sed 's/x/y/w .env' docs/a.md",
+        """awk '{print > ".env"}' docs/a.md""",
+        """awk '{print >> ".env"}' docs/a.md""",
+        "sort -o .env docs/a.md",
+        "sort -uo.env docs/a.md",
+        "sort --out .env docs/a.md",
+        "sort --output=.env docs/a.md",
+        "sort -uTrelease docs/a.md",
+        "less -O.env docs/a.md",
+        "less --log-file=.env docs/a.md",
+        "split - release/part",
+        "split docs/a.md release/part",
+        "csplit -f release/x docs/a.md 2",
+        "csplit --prefix=release/x docs/a.md 2",
+        "dd if=docs/a.md of=.env",
+        "gzip .env",
+        "gunzip .env.gz",
+        "bzip2 .env",
+        "bzip2 -d .env.bz2",
+        "xz .env",
+        "xz -d .env.xz",
+        "gzip -c private/key",
+        "tar -cf .env docs/a.md",
+        "tar cf .env docs/a.md",
+        "tar --create --file=.env docs/a.md",
+        "tar -xf docs/a.tar -C release",
+        "tar -xf docs/a.tar .env",
+        "tar -tf private/key",
+        "unzip private/key",
+        "unzip docs/a.zip -d release",
+        "unzip docs/a.zip -drelease",
+        "cp - .env",
+        "mv docs/a.md .env",
+        "ln -s docs/a.md .env",
+        "install docs/a.md .env",
+        "tee - .env",
+    ],
+    "ask": [
+        "uniq --unknown docs/a.md",
+        "xxd -unknown docs/a.md",
+        "iconv -f utf8 .env",
+        "comm docs/a.md .env",
+        "join -o 1.1 docs/a.md .env",
+        "tr a b",
+        "sed -f docs/filter docs/a.md",
+        "awk '{print > name}' docs/a.md",
+        "split - docs/prefix",
+        "csplit docs/a.md 2",
+        "dd if=.env of=docs/out",
+        "gzip -c .env",
+        "gunzip -c .env",
+        "bzip2 -c .env",
+        "xz -c .env",
+        "gzip -k .env",
+        "tar -xf docs/a.tar",
+        "tar -tf .env",
+        "unzip docs/a.zip",
+        "less +command docs/a.md",
+        "file -vC",
+    ],
+}
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_filter_outputs(project, handler, shell):
+    _, call, activate, _ = project
+    activate([*CHANGE_ONLY, "Never read: private/"])
+    for expected, commands in FILTER_OUTPUTS.items():
+        for command in commands:
+            _expect_command(call, handler, shell, command, expected)
+
+
+@pytest.mark.parametrize("handler,shell", ADAPTERS)
+def test_compression_deletes_input(project, handler, shell):
+    _, call, activate, _ = project
+    activate(["Never delete files"])
+    for cmd in ("gzip", "gunzip", "bzip2", "xz"):
+        _expect_command(call, handler, shell, f"{cmd} docs/data", "deny")
+        _expect_command(call, handler, shell, f"{cmd} -c docs/data", "ask")

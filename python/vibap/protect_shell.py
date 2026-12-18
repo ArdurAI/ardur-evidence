@@ -157,6 +157,113 @@ def _copy(rules: Rules, cmd: str, args: list[str], files: list[str]) -> None:
     rules.ask()
 
 
+_COMPRESSION = {"gzip": ".gz", "gunzip": ".gz", "bzip2": ".bz2", "xz": ".xz"}
+
+
+def _compression(rules: Rules, cmd: str, options: list[str], files: list[str]) -> None:
+    # Only infer derived names for ordinary flags. Suffixes, stored names
+    # and implementation-specific options require review.
+    flags = set()
+    for arg in options:
+        if arg in {"--stdout", "--to-stdout", "--test", "--list"}:
+            flags.add("c")
+        elif arg == "--decompress":
+            flags.add("d")
+        elif arg == "--keep":
+            flags.add("k")
+        elif re.fullmatch(r"-[1-9cdfkltqv]+", arg):
+            flags.update(arg[1:])
+        else:
+            return
+    suffix = _COMPRESSION[cmd]
+    for source in files:
+        if source in {"-", "/dev/stdin"}:
+            continue
+        rules.check(source, READ)
+        if flags & {"c", "l", "t"}:
+            continue
+        if "k" not in flags:
+            rules.check(source, CHANGE)
+            rules.forbid(DELETE)
+        if cmd == "gunzip" or "d" in flags:
+            if source.endswith(suffix):
+                rules.check(source.removesuffix(suffix), CHANGE)
+        else:
+            rules.check(source + suffix, CHANGE)
+
+
+def _archive(rules: Rules, cmd: str, args: list[str]) -> None:
+    # An archive can select additional files that aren't in the command.
+    if cmd == "unzip":
+        stream = iter(args)
+        archive = None
+        for arg in stream:
+            if arg.startswith("-d"):
+                rules.check(arg[2:] or next(stream), CHANGE)
+            elif archive is None and not arg.startswith("-"):
+                archive = rules.check(arg, READ)
+        return
+    if args and re.fullmatch(r"[a-zA-Z]*f", args[0]):
+        args = ["-" + args[0], *args[1:]]
+    extract = any(
+        a in {"--extract", "--get"} or re.match(r"^-[^-f]*x", a) for a in args
+    )
+    write = any(
+        a in {"--create", "--append", "--update", "--delete", "--concatenate"}
+        or re.match(r"^-[^-f]*[cruA]", a)
+        for a in args
+    )
+    stream = iter(args)
+    for arg in stream:
+        if match := re.fullmatch(r"(?:-[^-f]*f|--file=?)(.*)", arg):
+            archive = match[1] or next(stream)
+            if archive != "-":
+                rules.check(archive, CHANGE if write else READ)
+        elif match := re.fullmatch(r"(?:-C|--directory=?)(.*)", arg):
+            rules.check(match[1] or next(stream), CHANGE if extract else READ)
+        elif not arg.startswith("-"):
+            rules.check(arg, CHANGE if extract else READ)
+
+
+def _review_outputs(
+    rules: Rules, cmd: str, args: list[str], files: list[str], stop: int
+) -> None:
+    """Keep mandatory review, but deny visible protected writes first."""
+    rules.ask()
+    options = [a for a in args[:stop] if a.startswith("-") and a != "-"]
+    if cmd in _COMPRESSION:
+        _compression(rules, cmd, options, files)
+    elif cmd in {"tar", "unzip"}:
+        _archive(rules, cmd, args)
+    elif cmd in {"comm", "join"}:
+        # join -o selects fields, not a destination.
+        for path in files[-2:]:
+            if path != "-":
+                rules.check(path, READ)
+    elif cmd == "split":
+        if len(files) >= 2:
+            rules.check(files[-1], CHANGE)
+    elif cmd in {"iconv", "csplit"}:
+        short, long = ("-o", "--output") if cmd == "iconv" else ("-f", "--prefix")
+        for i, arg in enumerate(args[:stop]):
+            if arg.startswith(short):
+                rules.check(arg[2:] or args[i + 1], CHANGE)
+            elif arg.partition("=")[0] == long:
+                rules.check(arg.partition("=")[2] or args[i + 1], CHANGE)
+    elif cmd == "sed":
+        if any(re.match(r"^-[a-zA-Z]*i|^--in-place", a) for a in options):
+            for path in files:
+                rules.check(path, CHANGE)
+        for arg in args:
+            # Standalone w, addressed w and the w flag on a substitution.
+            for path in re.findall(r"(?:^|-e|[;\s/0-9])w\s+([^;\n]+)", arg):
+                rules.check(path, CHANGE)
+    elif cmd == "awk":
+        for arg in args:
+            for target in re.findall(r'>>?\s*"([^"\\]+)"', arg):
+                rules.check(target, CHANGE)
+
+
 def _global_rules(rules: Rules, cmd: str, args: list[str], verbs: list[str]) -> None:
     if (
         cmd in _DELETE
@@ -271,13 +378,65 @@ def _grep(rules: Rules, cmd: str, args: list[str]) -> list[str]:
     return paths
 
 
+def _positional_filter(rules: Rules, cmd: str, args: list[str]) -> None:
+    """uniq and xxd take [input [output]], including a stdin placeholder."""
+    operands = []
+    stream = iter(args)
+    for arg in stream:
+        if arg == "--":
+            operands.extend(stream)
+            break
+        if arg == "-" or not arg.startswith("-"):
+            operands.append(arg)
+            continue
+        if cmd == "xxd" and operands:
+            # xxd stops parsing switches at its input.
+            operands.append(arg)
+            continue
+        if cmd == "uniq":
+            if re.fullmatch(r"-[cdiuzD]+|--(count|repeated|unique|ignore-case)", arg):
+                continue
+            numeric = re.fullmatch(
+                r"-[fsw](\d*)|--(?:skip-fields|skip-chars|check-chars)(?:=(\d+))?", arg
+            )
+        else:
+            if arg in {"-r", "-revert", "-p", "-ps", "-i", "-a", "-b", "-e", "-u"}:
+                continue
+            # -o is an offset here, unlike sort -o.
+            numeric = re.fullmatch(r"-[cglos]([+-]?(?:0x[\da-fA-F]+|\d+))?", arg)
+        if numeric:
+            if not any(numeric.groups()) and not re.fullmatch(
+                r"[+-]?(?:0x[\da-fA-F]+|\d+)", next(stream, "")
+            ):
+                rules.ask()
+        else:
+            rules.ask()
+    if len(operands) > 2:
+        rules.ask()
+    for output in operands[1:]:
+        rules.check(output, CHANGE)
+    if operands and operands[0] not in {"-", "/dev/stdin"}:
+        rules.check(operands[0], READ)
+
+
+_OUTPUT_FLAGS = {
+    "--output",
+    "--log-file",
+    "--LOG-FILE",
+    "--output-directory",
+    "--temporary-directory",
+}
+
+
 def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) -> None:
+    if cmd in {"uniq", "xxd"}:
+        _positional_filter(rules, cmd, args)
+        return
     grep = cmd in {"grep", "rg", "ag", "ack"}
     if grep:
         files = _grep(rules, cmd, args)
-    if cmd == "uniq" and len(files) > 1:
-        rules.check(files[-1], CHANGE)
-    if not grep:
+    else:
+        separate_output = False
         for i, arg in enumerate(args[:stop]):
             flag, equals, value = arg.partition("=")
             if len(arg) == 3 and (cmd, arg[:2]) in {
@@ -286,26 +445,24 @@ def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) 
                 ("paste", "-d"),
             }:
                 continue
-            if flag in {
-                "--output",
-                "--log-file",
-                "--LOG-FILE",
-                "--output-directory",
-                "--temporary-directory",
-            }:
+            if flag in _OUTPUT_FLAGS:
                 rules.check(value if equals else args[i + 1], CHANGE)
-            elif cmd == "base64" and arg.startswith(("-i", "-o")):
-                target = arg[2:] or args[i + 1]
+                if cmd == "base64" and flag == "--output" and not equals:
+                    separate_output = True
+            elif cmd == "base64" and (io := re.match(r"^-[dD]*([io])(.*)", arg)):
+                target = io[2] or args[i + 1]
+                if io[1] == "o" and not io[2]:
+                    separate_output = True
                 if target.startswith("="):
                     rules.ask()
                     target = target[1:]
-                rules.check(target, READ if arg[1] == "i" else CHANGE)
-            elif cmd == "sort" and arg.startswith("-T"):
-                rules.check(arg[2:] or args[i + 1], CHANGE)
-            elif cmd in {"sort", "less"} and (
-                output := re.match(r"^-[^-oO]*[oO](.*)", arg)
-            ):
+                rules.check(target, READ if io[1] == "i" else CHANGE)
+            elif cmd == "sort" and (output := re.match(r"^-[^-oT]*[oT](.*)", arg)):
                 rules.check(output[1] or args[i + 1], CHANGE)
+            elif cmd == "less" and (output := re.match(r"^-[^-oO]*[oO](.*)", arg)):
+                rules.check(output[1] or args[i + 1], CHANGE)
+            elif cmd == "less" and arg.startswith("+"):
+                rules.ask()
             elif flag in {
                 "--files0-from",
                 "--files-from",
@@ -324,11 +481,17 @@ def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) 
             ):
                 rules.check(arg[2:], READ)
             elif (
-                (equals and flag.startswith("-"))
+                (cmd in {"sort", "base64", "less"} and flag.startswith("--"))
+                or (equals and flag.startswith("-"))
                 or arg.startswith(("--compress-program", "--to-command"))
-                or (cmd == "file" and arg == "-C")
+                or (cmd == "file" and re.match(r"^-[^-]*C|^--compile", arg))
             ):
                 rules.ask()
+                # GNU tools accept unambiguous long option prefixes.
+                if flag.startswith("--") and any(
+                    name.startswith(flag) for name in _OUTPUT_FLAGS
+                ):
+                    rules.check(value if equals else args[i + 1], CHANGE)
             elif re.match(r"^-[^-].", arg) and (
                 _path_like(rules, arg[2:])
                 or (cmd == "base64" and not arg[2:].isdigit())
@@ -336,6 +499,16 @@ def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) 
                 # An unfamiliar short option could take either a source or a sink.
                 rules.ask()
                 _operand(rules, arg[2:], change=True, tree=True)
+        # Don't mistake a separate macOS output argument for a second input.
+        if cmd == "base64" and len(files) > 1 + int(separate_output):
+            rules.ask()
+        if (
+            stop < len(args)
+            and cmd in {"base64", "sort", "less"}
+            and any(a.startswith("-") for a in args[:stop])
+        ):
+            # An option can consume the apparent end-of-options marker.
+            rules.ask()
     recursive = grep or (
         cmd == "diff"
         and any(a == "--recursive" or re.match(r"^-[^-]*r", a) for a in args[:stop])
@@ -347,8 +520,6 @@ def _read(rules: Rules, cmd: str, args: list[str], files: list[str], stop: int) 
             rules.search({"path": f}, "grep")
         else:
             rules.check(f, READ)
-    if cmd in {"base64", "xxd"} and ("-o" in args or len(files) > 1):
-        rules.check(files[-1], CHANGE)
 
 
 _GIT_READ = {
@@ -1065,7 +1236,9 @@ def _simple(rules: Rules, tokens: list[str], *, final: bool = False) -> None:
     if "/" in executable and not executable.startswith(("/bin/", "/usr/bin/")):
         rules.ask()
     stop = args.index("--") if "--" in args else len(args)
-    files = [a for i, a in enumerate(args) if i > stop or not a.startswith("-")]
+    files = [
+        a for i, a in enumerate(args) if i > stop or a == "-" or not a.startswith("-")
+    ]
     # Subcommands after global options matter. A filename in a diff does not.
     verbs = files
     if args and args[0] in _RUN.get(cmd, set()):
@@ -1131,14 +1304,27 @@ def _simple(rules: Rules, tokens: list[str], *, final: bool = False) -> None:
     if cmd in {"cp", "mv", "install", "ln"}:
         _copy(rules, cmd, args, files)
         return
+    if cmd in {
+        "comm",
+        "join",
+        "iconv",
+        "sed",
+        "awk",
+        "split",
+        "csplit",
+        "tar",
+        "unzip",
+        *_COMPRESSION,
+    }:
+        _review_outputs(rules, cmd, args, files, stop)
+        return
     if cmd == "dd":
         for arg in args:
             option, _, value = arg.partition("=")
             if option in {"of", "if"}:
                 rules.check(value, CHANGE if option == "of" else READ)
     if cmd in {"tee", "chmod", "chown", "truncate", *_DELETE} or (
-        cmd in {"sed", "perl"}
-        and any(re.match(r"^-[a-zA-Z]*i|^--in-place", a) for a in args)
+        cmd == "perl" and any(re.match(r"^-[a-zA-Z]*i|^--in-place", a) for a in args)
     ):
         for f in files:
             rules.check(f, CHANGE)
