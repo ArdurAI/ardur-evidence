@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "26524362a338be2a4b7d38f8a1fc542ab7e5cf01030fde3d844482ac6bd5625d"
+source_sha256: "b868afd2a930a5f8f7ac3fb49f6a01d977de29e2c310ba3079dca6fe1eb2a0a7"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -21,11 +21,14 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-23
+
 ### Changed
 - Security policy: state response aims (acknowledgement within 7 days), a
   90-day coordinated disclosure window, credit for reporters, and a
   good-faith safe harbour; security fixes target `dev` and the latest
   release.
+
 ### Fixed
 - Keep enforced targets gated through session policy installation. The
   network fallback requires a confirmed listener before target execution.
@@ -53,8 +56,6 @@ All notable changes to Ardur will be documented in this file.
   set `export VIBAP_HOME="$PWD/.vibap"` from the project root. Key creation
   reports the path and SPKI fingerprint. Both doctors warn about multiple
   signing directories.
-
-## [0.3.0] — 2026-12-18
 
 ### Added
 - Add optional `## Protect` rules to local hook profiles. Protect files
