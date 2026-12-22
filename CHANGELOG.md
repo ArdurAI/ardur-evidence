@@ -4,11 +4,14 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-23
+
 ### Changed
 - Security policy: state response aims (acknowledgement within 7 days), a
   90-day coordinated disclosure window, credit for reporters, and a
   good-faith safe harbour; security fixes target `dev` and the latest
   release.
+
 ### Fixed
 - Keep enforced targets gated through session policy installation. The
   network fallback requires a confirmed listener before target execution.
@@ -36,8 +39,6 @@ All notable changes to Ardur will be documented in this file.
   set `export VIBAP_HOME="$PWD/.vibap"` from the project root. Key creation
   reports the path and SPKI fingerprint. Both doctors warn about multiple
   signing directories.
-
-## [0.3.0] — 2026-12-18
 
 ### Added
 - Add optional `## Protect` rules to local hook profiles. Protect files

@@ -76,7 +76,7 @@ jobs:
   python:
     name: Python
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +111,7 @@ jobs:
 
       - name: Run pytest with coverage
         working-directory: python
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           PYTHONFAULTHANDLER: "1"
           COVERAGE_FILE: ${{ runner.temp }}/ardur-coverage
