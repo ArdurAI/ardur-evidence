@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "3ba8d27f47c4abc85f835204533824bd0f43ed0ec154386900afce3e50265234"
+source_sha256: "30847a695ab5373b12c6015a000e4014aa07956eb44a90af647aaf5e8b7e52e3"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,12 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Changed
+- Security policy: state response aims (acknowledgement within 7 days), a
+  90-day coordinated disclosure window, credit for reporters, and a
+  good-faith safe harbour; security fixes target `dev` and the latest
+  release.
 
 ## [0.3.0] — 2026-12-18
 
