@@ -4,6 +4,12 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Security policy: state response aims (acknowledgement within 7 days), a
+  90-day coordinated disclosure window, credit for reporters, and a
+  good-faith safe harbour; security fixes target `dev` and the latest
+  release.
+
 ## [0.3.0] — 2026-12-18
 
 ### Added
