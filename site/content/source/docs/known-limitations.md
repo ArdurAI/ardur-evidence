@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "bcdb3ed966610bf117ad2f2698d4761878a7e668679e558899d69f1a860f7a4c"
+source_sha256: "d5d18dcd65b202cc570de642ab54b29ca515f4ba6295a32d75d5db31bddca270"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -88,9 +88,11 @@ adapter's receipt directory. Starting another session preserves both the
 total and per-class limits. The adapter stores each signed trace under
 `<adapter directory>/<sha256(jti)>/<trace directory>/receipts.jsonl`.
 It locks the grant before the trace and holds both locks through verification,
-the budget check and the receipt append. Work grows with the active grant's
-history. An unreadable or invalid journal blocks that grant alone. A new
-passport starts a new chain even if the session ID stays the same.
+the budget check and the receipt append. Each call verifies every receipt
+already recorded for the active grant again, so calls take longer as the
+grant's history grows. A new passport starts from an empty history. An
+unreadable or invalid journal blocks that grant alone. A new passport starts
+a new chain even if the session ID stays the same.
 
 Reissue active passports when upgrading from the flat directory layout.
 Earlier journals remain available for offline verification and do not

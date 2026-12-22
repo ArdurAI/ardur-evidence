@@ -71,9 +71,11 @@ adapter's receipt directory. Starting another session preserves both the
 total and per-class limits. The adapter stores each signed trace under
 `<adapter directory>/<sha256(jti)>/<trace directory>/receipts.jsonl`.
 It locks the grant before the trace and holds both locks through verification,
-the budget check and the receipt append. Work grows with the active grant's
-history. An unreadable or invalid journal blocks that grant alone. A new
-passport starts a new chain even if the session ID stays the same.
+the budget check and the receipt append. Each call verifies every receipt
+already recorded for the active grant again, so calls take longer as the
+grant's history grows. A new passport starts from an empty history. An
+unreadable or invalid journal blocks that grant alone. A new passport starts
+a new chain even if the session ID stays the same.
 
 Reissue active passports when upgrading from the flat directory layout.
 Earlier journals remain available for offline verification and do not
