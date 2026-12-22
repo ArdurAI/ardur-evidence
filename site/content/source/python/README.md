@@ -2,7 +2,7 @@
 title: "Ardur — Python Reference Implementation"
 description: "The public Python runtime for Ardur lives here: a runtime governance and evidence layer for AI agents that issues signed mission passports, enforces them at execution time, and rec"
 source_path: "python/README.md"
-source_sha256: "802d406738488e403c928ea1b1a63e34fdedb8e2182a9745d19a61fefa504350"
+source_sha256: "4b980a4e9fed0859d083ad1faba1397afb15eb659318b1a884b1062d31ac5ee0"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["runtime-boundary"]
@@ -104,7 +104,8 @@ are explicit verifier inputs whose fingerprints must be checked out of band.
 See
 [`docs/specs/offline-verification-bundle-v0.1.md`](/__ardur_internal__/source/docs/specs/offline-verification-bundle-v0.1/).
 
-Correlate a verified receipt journal with an explicit local sensor format:
+From a source checkout, in `python/`, correlate a verified receipt journal with
+an explicit local sensor format:
 
 ```bash
 ardur evidence correlate \
@@ -273,7 +274,7 @@ provider prices are hard-coded or fetched on the authorization hot path.
 
 ## Protocol identifier rename
 
-This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before the rename, they won't validate against this code, and that's intentional.
+This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before that rename, applied on 2026-04-27, they won't validate against this code, and that's intentional. The 2026-09-29 rename of the project and repository to Ardur Evidence did not change protocol identifiers, so receipts issued since April 2026 stay valid.
 
 Full reasoning is in [`docs/specs/README.md`](/__ardur_internal__/source/docs/specs/readme/) under "Protocol identifier rename."
 

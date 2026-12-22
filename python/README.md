@@ -47,7 +47,7 @@ Ardur refuses a partial private key. If the first start crashed, stop signers
 and confirm the private file is incomplete and no public key exists. Delete
 only the partial `passport_private.pem` and restart. If the files disagree,
 preserve both and confirm the signing identity before following the
-[key setup and recovery instructions](../docs/reference/cli.md#mission-passport-key-setup-and-recovery).
+[key setup and recovery instructions](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/reference/cli.md#mission-passport-key-setup-and-recovery).
 
 Run the conservative personal action-firewall proof with one command:
 
@@ -68,7 +68,7 @@ Every durable receipt sink also queues an idempotent local transparency-anchor
 sidecar. Network submission is a separate `ardur anchor` operation, and
 `ardur verify --anchor-bundle ...` verifies completed proofs offline with an
 independently supplied log public key. See
-[`docs/specs/transparency-anchor-v0.1.md`](../docs/specs/transparency-anchor-v0.1.md).
+[`docs/specs/transparency-anchor-v0.1.md`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/transparency-anchor-v0.1.md).
 
 The package also ships a no-service offline verifier and synthetic full-evidence
 fixture:
@@ -85,9 +85,10 @@ ardur-verify ./offline-fixture/offline-verification-v0.1.json \
 The evidence bundle never supplies its own trusted keys. The three public PEMs
 are explicit verifier inputs whose fingerprints must be checked out of band.
 See
-[`docs/specs/offline-verification-bundle-v0.1.md`](../docs/specs/offline-verification-bundle-v0.1.md).
+[`docs/specs/offline-verification-bundle-v0.1.md`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/offline-verification-bundle-v0.1.md).
 
-Correlate a verified receipt journal with an explicit local sensor format:
+From a source checkout, in `python/`, correlate a verified receipt journal with
+an explicit local sensor format:
 
 ```bash
 ardur evidence correlate \
@@ -102,7 +103,7 @@ This is a no-network offline inspection path. Imported Tetragon/Falco or
 normalized JSON is `imported_unverified`; match confidence does not authenticate
 the sensor or prove complete coverage. Reports exclude raw commands, paths,
 destinations, source identifiers, credentials, and local paths. See the
-[`Runtime Evidence Correlation Profile`](../docs/specs/runtime-evidence-correlation-v0.1.md).
+[`Runtime Evidence Correlation Profile`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/runtime-evidence-correlation-v0.1.md).
 
 Export a verified receipt chain as redacted JSONL or standards-shaped
 OTLP/HTTP JSON traces and logs:
@@ -137,7 +138,7 @@ python ../scripts/run-linux-governance-benchmark.py \
 Smoke mode validates execution and report shape; it is not performance
 evidence. The manual Linux stress profile and optional paired-sensor contract
 are documented in the
-[`Linux Governance Overhead Harness`](../docs/benchmarks/linux-governance-overhead.md).
+[`Linux Governance Overhead Harness`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/benchmarks/linux-governance-overhead.md).
 
 Generate and self-verify the synthetic DRP draft-10 profile fixture:
 
@@ -154,7 +155,7 @@ context facts, and a verification report. Its concrete action includes the
 resource, arguments, side-effect class, and cwd enforced by the profile. It is
 implementation evidence, not raw RFC 3161 proof, independent interoperability,
 IETF conformance, or current revocation evidence. See
-[`docs/specs/ardur-drp-profile-v0.1.md`](../docs/specs/ardur-drp-profile-v0.1.md).
+[`docs/specs/ardur-drp-profile-v0.1.md`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/ardur-drp-profile-v0.1.md).
 
 ## Ardur Personal Hub
 
@@ -222,7 +223,7 @@ unique `risk_request_id`; after `PERMIT`, the executor must call
 `record_risk_outcome(..., outcome="committed")` once execution may have
 started, or use `outcome="released"` only when it never started. Unresolved or
 quarantined reservations block session finalization. See the full
-[risk-budget reference](../docs/reference/risk-budgets.md) for schemas,
+[risk-budget reference](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/reference/risk-budgets.md) for schemas,
 failure behavior, privacy, and cost boundaries.
 
 Library deployments that enable Biscuit JWT-SVID holder binding configure a
@@ -241,7 +242,7 @@ unusable socket fails startup. The fetched private key remains in memory and is
 not written by this path. `ardur start` also exposes operator-owned bundle,
 Biscuit issuer-public-key, trust-domain, and audience settings for the inbound
 verification described above. See the
-[S0–S2 workload-identity reference](../docs/reference/spiffe-workload-identity.md).
+[S0–S2 workload-identity reference](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/reference/spiffe-workload-identity.md).
 
 Neither startup acquisition nor peer verification resolves identity from
 SPIRE during credential issuance. Python credential `spiffe_id` values remain
@@ -251,14 +252,14 @@ Library adapters for metered tools can also configure operator-owned quote
 snapshots and signed session/agent/lineage spend ceilings. The proxy reserves
 integer token and currency-micro upper bounds before returning `PERMIT`, then
 settles trusted usage or conservatively quarantines missing evidence. See the
-[pre-action spend budget reference](../docs/reference/spend-budgets.md); no
+[pre-action spend budget reference](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/reference/spend-budgets.md); no
 provider prices are hard-coded or fetched on the authorization hot path.
 
 ## Protocol identifier rename
 
-This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before the rename, they won't validate against this code, and that's intentional.
+This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before that rename, applied on 2026-04-27, they won't validate against this code, and that's intentional. The 2026-09-29 rename of the project and repository to Ardur Evidence did not change protocol identifiers, so receipts issued since April 2026 stay valid.
 
-Full reasoning is in [`docs/specs/README.md`](../docs/specs/README.md) under "Protocol identifier rename."
+Full reasoning is in [`docs/specs/README.md`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/README.md) under "Protocol identifier rename."
 
 ## What's not here yet
 
@@ -272,4 +273,4 @@ One more caveat: the package imports cleanly and the AST parses. If something im
 
 ## License
 
-MIT — see [LICENSE](../LICENSE).
+MIT — see [LICENSE](https://github.com/ArdurAI/ardur-evidence/blob/dev/LICENSE).

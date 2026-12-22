@@ -327,11 +327,12 @@ Receipts are written to:
 $ARDUR_CC_HOOK_DIR/<trace_id>/receipts.jsonl
 ```
 
-Default when `ARDUR_CC_HOOK_DIR` is not set:
-
-```text
-~/.vibap/claude-code-hook/<trace_id>/receipts.jsonl
-```
+When `ARDUR_CC_HOOK_DIR` is not set, receipts go under the Ardur home at
+`<Ardur home>/claude-code-hook/<trace_id>/receipts.jsonl`. The Ardur home is
+`VIBAP_HOME` if set, then `ARDUR_HOME` if set, then an existing `.vibap` folder
+in the current directory, then `~/.vibap`. `ardur protect claude-code` creates
+the project's `.vibap` and prints a launch command that sets `VIBAP_HOME` to it,
+so a protected project's receipts are under `<project>/.vibap/claude-code-hook/`.
 
 Subagent lifecycle observations for the same trace are also written to:
 
@@ -341,24 +342,24 @@ $ARDUR_CC_HOOK_DIR/<trace_id>/subagents.jsonl
 
 ## Verify a receipt chain
 
+With `VIBAP_HOME` set as in the launch command printed by
+`ardur protect claude-code`:
+
 ```bash
-PYTHONPATH=python python3 -c "
-from pathlib import Path
-from vibap.receipt import verify_chain
-from vibap.passport import load_existing_public_key
-jwts = Path('~/.vibap/claude-code-hook/<trace>/receipts.jsonl').expanduser().read_text().splitlines()
-jwts = [j.strip() for j in jwts if j.strip()]
-pk = load_existing_public_key()
-verify_chain(jwts, pk)
-print('chain ok:', len(jwts), 'receipts')
-"
+ardur verify --chain-only \
+  --receipt-public-key "$VIBAP_HOME/keys/passport_public.pem" \
+  "$VIBAP_HOME/claude-code-hook/<trace_id>/receipts.jsonl"
 ```
 
 ## Boundaries
 
-This plugin captures at the **tool-call boundary** — every Claude Code tool
-invocation (`Read`, `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`,
-`Agent`, MCP tools) is signed and chained.
+This plugin captures at the **tool-call boundary**. For each Claude Code tool
+call that reaches the installed hook (`Read`, `Edit`, `Write`, `Bash`,
+`WebFetch`, `WebSearch`, `Agent`, MCP tools), Ardur signs and chains a receipt
+of its decision when the receipt can be created. If a receipt cannot be created
+or appended, for example because the signing key is missing or the journal is
+unavailable, invalid or full, the call is denied and that denial can leave no
+receipt.
 
 What is **not** captured today:
 
@@ -370,10 +371,10 @@ What is **not** captured today:
 - **Provider-side reasoning, hidden state, server-side tool calls** — out
   of scope by definition for any local tool.
 
-The roadmap closes these gaps in phases: v0.2 adds filesystem snapshots,
-v0.5 adds Linux eBPF kernel-level capture, v1.0 adds macOS Endpoint
-Security Framework. See [`docs/coverage-map.md`](../../docs/coverage-map.md)
-for the full per-tool audit.
+These effects are outside this plugin. On Linux, the separate kernel lane and
+`ardur run`, both Preview, observe or enforce some of them; see the
+[support levels](../../docs/support-levels.md). See
+[`docs/coverage-map.md`](../../docs/coverage-map.md) for the full per-tool audit.
 
 Other notes:
 
@@ -405,4 +406,5 @@ The plugin should contain `.claude-plugin/plugin.json` and `hooks/hooks.json`.
 **Receipts are not appearing**
 
 Confirm `python3` is on PATH for Claude Code and that
-`~/.vibap/claude-code-hook/` is writable.
+the `claude-code-hook` folder under your Ardur home (see
+[Where receipts live](#where-receipts-live)) is writable.

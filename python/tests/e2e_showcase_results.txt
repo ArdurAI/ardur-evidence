@@ -1,7 +1,7 @@
 ============================= test session starts ==============================
-platform darwin -- Python 3.13.13, pytest-9.0.3, pluggy-1.6.0 -- /Users/gnutakki/.hermes/workspace/projects/ardur/repo/ardur-public/python/.venv/bin/python
+platform darwin -- Python 3.13.13, pytest-9.0.3, pluggy-1.6.0 -- <repo>/python/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /Users/gnutakki/.hermes/workspace/projects/ardur/repo/ardur-public/python
+rootdir: <repo>/python
 configfile: pyproject.toml
 plugins: cov-6.3.0, langsmith-0.8.4, anyio-4.13.0
 collecting ... collected 28 items

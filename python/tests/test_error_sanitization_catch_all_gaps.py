@@ -230,7 +230,7 @@ class TestProxyGetExceptionReturns500:
             # Patch metrics.render to raise during GET /metrics
             with patch("vibap.proxy.ardur_metrics") as mock_metrics:
                 mock_metrics.render.side_effect = RuntimeError(
-                    "secret internal path /Users/gnutakki/.ardur/keys"
+                    "secret internal path /Users/example/.ardur/keys"
                 )
                 mock_metrics.requests_total.inc.return_value = None
                 req = urllib.request.Request(base + "/metrics")
