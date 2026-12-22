@@ -2,7 +2,7 @@
 title: "Ardur Personal Hub HTTP API"
 description: "The Hub is the local service started by `ardur hub`. It accepts evidence"
 source_path: "docs/reference/personal-hub-api.md"
-source_sha256: "bdb7a539cbc352a904e0477b68c0730f1a867e4db67ceecf7623c33469760540"
+source_sha256: "cfaff565a6b25b565821bd2b1226956ba792a6c4c92d41c76efcc9dc15f3078b"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -23,7 +23,7 @@ adapter, and signs that evidence into the same Execution Receipt chain as the
 protocol path. This page is the API reference; for setup see
 [`../guides/ardur-personal-hub.md`](/__ardur_internal__/source/docs/guides/ardur-personal-hub/).
 
-Source: [`python/vibap/personal_hub.py`](https://github.com/ArdurAI/ardur/blob/__ARDUR_SOURCE_REF__/python/vibap/personal_hub.py).
+Source: [`python/vibap/personal_hub.py`](https://github.com/ArdurAI/ardur-evidence/blob/__ARDUR_SOURCE_REF__/python/vibap/personal_hub.py).
 
 ## Bind Address
 
@@ -39,7 +39,7 @@ Every endpoint except `GET /health` requires the Hub token written by
 | Where | How |
 |---|---|
 | Header (preferred) | `X-Ardur-Hub-Token: <token>` |
-| Header (alternate) | `Authorization: Bearer <token>` |
+| Header (alternate) | `Authorization: Bearer <hub-token>` |
 | Query (only for `GET /` and `GET /dashboard`) | `?token=<token>` |
 
 The token is compared with constant-time `secrets.compare_digest`. Missing or
@@ -76,14 +76,16 @@ allowed via header *or* `?token=`. Response is `text/html` with strict CSP
 
 ### `GET /v1/status`
 
-Returns Hub state suitable for `ardur status`:
+Returns Hub state suitable for `ardur status`. Examples use `<ardur-home>`
+placeholders; real local API responses include the configured local Ardur home
+path.
 
 ```json
 {
   "ok": true,
   "schema_version": "...",
   "version": "...",
-  "home": "/Users/.../.vibap",
+  "home": "<ardur-home>",
   "verifier_id": "...",
   "hub_url": "http://127.0.0.1:8765",
   "sessions": 0,

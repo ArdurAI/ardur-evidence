@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from functools import partial
+from typing import Any, Mapping
 
+from .hook_scope import HookScope, OutsideScope, listed_mcp
 from .passport import MAX_DELEGATION_DEPTH
 
 
@@ -17,7 +19,18 @@ def _policy_metadata(
     tool_name: str,
     arguments: dict[str, Any],
     target: str,
+    policy_metadata: Mapping[str, Any] | None = None,
 ) -> tuple[str, str, str]:
+    if isinstance(policy_metadata, Mapping):
+        action_class = policy_metadata.get("action_class")
+        resource_family = policy_metadata.get("resource_family")
+        side_effect_class = policy_metadata.get("side_effect_class")
+        if all(
+            isinstance(item, str) and item
+            for item in (action_class, resource_family, side_effect_class)
+        ):
+            return str(action_class), str(resource_family), str(side_effect_class)
+
     proxy_module = _proxy_module()
     action_class = proxy_module._policy_action_class(tool_name)
     resource_family = proxy_module._policy_resource_family(
@@ -111,15 +124,57 @@ def _check_resource_scope(
     arguments: dict[str, Any],
     target: str,
     session_state: dict[str, Any],
+    *,
+    hook_scope: HookScope | None = None,
 ) -> list[str]:
-    del tool_name, target, session_state
+    del target, session_state
     proxy_module = _proxy_module()
     resource_scope = list(passport_dict.get("resource_scope", []) or [])
     cwd = passport_dict.get("cwd")
+    outside = False
+    if isinstance(hook_scope, HookScope):
+        # Bash duplicates the command in its display target. Scan it as a
+        # command even on fallback, keeping any caller-supplied target.
+        if (
+            hook_scope.adapter == "claude"
+            and tool_name == "Bash"
+            and isinstance(arguments.get("command"), str)
+            and arguments["command"] == arguments.get("target")
+        ):
+            arguments = arguments.copy()
+            arguments.pop("target", None)
+            arguments.update(hook_scope.raw)
+        listed = listed_mcp(passport_dict, tool_name, hook_scope.raw) is not None
+        try:
+            projected = hook_scope.project(
+                tool_name,
+                arguments,
+                cwd,
+                resource_scope,
+                protected="hook_protect" in passport_dict,
+                listed=listed,
+            )
+        except OutsideScope:
+            outside = True
+        except (OSError, ValueError, RuntimeError):
+            # Incomplete projection. Keep the original resource decision.
+            pass
+        else:
+            if projected is not arguments:
+                ok, reason = proxy_module._check_resource_scope(
+                    projected, resource_scope, cwd=cwd
+                )
+                if ok:
+                    return []
+                if listed:
+                    # The generic scan can miss resources embedded in prose.
+                    return [reason]
     ok, reason = proxy_module._check_resource_scope(arguments, resource_scope, cwd=cwd)
-    if ok:
-        return []
-    return [reason]
+    if not ok:
+        return [reason]
+    if outside:
+        return ["target resolves outside resource_scope"]
+    return []
 
 
 def _check_cwd_confinement(
@@ -141,17 +196,23 @@ def _check_side_effect_class(
     arguments: dict[str, Any],
     target: str,
     session_state: dict[str, Any],
+    *,
+    policy_metadata: Mapping[str, Any] | None = None,
 ) -> list[str]:
     del session_state
     _action_class, _resource_family, side_effect_class = _policy_metadata(
         tool_name,
         arguments,
         target,
+        policy_metadata,
     )
     allowed_side_effect_classes = list(
         passport_dict.get("allowed_side_effect_classes", []) or []
     )
-    if allowed_side_effect_classes and side_effect_class not in allowed_side_effect_classes:
+    if (
+        allowed_side_effect_classes
+        and side_effect_class not in allowed_side_effect_classes
+    ):
         return [
             (
                 f"side_effect_class '{side_effect_class}' not in allowed "
@@ -167,11 +228,14 @@ def _check_per_class_budget(
     arguments: dict[str, Any],
     target: str,
     session_state: dict[str, Any],
+    *,
+    policy_metadata: Mapping[str, Any] | None = None,
 ) -> list[str]:
     _action_class, _resource_family, side_effect_class = _policy_metadata(
         tool_name,
         arguments,
         target,
+        policy_metadata,
     )
     per_class_caps = dict(passport_dict.get("max_tool_calls_per_class", {}) or {})
     if side_effect_class not in per_class_caps:
@@ -200,6 +264,9 @@ def evaluate_native_denials(
     arguments: dict[str, Any],
     target: str,
     session_state: dict[str, Any],
+    policy_metadata: Mapping[str, Any] | None = None,
+    *,
+    hook_scope: HookScope | None = None,
 ) -> list[str]:
     """Return the first native denial reason, or [] when native policy allows."""
     checks = (
@@ -207,13 +274,22 @@ def evaluate_native_denials(
         _check_forbidden_tools,
         _check_tool_scope,
         _check_session_budget,
-        _check_resource_scope,
+        partial(_check_resource_scope, hook_scope=hook_scope),
         _check_cwd_confinement,
-        _check_side_effect_class,
-        _check_per_class_budget,
     )
     for check in checks:
         reasons = check(passport_dict, tool_name, arguments, target, session_state)
+        if reasons:
+            return reasons
+    for check in (_check_side_effect_class, _check_per_class_budget):
+        reasons = check(
+            passport_dict,
+            tool_name,
+            arguments,
+            target,
+            session_state,
+            policy_metadata=policy_metadata,
+        )
         if reasons:
             return reasons
     return []

@@ -2,7 +2,7 @@
 title: "Deploy"
 description: "Deployment material for running Ardur on Kubernetes. Two parallel concerns live here:"
 source_path: "deploy/README.md"
-source_sha256: "03adcc6f89b346f9e492f5c7d2e9a6ed3c547ca1c2545669c7d3d45365298ea7"
+source_sha256: "2b9ffd1840fd1d260289956a50504cf1ed988cfe33b9eaedbf6d9796def9c3a2"
 weight: 100
 maturity: ["in-progress"]
 claim_types: ["deployment"]
@@ -23,6 +23,16 @@ Deployment material for running Ardur on Kubernetes. Two parallel concerns live 
 - **`deploy/helm/ardur/`** — Helm chart that deploys the Ardur runtime itself (proxy, governance engine, admission webhook, CRD operator) into a cluster that already has SPIRE.
 
 The two are deliberately independent. A team that's already standardised on a different SPIFFE deployment path can use Ardur's chart against their own SPIRE; a team that's exploring Ardur for the first time can bring up SPIRE from `k8s/spire/` and the Ardur runtime from `helm/ardur/` in sequence.
+
+## Mission Passport keys in non-root pods
+
+Kubernetes Secret volume files are owned by root. A non-root signer cannot
+read a root-owned `0600` key. Setting `fsGroup` adds group permissions that
+Ardur refuses on the private key symlink target. Use an init container to
+copy the pair into a shared `emptyDir`. Make the signing user the owner of
+`passport_private.pem` and set its mode to `0600`. Point the signer at the
+copies and recreate the pod when the Secret changes. See
+[key setup and recovery](/__ardur_internal__/source/docs/reference/cli/#mission-passport-key-setup-and-recovery).
 
 ## Maturity bar
 

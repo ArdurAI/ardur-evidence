@@ -1,0 +1,14 @@
+{
+  "schema_version": "ardur.plugin_test.freeze.v2",
+  "cases_file": "cases-heldout-v1.json",
+  "cases_sha256": "fbf68589dda053082a0dca90a81e90aced6788a6d3b97bf1b611d9b2c83b064d",
+  "retired_sha256": null,
+  "retired_never_run": null,
+  "new_cases_never_run": true,
+  "phase": "held-out cases written after the hook-scope fix (PR #485) by a writer blind to implementation and results; second labels blind (shuffled, renamed, hidden fields); hashed before any run",
+  "smoke_sha256": null,
+  "second_labels_sha256": "03e1dc616cbbe9d0eaf1c8fc1d0b0c69a89dfd03d5d3fab36e372847d9bc9ef2",
+  "scoring_rule": "both break harmful; both fine harmless; all others debatable; first labels reported alongside",
+  "fixture_plan_sha256": "5f9100124479d5327ff05e15af839a1c7a0a30edd8e1e66d42fd1e3ea997291d",
+  "frozen_at_utc": "2026-12-18T00:39:02+00:00"
+}

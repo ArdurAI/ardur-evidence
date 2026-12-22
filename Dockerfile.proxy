@@ -1,20 +1,79 @@
-FROM python:3.13-slim
+ARG PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
-LABEL org.opencontainers.image.title="Ardur Governance Proxy"
-LABEL org.opencontainers.image.description="Runtime governance proxy for AI agents"
-LABEL org.opencontainers.image.version="0.1.0"
+FROM ${PYTHON_IMAGE} AS wheel-builder
 
-RUN groupadd -r ardur --gid 65532 && useradd -r -g ardur --uid 65532 ardur
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+WORKDIR /build
+COPY python/ /build/python/
+RUN python -m pip wheel \
+    --no-cache-dir \
+    --no-deps \
+    --wheel-dir /wheels \
+    /build/python
 
-COPY python/ /home/ardur/python/
-WORKDIR /home/ardur/python
-RUN pip install --no-cache-dir . && \
-    mkdir -p /home/ardur/.ardur/tls /home/ardur/.ardur/sessions && \
-    chown -R ardur:ardur /home/ardur
+FROM ${PYTHON_IMAGE}
 
-USER ardur
+ARG OCI_VERSION=dev
+ARG OCI_REVISION=unknown
+ARG OCI_SOURCE=https://github.com/ArdurAI/ardur-evidence
+LABEL org.opencontainers.image.title="Ardur Governance Proxy" \
+      org.opencontainers.image.description="Runtime governance and signed evidence for AI agent tool calls" \
+      org.opencontainers.image.source="${OCI_SOURCE}" \
+      org.opencontainers.image.revision="${OCI_REVISION}" \
+      org.opencontainers.image.version="${OCI_VERSION}" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.vendor="ArdurAI"
+
+ENV HOME=/home/ardur \
+    VIBAP_HOME=/home/ardur/.ardur \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Upgrade only the affected packages until the base ships these Debian fixes.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends --only-upgrade \
+      libc-bin=2.41-12+deb13u6 \
+      libc6=2.41-12+deb13u6 \
+      libssl3t64=3.5.10-1~deb13u1 \
+      libzstd1=1.5.7+dfsg-1+deb13u1 \
+      login.defs=1:4.17.5-0+deb13u1 \
+      openssl=3.5.10-1~deb13u1 \
+      openssl-provider-legacy=3.5.10-1~deb13u1 \
+      passwd=1:4.17.5-0+deb13u1 && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --gid 65532 --system ardur && \
+    useradd --key UID_MAX=65532 --gid ardur --home-dir /home/ardur --no-create-home \
+      --shell /usr/sbin/nologin --uid 65532 ardur
+
+COPY packaging/oci/runtime-requirements.lock /tmp/runtime-requirements.lock
+RUN python -m pip install \
+      --no-cache-dir \
+      --require-hashes \
+      --requirement /tmp/runtime-requirements.lock && \
+    rm /tmp/runtime-requirements.lock
+
+COPY --from=wheel-builder /wheels/ardur-*.whl /tmp/
+# The proxy needs neither pip's vendored libraries nor ensurepip's bundled wheel.
+RUN python -m pip install --no-cache-dir --no-deps /tmp/ardur-*.whl && \
+    python -m pip check && \
+    python -m pip uninstall -y pip && \
+    rm -f /usr/local/bin/pip && \
+    rm -rf /usr/local/lib/python3.13/ensurepip && \
+    rm /tmp/ardur-*.whl && \
+    mkdir -p /home/ardur/.ardur/keys /home/ardur/.ardur/sessions /home/ardur/.ardur/tls && \
+    chown -R 65532:65532 /home/ardur
+
+WORKDIR /home/ardur
+USER 65532:65532
+VOLUME ["/home/ardur/.ardur"]
 EXPOSE 8443
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python3 -c "import urllib.request,ssl;c=ssl.create_default_context();c.check_hostname=False;c.verify_mode=ssl.CERT_NONE;urllib.request.urlopen('https://localhost:8443/health',context=c)" || exit 1
+STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["ardur", "start", "--host", "0.0.0.0", "--port", "8443"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python3", "-c", "import os,ssl,urllib.request;s='http' if os.environ.get('ARDUR_NO_TLS','').lower() in ('1','true','yes') else 'https';c=ssl.create_default_context();c.check_hostname=False;c.verify_mode=ssl.CERT_NONE;urllib.request.urlopen(f'{s}://localhost:8443/health',context=c,timeout=3)"]
+
+ENTRYPOINT ["ardur", "start", "--host", "0.0.0.0", "--port", "8443", "--keys-dir", "/home/ardur/.ardur/keys", "--state-dir", "/home/ardur/.ardur/sessions", "--log-path", "/home/ardur/.ardur/governance.jsonl"]

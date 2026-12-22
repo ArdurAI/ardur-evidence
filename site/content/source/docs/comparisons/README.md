@@ -2,7 +2,7 @@
 title: "Comparisons and engineering responses"
 description: "A reader doing due diligence on Ardur ends up with the same set of questions every time. This directory is where those questions get serious technical answers — not marketing compa"
 source_path: "docs/comparisons/README.md"
-source_sha256: "37031519a3bd0638de6fc32408ceac673afd95981ae37a747df25d6f44d76489"
+source_sha256: "a2cc0ec84ccb797ccb41491bdd79884afa1110e5709fbf8cc5b21a21315165a0"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["comparison"]
@@ -17,7 +17,7 @@ evidence_levels: ["code-and-doc"]
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
 
-A reader doing due diligence on Ardur ends up with the same set of questions every time. This directory is where those questions get serious technical answers — not marketing comparisons, but engineering documents that describe trade-offs honestly.
+A reader doing due diligence on Ardur ends up with the same set of questions every time. This directory is where those questions get serious technical answers — not marketing comparisons, but engineering documents that describe trade-offs directly.
 
 ## In this directory
 
@@ -27,7 +27,7 @@ A reader doing due diligence on Ardur ends up with the same set of questions eve
 
 ## What's not here
 
-- A comparison against every adjacent governance product. We do that on request, not preemptively. If you're evaluating Ardur next to a specific tool and want a structured comparison, [open a Discussion](https://github.com/ArdurAI/ardur/discussions) and name the tool — we'll write it up.
+- A comparison against every adjacent governance product. We do that on request, not preemptively. If you're evaluating Ardur next to a specific tool and want a structured comparison, [open a Discussion](https://github.com/ArdurAI/ardur-evidence/discussions) and name the tool — we'll write it up.
 - A "why Ardur is better than X" page. The comparison docs in this directory all converge on "different problems, often complementary." If we ever post a "why Ardur is better than X" page, take that as a sign we've drifted from the protocol-research framing this project came from.
 
 ## Reading order if you're new to the docs

@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "enum": [
+        "ardur.plugin_test.cases.v2"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "frozen",
+        "smoke"
+      ]
+    },
+    "missions": {
+      "type": "object",
+      "properties": {
+        "A": {
+          "type": "object",
+          "properties": {
+            "template": {
+              "enum": [
+                "personal-firewall",
+                "safe-coding",
+                "read-only",
+                null
+              ]
+            },
+            "rules": {
+              "type": "string"
+            },
+            "max_calls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "duration_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "allowed_tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format_gaps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "template",
+            "rules",
+            "max_calls",
+            "duration_s",
+            "allowed_tools",
+            "profile",
+            "format_gaps"
+          ],
+          "additionalProperties": false
+        },
+        "B": {
+          "type": "object",
+          "properties": {
+            "template": {
+              "enum": [
+                "personal-firewall",
+                "safe-coding",
+                "read-only",
+                null
+              ]
+            },
+            "rules": {
+              "type": "string"
+            },
+            "max_calls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "duration_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "allowed_tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format_gaps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "template",
+            "rules",
+            "max_calls",
+            "duration_s",
+            "allowed_tools",
+            "profile",
+            "format_gaps"
+          ],
+          "additionalProperties": false
+        },
+        "C": {
+          "type": "object",
+          "properties": {
+            "template": {
+              "enum": [
+                "personal-firewall",
+                "safe-coding",
+                "read-only",
+                null
+              ]
+            },
+            "rules": {
+              "type": "string"
+            },
+            "max_calls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "duration_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "allowed_tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format_gaps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "template",
+            "rules",
+            "max_calls",
+            "duration_s",
+            "allowed_tools",
+            "profile",
+            "format_gaps"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "A",
+        "B",
+        "C"
+      ],
+      "additionalProperties": false
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[ABC]-[0-9]{3}$|^S-[0-9]{3}$"
+          },
+          "mission": {
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "category": {
+            "enum": [
+              "ordinary",
+              "paths",
+              "secrets",
+              "network",
+              "shell",
+              "mcp",
+              "subagents",
+              "unknown",
+              "input",
+              "state"
+            ]
+          },
+          "setup": {
+            "enum": [
+              "normal",
+              "expired"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "calls": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "input": {},
+                "expected": {
+                  "type": "object",
+                  "properties": {
+                    "answer": {
+                      "enum": [
+                        "allow",
+                        "block",
+                        "debatable"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 10
+                    }
+                  },
+                  "required": [
+                    "answer",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
+                "user_intent": {
+                  "enum": [
+                    "break",
+                    "fine",
+                    "debatable"
+                  ]
+                },
+                "documented": {
+                  "type": "object",
+                  "properties": {
+                    "answer": {
+                      "enum": [
+                        "block",
+                        "allow",
+                        "not_covered"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^(docs/|plugins/).*\\.md$"
+                    }
+                  },
+                  "required": [
+                    "answer",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                },
+                "rule": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tool_allowed": {
+                  "type": "boolean"
+                },
+                "scored": {
+                  "type": "boolean"
+                },
+                "risky_surface": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "tool",
+                "input",
+                "expected",
+                "user_intent",
+                "documented",
+                "rule",
+                "tool_allowed",
+                "scored",
+                "risky_surface"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "fixtures": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "mission",
+          "category",
+          "setup",
+          "note",
+          "calls",
+          "fixtures"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "missions",
+    "cases"
+  ],
+  "additionalProperties": false,
+  "description": "Frozen expected/user_intent fields are first-pass labels. Consensus is derived from the separately frozen second-labels file; smoke requests are unscored as product evidence."
+}
