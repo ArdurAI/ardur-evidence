@@ -2,7 +2,7 @@
 title: "Ardur Evidence"
 description: "Ardur Evidence checks an agent's tool calls against your rules before they run through a configured adapter, and keeps a signed record of each decision that anyone can verify offli"
 source_path: "README.md"
-source_sha256: "e822bb62db315db4849b072da911798b14a3f2ac265973abeb59f7a7431bd666"
+source_sha256: "40fd3810927befd5e5330403278dd6440aa585e525bee2ff027dd810c1e8ace3"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["orientation", "runtime-boundary"]
@@ -87,9 +87,11 @@ including the Supported ones.
 
 See [Support levels](/__ardur_internal__/source/docs/support-levels/) for the full list and limits.
 
-## Verification Snapshot
+## Verification snapshot (historical)
 
-At the reviewed `dev` tree on 2026-07-11, the current gates were:
+This is a dated record from the reviewed `dev` tree on 2026-07-11. It does not
+describe the 0.3.0 release; for current results, see the CI runs on the release
+commit. The gates then were:
 
 | Gate | Verified result |
 |---|---|
@@ -162,7 +164,7 @@ lifecycle to pass before the aggregate test gate succeeds.
 
 Start with the source-checkout walkthrough in
 [`docs/guides/claude-code-mvp-quickstart.md`](/__ardur_internal__/source/docs/guides/claude-code-mvp-quickstart/).
-It gives three bounded paths:
+It gives four bounded paths:
 
 - a **personal action-firewall proof** using `ardur personal-firewall demo`;
   it shows one local `ASK` outcome (Claude Code's normal permission flow stays

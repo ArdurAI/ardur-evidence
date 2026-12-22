@@ -2,7 +2,7 @@
 title: "Ardur Claude Code Plugin"
 description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "d21583797cc2c85e6b3ed3392ae5b35a70d76abb1e0a974c92c67e6cb6c24370"
+source_sha256: "3c23ea2f0c1371df5b39cec5eb1ebebaead2f5571bd860bfeecc039c575d7321"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -344,11 +344,14 @@ Receipts are written to:
 $ARDUR_CC_HOOK_DIR/<trace_id>/receipts.jsonl
 ```
 
-Default when `ARDUR_CC_HOOK_DIR` is not set:
-
-```text
-~/.vibap/claude-code-hook/<trace_id>/receipts.jsonl
-```
+When `ARDUR_CC_HOOK_DIR` is not set, receipts go under the Ardur home at
+`<Ardur home>/claude-code-hook/<trace_id>/receipts.jsonl`. The Ardur home is
+`VIBAP_HOME` if set, then `ARDUR_HOME` if set, then an existing `.vibap` folder
+in the current directory, then `~/.vibap`. `ardur protect claude-code` uses the
+home given by `--home`, `VIBAP_HOME` or `ARDUR_HOME` if one is set, and otherwise
+creates the project's `.vibap`. It prints a launch command that sets `VIBAP_HOME`
+to that home, so with no override a protected project's receipts are under
+`<project>/.vibap/claude-code-hook/`.
 
 Subagent lifecycle observations for the same trace are also written to:
 
@@ -358,24 +361,30 @@ $ARDUR_CC_HOOK_DIR/<trace_id>/subagents.jsonl
 
 ## Verify a receipt chain
 
+The launch command sets `VIBAP_HOME` only for Claude Code. In the shell where
+you verify, set it to the same home first:
+
 ```bash
-PYTHONPATH=python python3 -c "
-from pathlib import Path
-from vibap.receipt import verify_chain
-from vibap.passport import load_existing_public_key
-jwts = Path('~/.vibap/claude-code-hook/<trace>/receipts.jsonl').expanduser().read_text().splitlines()
-jwts = [j.strip() for j in jwts if j.strip()]
-pk = load_existing_public_key()
-verify_chain(jwts, pk)
-print('chain ok:', len(jwts), 'receipts')
-"
+export VIBAP_HOME=/path/to/.vibap
+ardur verify --chain-only \
+  --receipt-public-key "$VIBAP_HOME/keys/passport_public.pem" \
+  "$VIBAP_HOME/claude-code-hook/<trace_id>/receipts.jsonl"
 ```
 
 ## Boundaries
 
-This plugin captures at the **tool-call boundary** — every Claude Code tool
-invocation (`Read`, `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`,
-`Agent`, MCP tools) is signed and chained.
+This plugin captures at the **tool-call boundary**. For each Claude Code tool
+call that reaches the installed hook (`Read`, `Edit`, `Write`, `Bash`,
+`WebFetch`, `WebSearch`, `Agent`, MCP tools), Ardur signs and chains a receipt
+of its decision before the call runs, when the receipt can be created. If that
+receipt cannot be created or appended, for example because the signing key is
+missing or the journal is unavailable, invalid or full, the call is denied and
+that denial can leave no receipt.
+
+After a permitted call finishes, Ardur adds a second receipt with a digest of
+the result. Claude Code does not let a post-call hook block, so if that second
+receipt cannot be written, the call has already run and its post-call receipt
+is missing.
 
 What is **not** captured today:
 
@@ -387,10 +396,10 @@ What is **not** captured today:
 - **Provider-side reasoning, hidden state, server-side tool calls** — out
   of scope by definition for any local tool.
 
-The roadmap closes these gaps in phases: v0.2 adds filesystem snapshots,
-v0.5 adds Linux eBPF kernel-level capture, v1.0 adds macOS Endpoint
-Security Framework. See [`docs/coverage-map.md`](/__ardur_internal__/source/docs/coverage-map/)
-for the full per-tool audit.
+These effects are outside this plugin. On Linux, the separate kernel lane and
+`ardur run`, both Preview, observe or enforce some of them; see the
+[support levels](/__ardur_internal__/source/docs/support-levels/). See
+[`docs/coverage-map.md`](/__ardur_internal__/source/docs/coverage-map/) for the full per-tool audit.
 
 Other notes:
 
@@ -422,4 +431,5 @@ The plugin should contain `.claude-plugin/plugin.json` and `hooks/hooks.json`.
 **Receipts are not appearing**
 
 Confirm `python3` is on PATH for Claude Code and that
-`~/.vibap/claude-code-hook/` is writable.
+the `claude-code-hook` folder under your Ardur home (see
+[Where receipts live](#where-receipts-live)) is writable.

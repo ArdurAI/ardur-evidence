@@ -23,7 +23,7 @@ These are configured-boundary proofs. The file-state checks are not
 independent process/kernel observation, and the no-key harness does not execute
 a live provider.
 
-## Current Verification Snapshot
+## Verification Snapshot (historical)
 
 At the reviewed `dev` tree on 2026-07-11:
 

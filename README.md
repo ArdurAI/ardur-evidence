@@ -70,9 +70,11 @@ including the Supported ones.
 
 See [Support levels](docs/support-levels.md) for the full list and limits.
 
-## Verification Snapshot
+## Verification snapshot (historical)
 
-At the reviewed `dev` tree on 2026-07-11, the current gates were:
+This is a dated record from the reviewed `dev` tree on 2026-07-11. It does not
+describe the 0.3.0 release; for current results, see the CI runs on the release
+commit. The gates then were:
 
 | Gate | Verified result |
 |---|---|
@@ -145,7 +147,7 @@ lifecycle to pass before the aggregate test gate succeeds.
 
 Start with the source-checkout walkthrough in
 [`docs/guides/claude-code-mvp-quickstart.md`](docs/guides/claude-code-mvp-quickstart.md).
-It gives three bounded paths:
+It gives four bounded paths:
 
 - a **personal action-firewall proof** using `ardur personal-firewall demo`;
   it shows one local `ASK` outcome (Claude Code's normal permission flow stays
