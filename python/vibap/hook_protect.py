@@ -527,14 +527,22 @@ def protect_decision(
     return PolicyDecision("protect", "Protect", "Allow", ("within Protect rules",))
 
 
+
+
 def evaluate_host_policy(
-    event: Any, claims: Mapping[str, Any], hook_scope: HookScope | None
+    event: Any,
+    claims: Mapping[str, Any],
+    hook_scope: HookScope | None,
+    *,
+    session_state: Mapping[str, Any],
 ) -> tuple[str, list[PolicyDecision]]:
     """Apply the shared backend chain and the host's optional Protect checks."""
     from .claude_code_hook import _evaluate_composed_policy
     from .policy_backend import compose_decisions
 
-    _, decisions = _evaluate_composed_policy(event, dict(claims), hook_scope=hook_scope)
+    _, decisions = _evaluate_composed_policy(
+        event, dict(claims), session_state=session_state, hook_scope=hook_scope
+    )
     if "hook_protect" in claims:
         decisions.insert(0, protect_decision(claims, event.tool_name, hook_scope))
     final, _ = compose_decisions(decisions)

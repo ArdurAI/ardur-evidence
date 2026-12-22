@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, BinaryIO, ClassVar, Iterator, Mapping, Optional
+from typing import Any, BinaryIO, Callable, ClassVar, Iterator, Mapping, Optional
 
 import jwt
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -136,32 +136,16 @@ def _try_chmod_0700_warn(target: Path) -> None:
         )
 
 
-def _default_home_dir() -> Path:
-    """Pure path resolver — no filesystem mutation.
-
-    Returns ``$VIBAP_HOME`` (if set and non-empty) or the first viable
-    candidate from ``$CWD/.vibap`` / ``$HOME/.vibap``.  Does NOT create
-    directories or chmod anything; call :func:`_ensure_default_home_dir`
-    to materialise the home with 0o700 on first actual use.
-    """
-    explicit = os.environ.get("VIBAP_HOME", "").strip()
-    if explicit:
-        return Path(explicit).expanduser()
-
-    candidates = [
-        Path.cwd() / ".vibap",
-        Path.home() / ".vibap",
-    ]
-    for candidate in candidates:
-        target = candidate.expanduser()
-        # Pure resolver: return the first candidate whose parent exists
-        # (so we know the filesystem is reachable) without creating anything.
-        try:
-            if target.parent.is_dir():
-                return target
-        except OSError:
-            continue
-    raise OSError("unable to determine a writable VIBAP home directory")
+def _default_home_dir(*, project: bool = False) -> Path:
+    """Resolve without writing. Only explicit project setup creates a local home."""
+    for name in ("VIBAP_HOME", "ARDUR_HOME"):
+        explicit = os.environ.get(name, "").strip()
+        if explicit:
+            return Path(explicit).expanduser()
+    local = Path.cwd() / ".vibap"
+    if project or local.is_dir():
+        return local
+    return Path.home() / ".vibap"
 
 
 def _ensure_default_home_dir() -> Path:
@@ -172,7 +156,7 @@ def _ensure_default_home_dir() -> Path:
     (preserving the legacy contract for explicit ``$VIBAP_HOME`` dirs).
     Only a newly-created directory gets ``0o700``.
     """
-    target = _default_home_dir()
+    target = DEFAULT_HOME
     already_existed = target.exists()
     try:
         target.mkdir(mode=stat.S_IRWXU, parents=True, exist_ok=True)
@@ -842,6 +826,8 @@ def _publish_public(
 def generate_keypair(
     force: bool = False,
     keys_dir: str | Path | None = None,
+    *,
+    on_create: Callable[[Path, str], None] | None = None,
 ) -> tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey]:
     """Initialize or reuse a pair. Only an explicit boolean may request rotation."""
     if not isinstance(force, bool):
@@ -875,6 +861,7 @@ def generate_keypair(
             "verification and restore the matching private key to sign."
         )
 
+    created = False
     if private_info and not force:
         key = _read_private(private)
     else:
@@ -890,6 +877,7 @@ def generate_keypair(
                 0o600,
                 replace=force,
             )
+            created = True
         except FileExistsError:
             # Reuse only a readable, valid winning key.
             key = _read_private(private)
@@ -900,7 +888,13 @@ def generate_keypair(
     try:
         _publish_public(public, derived, replace=force)
     except FileExistsError:
-        return key, _matching_public(public, key)
+        derived = _matching_public(public, key)
+    if created:
+        fingerprint = public_key_fingerprint(derived)
+        if on_create is None:
+            warn(f"Created signing key {private.absolute()} (SPKI {fingerprint})")
+        else:
+            on_create(private.absolute(), fingerprint)
     return key, derived
 
 
@@ -979,6 +973,45 @@ def load_report_public_key(
         return load_existing_public_key(keys_dir)
     except FileNotFoundError:
         return None
+
+
+def key_directory_warnings() -> dict[str, Any]:
+    """Compare public keys without creating keys or exposing paths in reports."""
+    locations = {
+        "$CWD/.vibap": Path.cwd() / ".vibap",
+        "$HOME/.vibap": Path.home() / ".vibap",
+    }
+    for name in ("VIBAP_HOME", "ARDUR_HOME"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            locations[f"${name}"] = Path(value)
+
+    directories: dict[Path, str] = {}
+    for label, home in locations.items():
+        try:
+            keys = (home.expanduser() / "keys").resolve()
+            if keys.is_dir():
+                directories.setdefault(keys, f"{label}/keys")
+        except (OSError, RuntimeError):
+            continue
+    if len(directories) < 2:
+        return {}
+
+    fingerprints = {}
+    for keys, label in directories.items():
+        try:
+            fingerprints[label] = public_key_fingerprint(load_existing_public_key(keys))
+        except (OSError, ValueError):
+            fingerprints[label] = "unavailable"
+    return {
+        "warnings": [
+            {
+                "condition": "multiple_key_directories",
+                "message": "Multiple key directories found. Check the signing identity before continuing.",
+                "spki_fingerprints": fingerprints,
+            }
+        ]
+    }
 
 
 def load_existing_public_key(

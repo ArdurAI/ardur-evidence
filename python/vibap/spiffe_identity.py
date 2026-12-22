@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import jwt
-import spiffe
 from biscuit_auth import PrivateKey, PublicKey
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -57,6 +56,8 @@ def fetch_svid(
     requests a self-audience JWT-SVID (`aud == <spiffe_id>`) on a best-effort
     basis and leaves `jwt_svid_token` unset if that fetch fails.
     """
+
+    from ._spiffe import spiffe
 
     # Verified against `vibap-prototype/.venv` before calling the real API:
     #   dir(spiffe) == ['JwtBundle', 'JwtBundleSet', 'JwtSource', 'JwtSvid', 'SpiffeId', 'TrustDomain', 'WorkloadApiClient', 'X509Bundle', 'X509BundleSet', 'X509Source', 'X509Svid', 'bundle', 'config', 'errors', 'spiffe_id', 'svid', 'utils', 'workloadapi']
@@ -109,6 +110,7 @@ def verify_jwt_svid(
     audience: str,
 ) -> SvidClaims:
     """Verify a JWT-SVID against a local or federated trust bundle."""
+    from ._spiffe import spiffe
 
     if not token:
         raise ValueError("JWT-SVID token cannot be empty")
@@ -271,6 +273,8 @@ def get_public_key_from_trust_bundle(
 
 
 def _jwks_for_spiffe_id(trust_bundle: TrustBundle, spiffe_id: str) -> dict:
+    from ._spiffe import spiffe
+
     parsed_spiffe_id = spiffe.SpiffeId(spiffe_id)
     trust_domain = parsed_spiffe_id.trust_domain.name
     if trust_domain == trust_bundle.trust_domain:

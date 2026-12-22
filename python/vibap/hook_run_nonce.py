@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import secrets
 import stat
+import time
+from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Pattern
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from . import receipt
 from ._diagnostics import warn
 from .receipt import (
     MAX_INPUT_BYTES,
@@ -57,6 +62,142 @@ def journal_opener(path: str, flags: int) -> int:
     except BaseException:
         os.close(fd)
         raise
+
+
+def _charges_call(verdict: str, outcomes: list[dict[str, Any]]) -> bool:
+    # A user can approve a prompt. Reserve its budget even if no post event arrives.
+    return verdict == "compliant" or (
+        verdict == "insufficient_evidence"
+        and any(item.get("backend") == "protect_ask" for item in outcomes)
+    )
+
+
+def _hook_session_state(
+    *,
+    passport_claims: Mapping[str, Any],
+    tool_call_count: int,
+    by_class: Mapping[str, int],
+    delegated_budget_reserved: int = 0,
+) -> dict[str, Any]:
+    try:
+        issued_at = float(passport_claims.get("iat", time.time()))
+    except (TypeError, ValueError):
+        issued_at = time.time()
+    return {
+        "tool_call_count": tool_call_count,
+        "tool_call_count_by_class": dict(by_class),
+        "side_effect_counts": dict(by_class),
+        "delegated_budget_reserved": max(0, int(delegated_budget_reserved)),
+        "elapsed_s": max(0.0, time.time() - issued_at),
+    }
+
+
+def read_journal_unlocked(
+    journal: Path, *, max_bytes: int, max_receipts: int
+) -> tuple[bytes, list[str]]:
+    try:
+        stream = open(journal, "rb", opener=journal_opener)
+    except FileNotFoundError:
+        return b"", []
+    with stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError("receipt chain exceeds the verification limit")
+    tokens = [line.strip() for line in raw.decode("utf-8").splitlines() if line.strip()]
+    if len(tokens) > max_receipts:
+        raise ValueError("receipt chain has too many receipts")
+    if not tokens:
+        raise ValueError("existing receipt chain is empty")
+    return raw, tokens
+
+
+def verified_usage_by_class(
+    tokens: list[str],
+    public_key: ec.EllipticCurvePublicKey,
+    grant_id: str,
+) -> dict[str, int]:
+    """Mixed journals charge pre-call decisions only."""
+    return _usage_by_class(receipt.verify_chain(tokens, public_key, verify_expiry=False), grant_id)
+
+
+def _usage_by_class(
+    receipts: list[dict[str, Any]], grant_id: str, *, decision_trace: str | None = None
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for claim in receipts:
+        if decision_trace is not None:
+            if claim["trace_id"] != decision_trace:
+                raise ValueError("receipt trace mismatch")
+            if claim["grant_id"] != grant_id:
+                raise ValueError("receipt grant mismatch")
+        elif not claim["step_id"].endswith(":pre"):
+            continue
+        if claim["grant_id"] != grant_id or not _charges_call(
+            claim["verdict"], claim.get("policy_decisions", [])
+        ):
+            continue
+        side_effect = claim.get("side_effect_class", "none")
+        counts[side_effect] = counts.get(side_effect, 0) + 1
+    return counts
+
+
+def host_grant_dir(root: Path, grant_id: str) -> Path:
+    """Keep the signed traces themselves as the grant's sole usage ledger."""
+    directory = root / hashlib.sha256(grant_id.encode("utf-8")).hexdigest()
+    if directory.is_symlink():
+        raise ValueError("invalid grant directory")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
+
+
+@contextmanager
+def locked_host_journals(trace_lock_path: Path) -> Iterator[None]:
+    """Always acquire grant before trace, through the decision and append."""
+    root = trace_lock_path.parent.parent
+    with (
+        open(root / ".usage.lock", "a+b", opener=journal_opener) as usage_lock,
+        open(trace_lock_path, "a+b", opener=journal_opener) as trace_lock,
+    ):
+        fcntl.flock(usage_lock, fcntl.LOCK_EX)
+        fcntl.flock(trace_lock, fcntl.LOCK_EX)
+        yield
+
+
+def verified_host_session(
+    journal: Path,
+    trace_id: str,
+    public_key: ec.EllipticCurvePublicKey,
+    claims: Mapping[str, Any],
+    *,
+    trace_pattern: Pattern[str],
+    trace_dir_id: Callable[[str], str],
+) -> dict[str, Any]:
+    """Read only sibling traces under this verified passport's directory."""
+    # A caller may have waited for another process past passport expiry.
+    if time.time() >= int(claims["exp"]):
+        raise ValueError("passport expired while waiting for grant lock")
+    root = journal.parent.parent
+    counts: Counter[str] = Counter()
+    for directory in root.iterdir():
+        if not trace_pattern.fullmatch(directory.name):
+            continue
+        if directory.is_symlink():
+            raise ValueError("invalid trace directory")
+        _, tokens = read_journal_unlocked(
+            directory / journal.name,
+            max_bytes=MAX_INPUT_BYTES,
+            max_receipts=MAX_JOURNAL_ENTRIES,
+        )
+        if not tokens:
+            continue
+        receipts = receipt.verify_chain(tokens, public_key, verify_expiry=False)
+        expected = trace_id if directory == journal.parent else receipts[0]["trace_id"]
+        if trace_dir_id(expected) != directory.name:
+            raise ValueError("receipt directory mismatch")
+        counts.update(_usage_by_class(receipts, claims["jti"], decision_trace=expected))
+    return _hook_session_state(
+        passport_claims=claims, tool_call_count=sum(counts.values()), by_class=counts
+    )
 
 
 def append_receipt_unlocked(journal: Path, token: str, *, pre: bool = False) -> str:

@@ -2,7 +2,7 @@
 title: "ARDUR.md` Profile Format"
 description: "The `ARDUR.md` profile is a plain-Markdown guardrail file that compiles into"
 source_path: "docs/reference/ardur-md-profile.md"
-source_sha256: "f25b654f816019de2f38dba10ae71a8db15ab1d65114db04d05c4695af56a21c"
+source_sha256: "41b9e99fc30c8fa0d0cf75210282ed825513b8ca8f03651850e91edc0536dddc"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -243,8 +243,22 @@ After `ardur protect claude-code --profile ARDUR.md`:
 - The compiled Mission Passport is written to `<home>/active_mission.jwt`.
 - The Claude Code plugin reads `VIBAP_HOME` from the launch environment to
   find the active passport.
-- Receipts land under `$ARDUR_CC_HOOK_DIR/<trace_id>/receipts.jsonl` (default
+- Receipts land under `$ARDUR_CC_HOOK_DIR/<trace_id>/receipts.jsonl`.
+  Without that override, the hook uses the selected home (for example,
+  when the user home is selected, receipts land at
   `~/.vibap/claude-code-hook/<trace_id>/receipts.jsonl`).
+
+Protect uses `--home`, then `VIBAP_HOME`, then `ARDUR_HOME`, and otherwise
+creates or reuses the project's `.vibap`. The launch command sets
+`VIBAP_HOME` to that location. Other commands using the shared default
+honor the same environment variables, reuse `$CWD/.vibap` only if it
+already exists, and otherwise use `$HOME/.vibap`. An existing project
+directory stays selected even if a write fails.
+
+New signing keys report their path and public SPKI fingerprint on stderr.
+Both doctor commands warn when multiple key directories exist. Compare
+their fingerprints before selecting a home. Changing homes does not
+migrate keys or receipts.
 
 See [`../guides/ardur-personal-hub.md`](/__ardur_internal__/source/docs/guides/ardur-personal-hub/) for
 the end-to-end walkthrough and

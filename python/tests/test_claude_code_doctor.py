@@ -40,8 +40,19 @@ def test_claude_code_doctor_skips_validation_when_lifecycle_hook_is_missing(
 
     monkeypatch.setattr("vibap.cli.subprocess.run", _unexpected_validation)
 
+    from vibap.passport import generate_keypair, public_key_fingerprint
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VIBAP_HOME", str(home))
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    _, local = generate_keypair(keys_dir=tmp_path / ".vibap/keys")
+    _, explicit = generate_keypair(keys_dir=home / "keys")
     response = claude_code_doctor(plugin_dir=plugin_dir, home=home)
 
+    assert response["warnings"][0]["spki_fingerprints"] == {
+        "$CWD/.vibap/keys": public_key_fingerprint(local),
+        "$VIBAP_HOME/keys": public_key_fingerprint(explicit),
+    }
     checks = {check["name"]: check for check in response["checks"]}
     assert checks[missing_hook]["ok"] is False
     assert checks["plugin_validate"] == {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 
 import pytest
 
@@ -14,7 +15,12 @@ def _run_cli_and_read_json(argv: list[str], capsys) -> tuple[int, dict]:
     rc = cli.main(argv)
     captured = capsys.readouterr()
     assert "Traceback" not in captured.err
-    assert captured.err == ""
+    if captured.err:
+        assert argv[0] in {"issue", "protect", "start"}
+        assert re.fullmatch(
+            r"Created signing key .+passport_private\.pem \(SPKI sha256:[0-9a-f]{64}\)\n",
+            captured.err,
+        )
     return rc, json.loads(captured.out)
 
 
@@ -2447,14 +2453,15 @@ def test_protect_claude_code_non_positive_ttl_s_returns_invalid(
 
 
 def test_protect_claude_code_omitted_home_still_succeeds(tmp_path, capsys, monkeypatch):
-    """Omitting ``--home`` entirely must keep working and use DEFAULT_HOME.
+    """First-time Protect setup must keep using the project home.
     The empty/whitespace guard only fires on an explicitly-provided invalid
     string, not on the ``args.home=None`` default.
     """
     project = tmp_path / "project"
     project.mkdir()
-    # Redirect DEFAULT_HOME to a tmp path so the test does not write into the
-    # real user home. ``DEFAULT_HOME`` is imported from ``vibap.config``.
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("VIBAP_HOME")
+    monkeypatch.delenv("ARDUR_HOME", raising=False)
     fake_home = tmp_path / "default-home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
@@ -2473,6 +2480,10 @@ def test_protect_claude_code_omitted_home_still_succeeds(tmp_path, capsys, monke
 
     assert rc == 0
     assert payload["ok"] is True
+    assert payload["home"] == str(project.resolve() / ".vibap")
+    assert payload["run_command"].startswith("VIBAP_HOME=")
+    assert (project / ".vibap/keys/passport_public.pem").is_file()
+    assert not (fake_home / ".vibap").exists()
 
 
 @pytest.mark.parametrize(

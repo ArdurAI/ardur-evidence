@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -59,5 +60,18 @@ func TestTrimmedSeccompSocketEmptyDetection(t *testing.T) {
 				t.Fatalf("TrimSpace(%q)=='' = %v, want %v", tc.input, got, tc.empty)
 			}
 		})
+	}
+}
+
+func TestExecRequiresConfirmedHandoff(t *testing.T) {
+	for _, failure := range []error{errors.New("rejected"), nil} {
+		called := false
+		err := execAfterHandoff(failure, func() error {
+			called = true
+			return nil
+		})
+		if !errors.Is(err, failure) || called != (failure == nil) {
+			t.Fatalf("handoff=%v exec=%v error=%v", failure, called, err)
+		}
 	}
 }

@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "6454cdadc248c1151527f9f106b2c9be0a02b82afc3c42530ac68e59fe79f5c4"
+source_sha256: "bcdb3ed966610bf117ad2f2698d4761878a7e668679e558899d69f1a860f7a4c"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -18,6 +18,25 @@ This page is generated from the public repository source file. Edit the source f
 {{< /proof-status >}}
 
 This page distinguishes documented product boundaries from implementation bugs.
+
+## Launch behavior and signing keys
+
+With `--enforce`, a mission with no kernel-enforceable policy dimensions
+now aborts before the target starts. Earlier versions continued. Even in
+permissive seccomp mode, policy installation must finish before the shim's
+ready timeout. A slower installation now fails the run instead of continuing.
+
+On first use in a new project, commands using the default key home now
+use `$HOME/.vibap`. This shares a signing identity across projects. Fresh
+CI checkouts use the runner's home keys instead of creating per-checkout
+keys. Jobs sharing a persistent runner home can therefore reuse an identity.
+
+The lookup order is `VIBAP_HOME`, then `ARDUR_HOME`, then an existing
+`$PWD/.vibap`, then `$HOME/.vibap`. In particular, `ARDUR_HOME` overrides
+an existing project directory. Without an override, `protect` still creates
+the project's `.vibap`. To keep separate keys, run
+`export VIBAP_HOME="$PWD/.vibap"` at the project root before first use
+and set it again for each new shell or CI job.
 
 ## Research and foundation surfaces not yet broad runtime claims
 
@@ -61,8 +80,23 @@ as the pre-use hook for mapped calls, even without Protect. Declared
 forbid rules and Cedar policies can veto a call. A nonmatching policy
 leaves the native decision in place. Cedar requires the optional
 `cedarpy` dependency. An unavailable backend or failed policy integrity
-check blocks the call. These adapters still supply an empty session
-context, so rules cannot rely on the pre-use hook's cumulative counts.
+check blocks the call.
+
+Gemini CLI and the Codex app-server fixture each count permitted calls
+for the active passport (`jti`) across all sessions and traces in that
+adapter's receipt directory. Starting another session preserves both the
+total and per-class limits. The adapter stores each signed trace under
+`<adapter directory>/<sha256(jti)>/<trace directory>/receipts.jsonl`.
+It locks the grant before the trace and holds both locks through verification,
+the budget check and the receipt append. Work grows with the active grant's
+history. An unreadable or invalid journal blocks that grant alone. A new
+passport starts a new chain even if the session ID stays the same.
+
+Reissue active passports when upgrading from the flat directory layout.
+Earlier journals remain available for offline verification and do not
+contribute to the new counters. Separate adapters and receipt directories
+do not share counts. Local accounting cannot detect deletion or rollback.
+
 Policies see each host's own tool names, such as `write_file` or
 `apply_patch`. A Cedar or forbid rule written against Claude Code names
 such as `Write` or `Bash` does not match Gemini CLI or Codex calls.

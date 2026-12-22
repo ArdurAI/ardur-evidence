@@ -462,7 +462,13 @@ def test_gemini_hook_cli_reports_missing_passport_with_next_steps(tmp_path):
     )
 
     assert completed.returncode == 2
-    assert completed.stderr == ""
+    from vibap.passport import load_existing_public_key, public_key_fingerprint
+
+    keys = tmp_path / "keys"
+    fingerprint = public_key_fingerprint(load_existing_public_key(keys))
+    assert completed.stderr == (
+        f"Created signing key {keys / 'passport_private.pem'} (SPKI {fingerprint})\n"
+    )
     output = json.loads(completed.stdout)
     output_text = json.dumps(output, sort_keys=True)
     assert output["status"] == "deny"

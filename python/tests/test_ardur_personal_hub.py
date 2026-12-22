@@ -1075,12 +1075,17 @@ def test_doctor_reports_next_steps_for_missing_setup_without_path_leaks(tmp_path
         },
     )
     missing_home = tmp_path / "missing-home"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    personal_hub.generate_keypair(keys_dir=tmp_path / ".vibap/keys")
+    personal_hub.generate_keypair(keys_dir=tmp_path / "user/.vibap/keys")
 
     result = personal_hub.doctor_personal(
         Namespace(home=missing_home, hub_url="http://127.0.0.1:8765", hub_token=None)
     )
 
     assert result["ok"] is False
+    assert len(result["warnings"][0]["spki_fingerprints"]) == 2
     assert {check["name"] for check in result["checks"]} >= {"home", "config", "hub_token", "hub"}
     checks_by_name = {check["name"]: check for check in result["checks"]}
     assert checks_by_name["home"]["detail"] == "<ardur-home>"

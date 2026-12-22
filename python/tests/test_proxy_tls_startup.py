@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from vibap.passport import generate_keypair
 from vibap.tls import generate_self_signed_cert
 
 
@@ -118,6 +119,8 @@ def test_tls_expected_never_starts_plain_http(
     extra_args: tuple[str, ...],
     disable_tls: bool,
 ) -> None:
+    # Isolate TLS diagnostics from the first-run signing-key notice.
+    generate_keypair(keys_dir=tmp_path / "keys")
     port = _free_port()
     process = subprocess.Popen(
         _proxy_command(tmp_path, port, *extra_args),
@@ -232,6 +235,7 @@ def test_explicit_valid_tls_pair_serves_real_https(tmp_path: Path) -> None:
 def test_existing_but_invalid_tls_pair_fails_without_binding_or_traceback(
     tmp_path: Path,
 ) -> None:
+    generate_keypair(keys_dir=tmp_path / "keys")
     cert_path = tmp_path / "invalid-cert.pem"
     key_path = tmp_path / "invalid-key.pem"
     cert_path.write_text("not a certificate", encoding="utf-8")

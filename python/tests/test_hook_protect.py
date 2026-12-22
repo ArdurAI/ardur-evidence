@@ -1,5 +1,9 @@
 """Exercise the local pre-call boundary. Shell samples are data only."""
 
+import json
+import subprocess
+import sys
+
 import pytest
 
 from vibap.ardur_profile import load_ardur_profile
@@ -81,6 +85,7 @@ def project(tmp_path, monkeypatch):
     def activate(
         lines=load_ardur_profile(source).protect,
         limit=500,
+        class_limits=None,
         tools=None,
         policies=None,
         scope=None,
@@ -92,6 +97,7 @@ def project(tmp_path, monkeypatch):
             resource_scope=[str(root), f"{root}/*"] if scope is None else scope,
             cwd=str(root),
             max_tool_calls=limit,
+            max_tool_calls_per_class=class_limits or {},
         )
         extra = {} if lines is None else {"hook_protect": lines}
         if policies is not None:
@@ -2622,3 +2628,248 @@ def test_personal_content_corpora(project, content_policy):
             if expected == "deny":
                 assert "personal_secret_like_content" in reason
                 assert line not in reason
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+@pytest.mark.parametrize("per_class", [False, True])
+def test_host_journal_budget(project, handler, per_class, tmp_path):
+    root, _, activate, _ = project
+    activate(
+        lines=None, limit=5 if per_class else 1,
+        class_limits={"none": 1} if per_class else {},
+    )
+    event = {
+        "tool_name": "read_file", "tool_input": {"path": str(root / "ARDUR.md")},
+        "cwd": str(root), "session_id": "budget",
+    }
+    for status, code in (("allow", 0), ("deny", 2)):
+        result = subprocess.run(
+            [sys.executable, "-m", handler.__module__, "--keys-dir", str(tmp_path / "keys")],
+            text=True, input=json.dumps(event), capture_output=True, timeout=15,
+        )
+        assert result.returncode == code
+        assert json.loads(result.stdout)["status"] == status
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_invalid_host_journal_blocks(project, handler, tmp_path):
+    root, call, _, _ = project
+    args = {"path": str(root / "ARDUR.md")}
+    assert call("read_file", args, handler)[0] == "allow"
+    journal, = tmp_path.rglob("receipts.jsonl")
+    original = journal.read_bytes()
+    try:
+        journal.write_bytes(b"invalid\n" + original)
+        assert call("read_file", args, handler)[0] == "deny"
+        assert journal.read_bytes() == b"invalid\n" + original
+    finally:
+        journal.write_bytes(original)
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+@pytest.mark.parametrize("per_class", [False, True])
+def test_host_budget_spans_sessions(project, handler, per_class, tmp_path):
+    root, call, activate, public = project
+    args = {"path": str(root / "ARDUR.md")}
+    activate(
+        lines=None,
+        limit=5 if per_class else 1,
+        class_limits={"none": 1} if per_class else {},
+    )
+    assert call("read_file", args, handler, session_id="first")[0] == "allow"
+    assert call("read_file", args, handler, session_id="second")[0] == "deny"
+
+    activate(lines=None, limit=1)
+    assert call("read_file", args, handler, session_id="first")[0] == "allow"
+    assert call("read_file", args, handler, session_id="third")[0] == "deny"
+    traces = {}
+    for path in tmp_path.rglob("receipts.jsonl"):
+        receipts = verify_chain(path.read_text().splitlines(), public)
+        assert len({r["grant_id"] for r in receipts}) == 1
+        traces.setdefault(receipts[0]["trace_id"], []).append(receipts)
+        assert len({r["run_nonce"] for r in receipts}) == 1
+    assert set(traces) == {"first", "second", "third"}
+    assert len({rows[0]["grant_id"] for rows in traces["first"]}) == 2
+    assert len({rows[0]["run_nonce"] for group in traces.values() for rows in group}) == 4
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_host_budget_concurrent_sessions(project, handler, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    root, _, activate, _ = project
+    activate(lines=None, limit=1)
+    start = Barrier(2, timeout=15)
+
+    def invoke(session):
+        event = {
+            "tool_name": "read_file", "tool_input": {"path": str(root / "ARDUR.md")},
+            "cwd": str(root), "session_id": session,
+        }
+        start.wait()
+        result = subprocess.run(
+            [sys.executable, "-m", handler.__module__, "--keys-dir", str(tmp_path / "keys")],
+            text=True, input=json.dumps(event), capture_output=True, timeout=15,
+        )
+        return result.returncode, json.loads(result.stdout)["status"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(invoke, ("one", "two"))) == [(0, "allow"), (2, "deny")]
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_host_budget_corrupt_sibling_trace_blocks(project, handler, tmp_path):
+    root, call, activate, _ = project
+    args = {"path": str(root / "ARDUR.md")}
+    assert call("read_file", args, handler, session_id="one")[0] == "allow"
+    journal, = tmp_path.rglob("receipts.jsonl")
+    original = journal.read_bytes()
+    try:
+        journal.write_bytes(b"invalid\n" + original)
+        assert call("read_file", args, handler, session_id="two")[0] == "deny"
+        assert list(tmp_path.rglob("receipts.jsonl")) == [journal]
+        activate()
+        assert call("read_file", args, handler, session_id="one")[0] == "allow"
+    finally:
+        journal.write_bytes(original)
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_host_budget_expired_while_waiting_never_reads(project, handler, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from vibap import hook_run_nonce
+
+    root, call, _, _ = project
+    args = {"path": str(root / "ARDUR.md")}
+    assert call("read_file", args, handler, session_id="first")[0] == "allow"
+    adapter = sys.modules[handler.__module__]
+    lock = adapter._locked
+
+    @contextmanager
+    def delayed_lock(state):
+        with lock(state):
+            monkeypatch.setattr(hook_run_nonce, "time", SimpleNamespace(time=lambda: float("inf")))
+            yield
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("expired passport reached journal accounting")
+
+    monkeypatch.setattr(adapter, "_locked", delayed_lock)
+    monkeypatch.setattr(hook_run_nonce, "read_journal_unlocked", unexpected_read)
+    assert call("read_file", args, handler, session_id="second")[0] == "deny"
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+@pytest.mark.parametrize("damage", ["unreadable", "wrong-grant"])
+def test_host_budget_rejects_untrusted_sibling(project, handler, tmp_path, damage):
+    root, call, activate, _ = project
+    args = {"path": str(root / "ARDUR.md")}
+    assert call("read_file", args, handler, session_id="shared")[0] == "allow"
+    previous, = tmp_path.rglob("receipts.jsonl")
+    activate()
+    assert call("read_file", args, handler, session_id="shared")[0] == "allow"
+    current, = set(tmp_path.rglob("receipts.jsonl")) - {previous}
+    original = current.read_bytes()
+    try:
+        if damage == "unreadable":
+            current.unlink()
+            current.mkdir()
+        else:
+            current.write_bytes(previous.read_bytes())
+        assert call("read_file", args, handler, session_id="next")[0] == "deny"
+        activate()
+        assert call("read_file", args, handler, session_id="next")[0] == "allow"
+    finally:
+        if current.is_dir():
+            current.rmdir()
+        current.write_bytes(original)
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+@pytest.mark.parametrize("rotate", [False, True], ids=["expired-history", "rotated-key"])
+def test_host_budget_ignores_previous_grant(handler, tmp_path, monkeypatch, rotate):
+    import time
+    from datetime import datetime
+
+    import jwt.api_jwt
+    from vibap.receipt import ReceiptChainError
+
+    chains = tmp_path / "chains"
+    monkeypatch.setenv("ARDUR_GEMINI_HOOK_DIR", str(chains))
+    monkeypatch.setenv("ARDUR_CODEX_APP_SERVER_DIR", str(chains))
+    keys = tmp_path / "keys"
+    mission = MissionPassport(
+        agent_id="local", mission="read", allowed_tools=["read_file"],
+        resource_scope=[f"{tmp_path}/*"], cwd=str(tmp_path), max_tool_calls=1,
+    )
+    event = {
+        "session_id": "reused", "cwd": str(tmp_path), "tool_name": "read_file",
+        "tool_input": {"path": str(tmp_path / "file")},
+    }
+    private, public = generate_keypair(keys_dir=keys)
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private))
+    assert handler(event, keys_dir=keys)["status"] == "allow"
+    old, = chains.rglob("receipts.jsonl")
+    tokens = old.read_text().splitlines()
+    verify_chain(tokens, public)
+    if rotate:
+        private, public = generate_keypair(force=True, keys_dir=keys)
+    else:
+        future = time.time() + 31 * 86400
+
+        class FutureClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(future, tz)
+
+        monkeypatch.setattr(time, "time", lambda: future)
+        monkeypatch.setattr(jwt.api_jwt, "datetime", FutureClock)
+        assert handler(event, keys_dir=keys)["status"] == "deny"
+    with pytest.raises(ReceiptChainError):
+        verify_chain(tokens, public, verify_expiry=False)
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private))
+    assert handler(event, keys_dir=keys)["status"] == "allow"
+    assert handler(event, keys_dir=keys)["status"] == "deny"
+    assert old.read_text().splitlines() == tokens
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_host_budget_never_scans_other_grants(project, handler, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from vibap import hook_run_nonce
+
+    root, call, activate, _ = project
+    args = {"path": str(root / "ARDUR.md")}
+    for i in range(200):
+        activate(lines=None)
+        assert call("read_file", args, handler, session_id=str(i))[0] == "allow"
+    previous = list(tmp_path.rglob("receipts.jsonl"))
+    assert len(previous) == 200
+    adapter = previous[0].parents[2]
+    old_grants = {path.parents[1] for path in previous}
+    assert len(old_grants) == 200
+    iterdir = Path.iterdir
+    read = hook_run_nonce.read_journal_unlocked
+    reads = []
+
+    def checked_iterdir(directory):
+        assert directory != adapter and directory not in old_grants
+        return iterdir(directory)
+
+    def checked_read(path, **kwargs):
+        assert path.parents[1] not in old_grants
+        reads.append(path)
+        return read(path, **kwargs)
+
+    activate(lines=None, limit=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", checked_iterdir)
+        patch.setattr(hook_run_nonce, "read_journal_unlocked", checked_read)
+        assert call("read_file", args, handler, session_id="0")[0] == "allow"
+        assert len(reads) <= 1
+        assert call("read_file", args, handler, session_id="1")[0] == "deny"
+        assert len(reads) <= 3

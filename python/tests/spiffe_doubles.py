@@ -25,12 +25,12 @@ import hashlib
 from typing import Any
 
 import jwt
-import spiffe
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.x509.oid import NameOID
 
+from vibap._spiffe import spiffe
 from vibap.spiffe_identity import SvidBundle, TrustBundle
 
 _MOCK_JWT_AUDIENCE = "vibap://spiffe-mock"
