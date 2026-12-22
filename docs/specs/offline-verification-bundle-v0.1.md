@@ -49,6 +49,36 @@ commit to the exact signed artifact.
 The bundle contains no trusted-key field. Unknown top-level or journal-entry
 members fail schema validation.
 
+### Capacity and v0.1 compatibility
+
+The input limit is 64 MiB, including any bundled evidence. Each compact
+receipt is limited to 2 MiB and 1,024 policy outcomes. The proxy refuses
+schema-invalid receipts and receipts exceeding either limit. A refused
+receipt cannot authorize the call or advance the chain. Journals, report
+timelines, correlation summaries and lists of authority narrowing steps
+each allow up to 8,192 entries. These independent
+limits apply together. Adding sidecars can put a bundle over the byte limit
+even when the raw journal fits.
+
+This revision raises the previous 2,048-entry resource bound in v0.1.
+The wire format, signed values and verification rules are unchanged.
+Previously valid inputs remain valid, so the schema identifiers stay the
+same. Older readers can reject larger arrays. Update the checker and
+both schemas before exchanging larger journals or reports.
+
+Hook writers warn on stderr from 90% of either journal limit. The Claude
+Code pre hook includes the warning in `systemMessage`; it can
+repeat on later calls.
+A fresh process rechecks the chain on each pre call. The hook daemon reuses
+verified state only while no other process has appended to the journal, so
+start a new trace as the journal grows. Sessions
+using the same trace share that capacity. Claude Code stops admitting new
+pre calls after 8,160 entries or when the proposed append would leave less
+than 2 MiB plus one newline. Post, failure and subagent events can use the
+remaining space until either hard limit. This reserve cannot guarantee room
+for arbitrarily many concurrent results. Start a new passport or trace for
+new work and let pending results finish on the original trace.
+
 ## 3. Verification Profiles
 
 ### 3.1 Full evidence
@@ -154,14 +184,14 @@ claimed signer identity.
 
 The verifier emits a chronological timeline with:
 
-- `PERMIT`, `DENY`, or `ERROR` derived from the signed verdict
+- `PERMIT`, `DENY`, `ERROR`, or `UNKNOWN` derived from the signed verdict
   (`compliant` / `violation` / `insufficient_evidence` / `unknown`);
 - actor, grant, tool, action class, target, resource family, and side-effect
   class;
 - signed policy-engine decisions and reasons;
 - budget deltas, remaining budgets, and selected numeric cost measurements;
-- receipt/chain, transparency, and receiver evidence status plus exact
-  anchor, log, and receiver-attestation references; and
+- receipt/chain, transparency, and receiver evidence status plus display
+  references for anchors, logs and receiver attestations;
 - `session_seal` with `checked` and `chain_head_matches`, present only when a
   session seal was supplied and named the final receipt; without a seal, the
   limitations state that receipts removed from the end of the journal cannot be
@@ -179,6 +209,39 @@ signed grant artifacts.
 Human, JSON, and HTML projections redact credential-shaped strings by default.
 `--unsafe-show-sensitive` is an explicit local opt-in to the unredacted
 projection. It does not weaken cryptographic checks.
+
+Resource-scope denials preview the resource and up to three allowed
+patterns, with a count of any others. Each preview is redacted before
+clipping to 120 characters in the reason. The signed target is separate.
+Report redaction still applies to both fields.
+
+The explorer verifies the original signed values before formatting them.
+Timeline labels, including targets, reasons, policy outcomes and evidence
+references, have a 4,096 Unicode code point limit. The explorer uses
+2,048 for timestamps, receipt, verifier, grant and trace IDs, actors, tools,
+action and side-effect classes, resource families, sensitivity, policy
+backends and decisions. Rule IDs use 256 and budget explanations use 512.
+An empty optional policy reason is displayed as null. Budget and cost keys
+outside the report's key syntax or starting with `ardur:field:` receive
+distinct report-local aliases in that namespace. Comparisons and counts
+use original values.
+
+If either the original or its display exceeds the limit, the display is
+`[ardur:shortened chars=N sha256=HEX]`. The count and lowercase SHA-256
+refer to the original string and its UTF-8 bytes. No preview is shown.
+When redaction changes the value or its display contains `[REDACTED]`,
+the digest reads `omitted-redacted`. Unredacted output can expose digests.
+
+The prefix `[ardur:` is reserved at the start of a label. Literals that
+would start this way after whitespace, control and Unicode format character
+cleanup receive one leading `[ardur:literal] `. Escaping counts toward the
+display limit. Runtime correlation compares a complete event path with a
+shortened target's digest. An omitted digest, a lone surrogate or the
+marker text alone cannot establish an exact path match.
+
+These display rules leave the signed bytes and the execution receipt
+schema unchanged. Passing the reference offline checks alone does not
+establish conformance to every length constraint in that separate schema.
 
 Static HTML reports:
 

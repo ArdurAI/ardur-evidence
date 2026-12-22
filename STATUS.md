@@ -1,5 +1,7 @@
 # Status
 
+See [Support levels](docs/support-levels.md) for each part's maintenance label and limits; all parts remain pre-release.
+
 ## Capture Boundary
 
 Today, an installed Ardur Claude Code hook records the tool-call events Claude

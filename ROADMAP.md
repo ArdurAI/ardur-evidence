@@ -1,5 +1,7 @@
 # Roadmap
 
+See [Support levels](docs/support-levels.md) for the retained core, previews and lab work; moving up requires evidence.
+
 ## Public Foundation
 
 Already present:

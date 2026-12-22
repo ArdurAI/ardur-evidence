@@ -26,6 +26,7 @@ This section lists hosted documentation and mirrored artifacts generated from `d
 - [`public-import-plan.md`](/__ardur_internal__/source/docs/public-import-plan/)
 - [`release-evidence-v0.2.0.md`](/__ardur_internal__/source/docs/release-evidence-v0.2.0/)
 - [`security-model.md`](/__ardur_internal__/source/docs/security-model/)
+- [`support-levels.md`](/__ardur_internal__/source/docs/support-levels/)
 
 ## Child Sections
 

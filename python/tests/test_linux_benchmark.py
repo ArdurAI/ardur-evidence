@@ -377,11 +377,12 @@ def test_sensor_config_closes_descriptor_when_fstat_fails(
         closed.append(descriptor)
         real_close(descriptor)
 
-    monkeypatch.setattr(benchmark.os, "fstat", fail_fstat)
-    monkeypatch.setattr(benchmark.os, "close", track_close)
-
-    with pytest.raises(benchmark.BenchmarkError) as error:
-        benchmark.load_sensor_pair_config(path)
+    # os is shared with the test runner: restore it before capture teardown.
+    with monkeypatch.context() as patch:
+        patch.setattr(benchmark.os, "fstat", fail_fstat)
+        patch.setattr(benchmark.os, "close", track_close)
+        with pytest.raises(benchmark.BenchmarkError) as error:
+            benchmark.load_sensor_pair_config(path)
 
     assert error.value.code == "sensor_config_unreadable"
     assert len(inspected) == 1

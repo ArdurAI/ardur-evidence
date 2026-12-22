@@ -607,7 +607,7 @@ def test_receiver_statement_rejects_unknown_protected_headers() -> None:
 
 def _write_cli_fixture(tmp_path: Path, fixture: dict[str, object]) -> dict[str, Path]:
     keys_dir = tmp_path / "keys"
-    keys_dir.mkdir()
+    keys_dir.mkdir(mode=0o700)
     receipt_key = fixture["receipt_private"]
     receiver_key = fixture["receiver_private"]
     assert isinstance(receipt_key, ec.EllipticCurvePrivateKey)

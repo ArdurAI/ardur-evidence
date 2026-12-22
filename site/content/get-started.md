@@ -21,7 +21,7 @@ the setup that matches your host.
 ```bash
 # 1. Clone the repo
 git clone https://github.com/ArdurAI/ardur-evidence.git
-cd ardur
+cd ardur-evidence
 
 # 2. Create the dev virtualenv and install the package
 ./scripts/setup-dev.sh --skip-go
@@ -45,7 +45,7 @@ old for the PEP 660 editable install.
 ```bash
 # 1. Clone and set up Python
 git clone https://github.com/ArdurAI/ardur-evidence.git
-cd ardur
+cd ardur-evidence
 ./scripts/setup-dev.sh --skip-go
 source python/.venv/bin/activate
 
@@ -136,7 +136,7 @@ temporary state:
 
 ```bash
 git clone https://github.com/ArdurAI/ardur-evidence.git
-cd ardur
+cd ardur-evidence
 ./scripts/setup-dev.sh --skip-go
 source python/.venv/bin/activate
 python scripts/run-no-key-mvp-demo.py

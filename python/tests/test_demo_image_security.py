@@ -44,3 +44,5 @@ def test_published_demo_images_digest_pin_external_bases(
                 "biscuit-python 0.4.0 requires Python 3.13 or older; "
                 f"{relative_path} uses {reference!r}"
             )
+            proxy = (REPO_ROOT / "Dockerfile.proxy").read_text(encoding="utf-8")
+            assert f"ARG PYTHON_IMAGE={reference}" in proxy.splitlines()

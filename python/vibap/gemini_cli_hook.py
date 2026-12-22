@@ -22,10 +22,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from ._diagnostics import warn
 from .claude_code_hook import HOOK_INPUT_MAX_CHARS, MissionLoadError, load_active_passport
 from .denial import DenialReason
-from .passport import DEFAULT_HOME, _ensure_default_home_dir, load_report_public_key, load_private_key, resolve_keys_dir
-from .receipt import build_receipt, sign_receipt, verify_chain
+from .hook_protect import evaluate_host_policy, map_listed_mcp
+from .hook_scope import HookScope
+from .hook_run_nonce import (
+    JournalFullError,
+    append_receipt_unlocked,
+    chain_parent_unlocked,
+    stamp_observation,
+)
+from .passport import DEFAULT_HOME, _ensure_default_home_dir, keys_dir_path, load_report_public_key, load_private_key, resolve_keys_dir
+from .receipt import build_receipt, sign_journal_receipt, verify_chain
 from .shareable_redaction import path_aliases, redact_local_paths
 
 PASSPORT_ENV_VAR = "ARDUR_MISSION_PASSPORT"
@@ -191,31 +200,6 @@ def _locked(state: ChainState):
             yield
         finally:
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-
-
-def _append_receipt_unlocked(state: ChainState, signed_jwt: str) -> None:
-    with open(state.file, "a", encoding="utf-8") as f:
-        f.write(signed_jwt.strip() + "\n")
-    from .transparency import queue_receipt_anchor_best_effort
-
-    queue_receipt_anchor_best_effort(signed_jwt, state.file)
-
-
-def _previous_receipt_hash_unlocked(state: ChainState) -> str | None:
-    if not state.file.exists():
-        return None
-    with open(state.file, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        if size == 0:
-            return None
-        read_size = min(size, 16 * 1024)
-        f.seek(-read_size, os.SEEK_END)
-        tail = f.read(read_size).decode("utf-8", errors="replace")
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
-    if not lines:
-        return None
-    return hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
 
 
 def _redact_sensitive_values(value: Any) -> Any:
@@ -627,9 +611,17 @@ def _target_from_args(tool_name: str, args: Mapping[str, Any]) -> str:
     return tool_name
 
 
-def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+def _map_tool_call(
+    tool_name: str, tool_args: Mapping[str, Any], *, protect: bool = False
+) -> tuple[dict[str, Any], str]:
     normalized_name = str(tool_name or "").strip()
     key = normalized_name.lower().replace("-", "_")
+    if protect:
+        key = {
+            "replace": "edit_file",
+            "glob": "list_files",
+            "grep_search": "read_file",
+        }.get(key, key)
     mapping = _MAPPED_TOOLS.get(key)
     target = _target_from_args(normalized_name, tool_args)
     base = dict(tool_args)
@@ -760,32 +752,6 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str, list[Any]]:
-    from .policy_backend import compose_decisions, get_backend, timed_evaluate
-
-    backend = get_backend("native")
-    decision = timed_evaluate(
-        backend,
-        tool_name=event.tool_name,
-        arguments=event.arguments,
-        principal=event.actor,
-        target=event.target,
-        context={
-            "passport": dict(claims),
-            "session": {},
-            "policy_metadata": {
-                "action_class": event.action_class,
-                "resource_family": event.resource_family,
-                "side_effect_class": event.side_effect_class,
-            },
-        },
-        policy_spec={},
-    )
-    decisions = [decision]
-    final, _denier = compose_decisions(decisions)
-    return final, decisions
-
-
 def _policy_decision_dicts(decisions: Iterable[Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for item in decisions:
@@ -822,7 +788,10 @@ def _emit_chained_receipt(
     private_key = load_private_key(keys_dir=keys_dir)
     state = resolve_chain_state(trace_id=trace_id)
     with _locked(state):
-        parent_hash = _previous_receipt_hash_unlocked(state)
+        parent_hash, event.run_nonce = chain_parent_unlocked(
+            state.file, private_key, trace_id
+        )
+        stamp_observation(event, _utc_timestamp(), phase="pre")
         receipt_obj = build_receipt(
             decision_enum,
             event,
@@ -834,8 +803,8 @@ def _emit_chained_receipt(
         metadata["verdict"] = receipt_obj.verdict
         metadata["receipt_id"] = receipt_obj.receipt_id
         _set_receipt_metadata(receipt_obj, arguments, metadata)
-        signed = sign_receipt(receipt_obj, private_key)
-        _append_receipt_unlocked(state, signed)
+        signed = sign_journal_receipt(receipt_obj, private_key)
+        append_receipt_unlocked(state.file, signed)
     return receipt_obj
 
 
@@ -893,6 +862,13 @@ def handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None = 
     ``status=unknown`` are blocking outputs for local wrappers that choose to
     fail closed.
     """
+    try:
+        return _handle_pre_tool_call(hook_input, keys_dir=keys_dir)
+    except JournalFullError as exc:
+        return {"status": "deny", "block": True, "message": f"ardur: blocked - {exc}"}
+
+
+def _handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None) -> dict[str, Any]:
     from .proxy import Decision, PolicyEvent
 
     try:
@@ -902,7 +878,11 @@ def handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None = 
 
     tool_name = str(hook_input.get("tool_name", "") or "").strip() or "unknown_gemini_tool"
     tool_args = _normalize_tool_args(hook_input)
-    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args)
+    arguments, mapping_confidence = _map_tool_call(
+        tool_name, tool_args, protect="hook_protect" in claims
+    )
+    if mapping_confidence == "unknown" and map_listed_mcp(claims, hook_input, arguments):
+        mapping_confidence = "listed_invocation"
     trace_id = _trace_id_from_input(hook_input, claims)
     event = _build_policy_event(
         claims=claims,
@@ -956,7 +936,16 @@ def handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None = 
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_gemini_tool_schema"],
         }
 
-    final, decisions = _evaluate_native_policy(event, claims)
+    final, decisions = evaluate_host_policy(
+        event,
+        claims,
+        HookScope("gemini", tool_args, hook_input.get("cwd"))
+        if hook_input.get("tool_name") == tool_name
+        and hook_input.get("tool_source_class", "built_in") == "built_in"
+        and "mcp_context" not in hook_input
+        and "extension" not in hook_input
+        else None,
+    )
     if final == "Deny":
         denier = next((d for d in decisions if getattr(d, "decision", None) == "Deny"), None)
         reasons = list(getattr(denier, "reasons", ()) or ["denied by composed policy"])
@@ -993,6 +982,11 @@ def handle_pre_tool_call(hook_input: dict[str, Any], *, keys_dir: Path | None = 
             "status": "deny",
             "block": True,
             "message": f"ardur: blocked - {reason_text}",
+            **(
+                {"decision": "deny", "reason": reason_text}
+                if getattr(denier, "backend", "") in {"protect", "protect_ask_denied"}
+                else {}
+            ),
             "receipt_id": receipt_obj.receipt_id,
             "claim_boundary": "visible Gemini CLI hook/tool-boundary evidence only",
         }
@@ -1078,7 +1072,7 @@ def build_shareable_report(
 ) -> dict[str, Any]:
     ardur_home = Path(home or os.environ.get("VIBAP_HOME", str(DEFAULT_HOME))).expanduser().resolve(strict=False)
     chains = Path(chain_dir or os.environ.get(CHAIN_DIR_ENV_VAR, str(DEFAULT_CHAIN_DIR))).expanduser().resolve(strict=False)
-    signing_keys = resolve_keys_dir(keys_dir)
+    signing_keys = keys_dir_path(keys_dir)
     roots: dict[str, str | Path | None] = {
         "GEMINI_HOME": ardur_home,
         "ARDUR_GEMINI_CHAIN": chains,
@@ -1257,17 +1251,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if phase == "pre":
         try:
-            hook_input = _load_json_stdin()
-        except (json.JSONDecodeError, ValueError) as exc:
-            _print_json(_gemini_cli_hook_input_failure_response(exc))
-            return 1
-        try:
+            try:
+                hook_input = _load_json_stdin()
+            except ValueError as exc:
+                _print_json({**_gemini_cli_hook_input_failure_response(exc), "block": True})
+                return 2
             output = handle_pre_tool_call(hook_input, keys_dir=args.keys_dir)
-        except Exception as exc:  # noqa: BLE001 - fail safe without leaking stack
-            sys.stderr.write(f"ardur: gemini hook handler crashed: {exc}\n")
-            output = _gemini_fail_safe_block()
-        _print_json(output)
-        return 2 if output.get("block") else 0
+            _print_json(output)
+            if output.get("decision") == "deny" and output.get("reason"):
+                # BeforeTool uses stderr for the blocking reason on exit 2.
+                print(output["reason"], file=sys.stderr)
+            return 2 if output.get("block") else 0
+        except Exception:  # Never echo host input or journal paths.
+            warn("ardur: gemini hook handler crashed")
+            _print_json(_gemini_fail_safe_block())
+            return 2
     if phase == "fixture":
         try:
             fixture = build_local_fixture(

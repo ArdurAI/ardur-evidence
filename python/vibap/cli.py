@@ -25,6 +25,9 @@ from .ardur_profile import (
     PROFILE_TEMPLATES,
     ArdurProfile,
     InvalidProfilePathError,
+    ProtectProfileError,
+    ProtectScopeError,
+    resolve_protect_scope,
     load_ardur_profile,
     write_profile_template,
 )
@@ -39,10 +42,13 @@ from .passport import (
     DEFAULT_KEYS_DIR,
     KeyDirectoryError,
     MissionPassport,
+    PassportKeyError,
     UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
     _ensure_default_home_dir,
+    check_existing_keypair,
     derive_mission_id,
     generate_keypair,
+    recover_public_key,
     load_existing_private_key,
     load_existing_public_key,
     issue_passport,
@@ -109,7 +115,7 @@ from .codex_app_server_fixture import (
     build_shareable_report as build_codex_shareable_report,
     fixture_project_dir_failure_response as codex_fixture_project_dir_failure_response,
     _fixture_path_failure_response as codex_fixture_path_failure_response,
-    handle_host_event as handle_codex_host_event,
+    run_host_event as run_codex_host_event,
 )
 from .posture_index import (
     build_posture_index,
@@ -300,6 +306,13 @@ def _handle_output_and_redact(
     if redact:
         response = _redact_paths_deep(response)
     if output is not None:
+        # Never replace a disputed key with the report about that key.
+        if response.get("error") == "passport_key_invalid" and Path(output).name in {
+            "passport_private.pem",
+            "passport_public.pem",
+        }:
+            _print_json(response)
+            return 1
         try:
             payload = _write_json_report_to_file(output, response)
         except ValueError as exc:
@@ -1998,6 +2011,30 @@ def _issue_tool_list_invalid_failure(
     return None
 
 
+def cmd_recover_public_key(args: argparse.Namespace) -> int:
+    failure = _path_arg_invalid_failure(args)
+    if failure is not None:
+        _print_json(failure)
+        return 1
+    try:
+        fingerprint = recover_public_key(args.keys_dir)
+    except PassportKeyError:
+        raise
+    except (OSError, ValueError, TypeError) as exc:
+        raise PassportKeyError(
+            "Cannot publish passport_public.pem. Check directory access and "
+            "that passport_private.pem is a trusted regular file with mode 0600."
+        ) from exc
+    _print_json(
+        {
+            "ok": True,
+            "message": "Restored passport_public.pem.",
+            "spki_fingerprint": fingerprint,
+        }
+    )
+    return 0
+
+
 def cmd_issue(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -2228,8 +2265,8 @@ def _verify_public_key_invalid_next_steps(
                 "action": "restore_issuing_public_key",
                 "command": "ardur verify --attestation-token <token> --keys-dir <keys-dir>",
                 "detail": (
-                    "Replace passport_public.pem with the EC public key that "
-                    "issued this Behavioral Attestation, then retry verification. "
+                    "Use a separate directory with the trusted issuer's "
+                    "passport_public.pem, then retry verification. "
                     "Keep raw tokens, private keys, and local paths out of shared logs."
                 ),
             },
@@ -2249,8 +2286,8 @@ def _verify_public_key_invalid_next_steps(
             "action": "restore_issuing_public_key",
             "command": "ardur verify --token <token> --keys-dir <keys-dir>",
             "detail": (
-                "Replace passport_public.pem with the EC public key that issued this "
-                "Mission Passport, then retry verification. Keep raw tokens, private "
+                "Use a separate directory with the trusted issuer's passport_public.pem, "
+                "then retry verification. Keep raw tokens, private "
                 "keys, and local paths out of shared logs."
             ),
         },
@@ -3842,7 +3879,7 @@ def _safe_exception_message(exc: BaseException) -> str:
     # Domain exception types with safe, intentional messages.
     from vibap.transparency import TransparencyError
 
-    if isinstance(exc, TransparencyError):
+    if isinstance(exc, (TransparencyError, PassportKeyError)):
         return text
     try:
         from vibap.offline_verification import OfflineVerificationError
@@ -3983,8 +4020,8 @@ def cmd_offline_verification_fixture(args: argparse.Namespace) -> int:
 def cmd_gemini_cli_hook(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
-        _print_json(path_failure)
-        return 1
+        _print_json({**path_failure, "block": True})
+        return 2
     phase = args.phase or args.phase_pos or "pre"
     argv = ["--phase", phase]
     if args.keys_dir:
@@ -4303,29 +4340,14 @@ def _codex_app_server_event_input_failure_response(exc: Exception) -> dict:
     }
 
 
-def _load_codex_app_server_event_stdin(raw: str) -> dict:
-    if not raw.strip():
-        return {}
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError("Codex app-server host-event payload must be a JSON object")
-    return payload
-
-
 def cmd_codex_app_server_event(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
-        _print_json(path_failure)
-        return 1
-    raw = sys.stdin.read()
-    try:
-        payload = _load_codex_app_server_event_stdin(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        _print_json(_codex_app_server_event_input_failure_response(exc))
-        return 1
-    output = handle_codex_host_event(payload, keys_dir=args.keys_dir)
-    _print_json(output)
-    return 2 if output.get("block") else 0
+        _print_json({**path_failure, "block": True})
+        return 2
+    return run_codex_host_event(
+        args.keys_dir, input_failure=_codex_app_server_event_input_failure_response
+    )
 
 
 def cmd_codex_app_server_fixture(args: argparse.Namespace) -> int:
@@ -5212,6 +5234,18 @@ def cmd_kill_switch(args: argparse.Namespace) -> int:
         return 1
 
 
+def _key_failure(exc: PassportKeyError, *, doctor: bool = False) -> dict[str, Any]:
+    failure: dict[str, Any] = {
+        "ok": False,
+        "error": "passport_key_invalid",
+        "message": str(exc),
+    }
+    if doctor:
+        failure["checks"] = [{"name": "passport_keys", "ok": False, "detail": str(exc)}]
+        failure["next_steps"] = [{"action": "check_passport_keys", "detail": str(exc)}]
+    return failure
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -5219,6 +5253,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         return 1
     try:
         response = setup_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -5348,6 +5384,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 1
     try:
         response = doctor_personal(args)
+    except PassportKeyError as exc:
+        response = _key_failure(exc, doctor=True)
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -6158,7 +6196,9 @@ def _claude_code_doctor_next_steps(
 
 
 def claude_code_doctor(
-    plugin_dir: Path | None = None, home: Path | None = None
+    plugin_dir: Path | None = None,
+    home: Path | None = None,
+    keys_dir: Path | None = None,
 ) -> dict[str, object]:
     plugin = (plugin_dir or _default_claude_plugin_dir()).expanduser().resolve()
     plugin_checks = _claude_code_plugin_checks(plugin)
@@ -6176,6 +6216,20 @@ def claude_code_doctor(
     active_passport = (
         home.expanduser() if home else DEFAULT_HOME
     ) / "active_mission.jwt"
+    if keys_dir is None:
+        keys_dir = Path(
+            os.environ.get("VIBAP_KEYS_DIR", active_passport.parent / "keys")
+        )
+    try:
+        check_existing_keypair(keys_dir.expanduser())
+    except RuntimeError:
+        return _key_failure(
+            PassportKeyError("Cannot expand the key directory."), doctor=True
+        )
+    except PassportKeyError as exc:
+        failure = _key_failure(exc, doctor=True)
+        failure["checks"] = checks + failure["checks"]
+        return failure
     checks.append(
         {
             "name": "active_passport",
@@ -6880,7 +6934,18 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         if profile_path.is_dir():
             return _protect_claude_code_profile_invalid_response()
     try:
-        profile = load_ardur_profile(args.profile) if args.profile else None
+        profile = (
+            load_ardur_profile(args.profile, scope=args.scope) if args.profile else None
+        )
+    except ProtectScopeError:
+        return _protect_claude_code_scope_invalid_response()
+    except ProtectProfileError as exc:
+        return {
+            **_protect_claude_code_profile_invalid_response(),
+            "message": "Check the Protect section of your profile.",
+            "detail": str(exc),
+            "next_steps": [],
+        }
     except (FileNotFoundError, IsADirectoryError):
         return _protect_claude_code_missing_profile_response()
     mode_name = _normalize_protect_mode(
@@ -6889,57 +6954,23 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     if mode_name not in CLAUDE_CODE_PROTECT_MODES:
         raise ValueError(f"unsupported Claude Code protection mode: {mode_name}")
     mode = CLAUDE_CODE_PROTECT_MODES[mode_name]
-    raw_scope = args.scope
-    if raw_scope is None and profile and profile.scope:
-        profile_scope = Path(profile.scope).expanduser()
-        if profile_scope.is_absolute():
-            raw_scope = profile_scope
+    try:
+        if args.scope is None and not (profile and profile.scope):
+            return _protect_claude_code_missing_scope_response(
+                profile_present=bool(args.profile)
+            )
+        if profile and profile.protect_root is not None:
+            # Sign the exact root used to compile the rules, even if a
+            # symlink in the original spelling now points elsewhere.
+            scope = profile.protect_root
+        elif args.scope is not None:
+            scope = resolve_protect_scope(args.scope)
         else:
-            raw_scope = Path(args.profile).expanduser().parent / profile_scope
-    if raw_scope is None:
-        return _protect_claude_code_missing_scope_response(
-            profile_present=bool(args.profile)
-        )
-    # Reject empty/whitespace-only --scope before any key generation or directory
-    # creation. ``args.scope`` is ``type=str`` so an empty or whitespace-only
-    # value survives here as-is (previously ``type=Path`` normalized ``""`` to
-    # ``PosixPath('.')`` which silently resolved to the CWD and created real
-    # signing keys for the wrong directory).
-    if isinstance(raw_scope, str) and not raw_scope.strip():
+            scope = resolve_protect_scope(
+                profile.scope, base=Path(args.profile).expanduser().parent
+            )
+    except ProtectScopeError:
         return _protect_claude_code_scope_invalid_response()
-    # Reject --scope pointing to an existing regular file OR a dangling
-    # symlink before any key generation or directory creation.  A regular
-    # file cannot serve as a project folder and would silently succeed with
-    # the old type=Path behaviour.  A dangling symlink (a symlink whose
-    # target does not exist) looks like it points somewhere but resolves to
-    # a non-existent directory; ``Path.exists()`` returns False for it so
-    # the regular-file branch alone is insufficient.  Without this check
-    # Ardur resolves the scope to the missing target, generates real signing
-    # keys, writes ``active_mission.jwt``, and configures protection against
-    # a directory that does not exist.  Non-symlink nonexistent paths and
-    # real directories pass through.
-    scope_path = Path(raw_scope).expanduser()
-    if scope_path.is_symlink() and not scope_path.exists():
-        return _protect_claude_code_scope_invalid_response()
-    if scope_path.exists() and scope_path.is_file():
-        return _protect_claude_code_scope_invalid_response()
-    # Reject --scope whose parent chain crosses a dangling symlink or an
-    # existing non-directory, before any key generation, JWT issuance, or
-    # plugin/hook artifact creation.  Mirrors the ``--home`` and
-    # ``--keys-dir`` parent-component walks from ad96e40 and f167304.  A
-    # dangling parent symlink is invisible to the leaf-only checks above:
-    # ``Path(<dangling>/scope)`` is not itself a symlink, and
-    # ``Path.resolve()`` follows the symlink chain to the missing target
-    # before the check can see it.  Without this walk Ardur silently
-    # resolves the scope through the dangling parent, bakes the resolved
-    # path into the JWT ``resource_scope``, and configures protection for
-    # a directory that does not exist.  Non-symlink nonexistent parents
-    # and real directory parents pass through.
-    for parent in scope_path.parents:
-        if parent.is_symlink() and not parent.exists():
-            return _protect_claude_code_scope_invalid_response()
-        if parent.exists() and not parent.is_dir():
-            return _protect_claude_code_scope_invalid_response()
     # Reject empty/whitespace-only --agent-id and explicitly-provided
     # empty/whitespace-only --mission before any key generation, Mission
     # Passport JWT issuance, or plugin/hook artifact creation. ``--agent-id``
@@ -7084,7 +7115,6 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         except ClaudeChildBindingError as exc:
             return _protect_claude_code_child_policy_invalid_response(exc.code)
         child_policy_path = child_policy_input.resolve()
-    scope = Path(raw_scope).expanduser().resolve()
     home = Path(args.home).expanduser().resolve() if args.home else DEFAULT_HOME
     if args.home:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -7169,7 +7199,14 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         max_delegation_depth=1 if child_policies else 0,
         additional_policies=additional_policies,
     )
-    token = issue_passport(mission, private_key, ttl_s=args.ttl_s or max_duration_s)
+    token = issue_passport(
+        mission,
+        private_key,
+        ttl_s=args.ttl_s or max_duration_s,
+        extra_claims={"hook_protect": profile.protect}
+        if profile and profile.protect
+        else None,
+    )
     claims = verify_passport(token, public_key)
     # Seed additional policies (Cedar / forbid_rules) into the persistent
     # store so the proxy picks them up at session-start time. Policies are
@@ -7405,6 +7442,7 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
         command_title="Claude Code doctor",
         specs=(
             ("home", "--home", "home", "doctor_claude_code_home_empty", False),
+            ("keys_dir", "--keys-dir", "key directory", "keys_dir_empty", False),
             (
                 "plugin_dir",
                 "--plugin-dir",
@@ -7417,7 +7455,9 @@ def cmd_doctor_claude_code(args: argparse.Namespace) -> int:
     if path_failure is not None:
         _print_json(path_failure)
         return 1
-    response = claude_code_doctor(plugin_dir=args.plugin_dir, home=args.home)
+    response = claude_code_doctor(
+        plugin_dir=args.plugin_dir, home=args.home, keys_dir=args.keys_dir
+    )
     return _handle_output_and_redact(
         args,
         response,
@@ -7748,6 +7788,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="DISABLE Bearer auth — DO NOT USE IN PRODUCTION",
     )
     start.set_defaults(func=cmd_start, require_auth=True)
+
+    recover = subparsers.add_parser(
+        "recover-public-key",
+        help="restore a missing public key from a trusted private key",
+        description=(
+            "Confirm passport_private.pem is trusted, then move the disputed "
+            "passport_public.pem to a safe backup. This command only creates "
+            "a missing public file and never replaces either key."
+        ),
+    )
+    recover.add_argument("--keys-dir", required=True, help="signing key directory")
+    recover.set_defaults(func=cmd_recover_public_key)
 
     issue = subparsers.add_parser("issue", help="issue a mission passport JWT")
     issue.add_argument("--agent-id", required=True, help="agent subject identifier")
@@ -8617,6 +8669,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--home", type=str, help="Ardur home containing active_mission.jwt"
     )
     doctor_cc.add_argument(
+        "--keys-dir", type=str, help="check the same key directory as the hook"
+    )
+    doctor_cc.add_argument(
         "--plugin-dir",
         type=str,
         default=str(_default_claude_plugin_dir()),
@@ -9123,7 +9178,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.argv = saved_argv
     if getattr(args, "command", None) and args.command[0] == "--":
         args.command = args.command[1:]
-    return args.func(args)
+    try:
+        return args.func(args)
+    except PassportKeyError as exc:
+        _print_json(_key_failure(exc))
+        return 1
 
 
 if __name__ == "__main__":

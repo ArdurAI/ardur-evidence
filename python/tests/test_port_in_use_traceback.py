@@ -174,7 +174,6 @@ def test_start_non_addrinuse_oserror_emits_structured_json(tmp_path, capsys):
         assert rc == 1
         captured = capsys.readouterr()
         # start emits pretty-printed JSON; the error response is the last JSON object
-        import re
         # Find the last JSON object by looking for the last opening brace
         out = captured.out.strip()
         # Split on "}\n{" pattern to separate multiple JSON objects

@@ -1,8 +1,8 @@
 ---
 title: "Status"
-description: "Today, an installed Ardur Claude Code hook records the tool-call events Claude"
+description: "See [Support levels](docs/support-levels.md) for each part's maintenance label and limits; all parts remain pre-release."
 source_path: "STATUS.md"
-source_sha256: "74fcff50603e5df2fb77ffd4412ed274c749a35e01de8daf75aad76612d201ea"
+source_sha256: "1974b769ecd6b4a0c23d8a47496cb6ffb08ab7df8819c30775642606fdbcb21f"
 weight: 100
 maturity: ["in-progress", "public-now"]
 claim_types: ["status"]
@@ -16,6 +16,8 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="STATUS.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+See [Support levels](/__ardur_internal__/source/docs/support-levels/) for each part's maintenance label and limits; all parts remain pre-release.
 
 ## Capture Boundary
 

@@ -79,9 +79,8 @@ digests are part of the artifact.
 
 Automatic pull-request and `dev` CI must load
 `agent-recognition-benchmark-budget-v0.4.json`. Its reviewed evidence is bound
-to three original AMD reports, the preserved first-attempt Intel pass and
-failure that falsified the v0.3 p95 gate, and three independent exact-head v0.4
-reports. A missing budget fails at a preflight step before spending benchmark
+to retained reports, including the predecessor gate failure and subsequent
+revision evidence. A missing budget fails at a preflight step before spending benchmark
 time. An explicit
 `workflow_dispatch` with profile `ci` is the only hosted evidence-only path for
 collecting a replacement evidence set; reviewers must inspect at least three
@@ -137,215 +136,87 @@ reinterpreted as the v0.4 median decision.
 
 ### Reviewed v0.4 evidence
 
-The v0.4 budget binds eight immutable reports. Five v0.3 reports already contain
-both p50 and p95 same-VM ratios: the original three-run AMD calibration set and
-first-attempt, byte-identical PR and merge-tree measurements on two Intel
-processor models. Run `29629137197` remains a red v0.3 artifact; it was not
-rerun or converted into a green historical report. Three independent v0.4
-manual dispatches then measured exact source `3bd8d0d7` against exact `dev`
-reference `7a2167f5`; all three were retained on their first attempt.
+Historical measurements from the linked raw reports; these are not release-code measurements or a cross-host capacity guarantee.
 
-| Run | Reviewed report | CPU model | Schema/result | Artifact digest |
-|---:|---|---|---|---|
-| [29580498313](https://github.com/ArdurAI/ardur-evidence/actions/runs/29580498313) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | AMD EPYC 7763 | v0.3 evidence only | `a656f3ff388e67251bfc3848632cc03714fb455fe5ab5a4cb4a9d60a9cf57ba4` |
-| [29580918057](https://github.com/ArdurAI/ardur-evidence/actions/runs/29580918057) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | AMD EPYC 9V74 | v0.3 evidence only | `b3682ba292fa1288300c429ed1c39599acfc125afc9227f855bf82107f97be7e` |
-| [29581341003](https://github.com/ArdurAI/ardur-evidence/actions/runs/29581341003) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | AMD EPYC 7763 | v0.3 evidence only | `32f3cc0c7f5811f4f72297310c1cbd11580130e1773b67e21f9da769c2fa2317` |
-| [29628939552](https://github.com/ArdurAI/ardur-evidence/actions/runs/29628939552) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) | Intel Xeon Platinum 8573C | v0.3 pass | `fb338e1fa2bc0b2657a603d1d424f3a71691efa22a58aa0f0f288dbe0649a176` |
-| [29629137197](https://github.com/ArdurAI/ardur-evidence/actions/runs/29629137197) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | Intel Xeon 6973P-C | v0.3 fail: storm p95 only | `1f8c8d764ec87dd4094e7d249f4c78849116688218013ebf348698eb220d8284` |
-| [29699641719](https://github.com/ArdurAI/ardur-evidence/actions/runs/29699641719) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699641719.json) | AMD EPYC 7763 | v0.4 evidence only | `0e418115253b098345aee755ad916bd6a67df2ab0972e74081967a26abc076d0` |
-| [29699878928](https://github.com/ArdurAI/ardur-evidence/actions/runs/29699878928) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) | AMD EPYC 9V74 | v0.4 evidence only | `ae744812e4a1e13f119dbabf9ce4bd095721af9e8de540bbfab4d3a7ae6d89f5` |
-| [29700082923](https://github.com/ArdurAI/ardur-evidence/actions/runs/29700082923) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | Intel Xeon Platinum 8573C | v0.4 evidence only | `b1e810482693b77a09cb8a049edc4f65c1f8a8cf12484848136f7a1508521c9b` |
-
-Every report strictly reloads and recomputes. Together they delivered,
-recognized, and fingerprinted 16,640 candidate events and 16,640 reference
-events with zero loss, rejection, mismatch, unavailable or unexplained work.
+| Report | Calibration p50 | CI upload digest (not the linked file's SHA-256) |
+|---|---:|---|
+| [evidence-3bd8d0d-run29699641719.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699641719.json) | [169.743 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699641719.json) | [0e418115253b098345aee755ad916bd6a67df2ab0972e74081967a26abc076d0](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699641719.json) |
+| [evidence-3bd8d0d-run29699878928.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) | [191.753 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) | [ae744812e4a1e13f119dbabf9ce4bd095721af9e8de540bbfab4d3a7ae6d89f5](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) |
+| [evidence-3bd8d0d-run29700082923.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | [179.727 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | [b1e810482693b77a09cb8a049edc4f65c1f8a8cf12484848136f7a1508521c9b](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) |
+| [evidence-604f618-run29628939552.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) | [163.245 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) | [fb338e1fa2bc0b2657a603d1d424f3a71691efa22a58aa0f0f288dbe0649a176](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) |
+| [evidence-86e4807-run29629137197.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | [133.040 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | [1f8c8d764ec87dd4094e7d249f4c78849116688218013ebf348698eb220d8284](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) |
+| [evidence-9c5f16b-run29580498313.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [170.023 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [a656f3ff388e67251bfc3848632cc03714fb455fe5ab5a4cb4a9d60a9cf57ba4](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) |
+| [evidence-9c5f16b-run29580918057.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | [191.558 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | [b3682ba292fa1288300c429ed1c39599acfc125afc9227f855bf82107f97be7e](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) |
+| [evidence-9c5f16b-run29581341003.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [169.963 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [32f3cc0c7f5811f4f72297310c1cbd11580130e1773b67e21f9da769c2fa2317](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) |
 
 | Profile | Wall p50 range | Diagnostic wall p95 max | CPU p50 range | Diagnostic CPU p95 max | Max RSS |
 |---|---:|---:|---:|---:|---:|
-| low | 0.0052–0.0708% | 0.1586% | 0.99282–1.00847 | 1.16720 | 13,572 KiB |
-| sustained | 0.0271–0.1162% | 0.2453% | 0.98719–1.00840 | 1.04282 | 13,604 KiB |
-| storm | 0.4927–0.6806% | 1.2119% | 0.98969–1.01750 | 1.16693 | 13,684 KiB |
-
-Budget version `github-ubuntu-24.04-amd64.robust-p50.v1` records each maximum
-and retains p95 as diagnostic provenance. Its CPU tolerances are tight upward
-roundings of twice the cross-run relative p50 spread: 4% for low, 5% for
-sustained, and 6% for storm, with the existing 0.02 absolute floor. The
-resulting ceilings are 1.04881, 1.05882, and 1.07855. Equality passes; the next
-representable value above a ceiling fails. Two high tail pairs do not fail the
-median gate, while a candidate-only regression in 11 of 20 pairs does.
-
-This choice follows the robustness property of medians and keeps paired,
-interleaved same-VM evidence. It does not claim that medians reveal a regression
-affecting fewer than half the pairs; raw p95, mean, maximum, pair order, and all
-pairs remain available for diagnosis, while correctness ledgers always fail
-closed. See the primary [NIST percentile](https://www.itl.nist.gov/div898/handbook/prc/section2/prc262.htm)
-and [robust-location](https://www.itl.nist.gov/div898/handbook/eda/section3/eda356.htm)
-guidance and Go's official [`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat)
-sampling guidance.
-
-A controlled larger or self-hosted runner was rejected for this correction.
-It could narrow host variance, but would add runner spend, maintenance,
-capacity, patching, and trust-boundary obligations while leaving a one-sample
-p95 decision fragile. The three final first-attempt runs completed in 5m48s,
-5m47s, and 5m48s, consuming about 17.4 hosted-runner minutes before ordinary PR
-checks. This is a measurement cost, not a service SLO or a guaranteed GitHub
-billing amount.
+| low | [0.0052%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json)–[0.0708%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | [0.1586%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | [0.99282](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json)–[1.00847](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) | [1.16720](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | [13,572 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json) |
+| sustained | [0.0271%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json)–[0.1162%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [0.2453%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [0.98719](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29700082923.json)–[1.00840](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [1.04282](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) | [13,604 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) |
+| storm | [0.4927%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json)–[0.6806%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) | [1.2119%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-3bd8d0d-run29699878928.json) | [0.98969](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json)–[1.01750](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | [1.16693](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-86e4807-run29629137197.json) | [13,684 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-604f618-run29628939552.json) |
 
 ### Reviewed v0.3 predecessor evidence
 
-Three independent, first-attempt manual `ci` dispatches compared source
-`9c5f16b2356f77bd63b3db6711c50e16e2407745` with exact `dev` reference
-`5df32e257d2e9c9a6750fa65638f43c8b0707484`. No attempt was rerun. All three
-executed candidate daemon digest
-`46a1d6ecfebe984a1952aeb47652f5ec19e8bbf8906644427686a98a7fe57737`
-and reference daemon digest
-`02352ba197866c120395d75a4ff06bec52c8444691da4e406c94b7a799e3d8af`
-on the same VM for each report.
+Historical measurements from the linked raw reports; these are not release-code measurements or a cross-host capacity guarantee.
 
-| Run | Reviewed report | CPU model | Calibration p50 | Artifact digest |
-|---:|---|---|---:|---|
-| [29580498313](https://github.com/ArdurAI/ardur-evidence/actions/runs/29580498313) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | AMD EPYC 7763 | 170.023 ms | `a656f3ff388e67251bfc3848632cc03714fb455fe5ab5a4cb4a9d60a9cf57ba4` |
-| [29580918057](https://github.com/ArdurAI/ardur-evidence/actions/runs/29580918057) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | AMD EPYC 9V74 | 191.558 ms | `b3682ba292fa1288300c429ed1c39599acfc125afc9227f855bf82107f97be7e` |
-| [29581341003](https://github.com/ArdurAI/ardur-evidence/actions/runs/29581341003) | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | AMD EPYC 7763 | 169.963 ms | `32f3cc0c7f5811f4f72297310c1cbd11580130e1773b67e21f9da769c2fa2317` |
+| Report | Calibration p50 | CI upload digest (not the linked file's SHA-256) |
+|---|---:|---|
+| [evidence-9c5f16b-run29580498313.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [170.023 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [a656f3ff388e67251bfc3848632cc03714fb455fe5ab5a4cb4a9d60a9cf57ba4](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) |
+| [evidence-9c5f16b-run29580918057.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | [191.558 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | [b3682ba292fa1288300c429ed1c39599acfc125afc9227f855bf82107f97be7e](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) |
+| [evidence-9c5f16b-run29581341003.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [169.963 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [32f3cc0c7f5811f4f72297310c1cbd11580130e1773b67e21f9da769c2fa2317](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) |
 
-Each report delivered, recognized, and fingerprinted all 2,080 candidate and
-all 2,080 reference events. Across the evidence set that is 6,240 exact
-candidate successes plus 6,240 exact reference successes, with zero producer
-drop, malformed record, rejection, mismatch, saturation, unavailable or
-in-flight work, or unexplained outcome.
-
-| Profile | Wall p50 range | Diagnostic wall p95 maximum | Candidate/reference CPU p95 range | Maximum RSS |
+| Profile | Wall p50 range | Diagnostic wall p95 max | Candidate/reference CPU p95 range | Max RSS |
 |---|---:|---:|---:|---:|
-| low | 0.0082–0.0564% | 0.0978% | 1.03667–1.08923 | 13,452 KiB |
-| sustained | 0.0931–0.1162% | 0.2453% | 1.02637–1.03465 | 13,496 KiB |
-| storm | 0.6041–0.6660% | 0.9916% | 1.01344–1.05941 | 13,632 KiB |
+| low | [0.0082%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json)–[0.0564%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [0.0978%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [1.03667](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json)–[1.08923](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) | [13,452 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) |
+| sustained | [0.0931%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json)–[0.1162%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [0.2453%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [1.02637](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json)–[1.03465](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [13,496 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json) |
+| storm | [0.6041%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json)–[0.6660%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [0.9916%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580498313.json) | [1.01344](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29580918057.json)–[1.05941](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) | [13,632 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-9c5f16b-run29581341003.json) |
 
-Budget version `github-ubuntu-24.04-amd64.9c5f16b.v1` records the maximum
-reviewed value for every evidence field. Its wall allowances are tight upward
-roundings of more than twice the cross-run p50 spread: 0.10 percentage points
-for low, 0.05 for sustained, and 0.15 for storm. Its relative CPU allowances
-likewise exceed twice the cross-run relative p95-ratio spread: 12% for low, 3%
-for sustained, and 10% for storm, with a 0.02 absolute floor that does not
-dominate those thresholds. RSS retains the historical 4,096 KiB allowance.
-The committed provenance test strictly reloads all reports, recomputes their
-digests, derives these maxima and spreads, verifies both CPU models and all
-correctness totals, and proves every reviewed report passes the bound budget.
-These limits are regression evidence, not an SLO or a cross-host capacity
-claim. A future failure requires artifact review, never retry voting or blind
-tolerance widening.
 
 ### Retired v0.2 synthetic-calibration evidence
 
-[GitHub Actions run
-29575721818](https://github.com/ArdurAI/ardur-evidence/actions/runs/29575721818)
-executed source `a0bdcd981107631a45476ac27f84ed17da2d221d` three times on
-fresh `ubuntu-24.04` hosted VMs. Attempts 1 and 3 used an AMD EPYC 9V74 and
-attempt 2 used an Intel Xeon Platinum 8573C. All three recorded runner image
-`ubuntu24` version `20260714.240.1`, kernel `6.17.0-1020-azure`, Go `1.26.5`,
-four effective CPUs, unlimited cgroup CPU bandwidth, and effective CPU set
-`0-3`.
+Historical measurements from the linked raw reports; these are not release-code measurements or a cross-host capacity guarantee.
 
-| Attempt | Reviewed report | CPU model | Calibration p50 | Artifact digest |
-|---:|---|---|---:|---|
-| 1 | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) | AMD EPYC 9V74 | 191.873 ms | `02b15844718be0ec716397b8b1d17b4efcfe9e6ecb19a40c8e424e1a7f658b06` |
-| 2 | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | Intel Xeon Platinum 8573C | 155.492 ms | `3150fd7e1a66fa8f9f958df9efcf64a550a1bac2d03061c724154aed7a385d5b` |
-| 3 | [raw JSON](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) | AMD EPYC 9V74 | 191.909 ms | `6989c8b13c3f4bd68968be576c4adc708401e436c21afc6c30a3dfc2384b97e7` |
+| Report | Calibration p50 | CI upload digest (not the linked file's SHA-256) |
+|---|---:|---|
+| [evidence-a0bdcd9-run29575721818-attempt1.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) | [191.873 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) | [02b15844718be0ec716397b8b1d17b4efcfe9e6ecb19a40c8e424e1a7f658b06](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) |
+| [evidence-a0bdcd9-run29575721818-attempt2.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [155.492 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [3150fd7e1a66fa8f9f958df9efcf64a550a1bac2d03061c724154aed7a385d5b](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) |
+| [evidence-a0bdcd9-run29575721818-attempt3.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) | [191.909 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) | [6989c8b13c3f4bd68968be576c4adc708401e436c21afc6c30a3dfc2384b97e7](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) |
 
-Each attempt delivered, recognized, and fingerprinted all 2,080 enabled events.
-Across the evidence set that is 6,240 exact successes with zero producer drop,
-malformed record, rejection, mismatch, saturation, unavailable or in-flight
-work, or unexplained outcome. The committed provenance test strictly reloads
-each report, recomputes its artifact digest, verifies that the budget lists all
-three distinct digests, derives the per-profile maxima, and proves that every
-reviewed report passes the resulting budget.
-
-| Profile | Maximum wall p50 | Diagnostic wall p95 maximum | Normalized CPU p95 range | Budget evidence normalized CPU p95 | Maximum RSS |
+| Profile | Wall p50 range | Diagnostic wall p95 max | Normalized CPU p95 range | Budget evidence normalized CPU p95 | Max RSS |
 |---|---:|---:|---:|---:|---:|
-| low | 0.0461% | 0.1033% | 0.06153–0.06499 | 0.06499 | 13,568 KiB |
-| sustained | 0.0651% | 0.2045% | 0.24197–0.27459 | 0.27459 | 13,592 KiB |
-| storm | 0.6100% | 1.1457% | 0.86626–0.98490 | 0.98490 | 15,532 KiB |
+| low | [0.0299%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json)–[0.0461%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) | [0.1033%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [0.06153](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json)–[0.06499](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [0.06499](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [13,568 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) |
+| sustained | [0.0321%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json)–[0.0651%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json) | [0.2045%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [0.24197](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt3.json)–[0.27459](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [0.27459](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [13,592 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) |
+| storm | [0.5798%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json)–[0.6100%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [1.1457%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) | [0.86626](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json)–[0.98490](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [0.98490](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt2.json) | [15,532 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-a0bdcd9-run29575721818-attempt1.json) |
 
-Budget version `github-ubuntu-24.04-amd64.a0bdcd9.v1` uses the maximum reviewed
-value for every evidence field. The 0.1-percentage-point wall tolerance is more
-than twice the largest cross-attempt p50 spread (0.0330 points; twice is 0.0659)
-and is rounded upward. The normalized CPU tolerance is the larger of 30% or
-0.01; 30% is more than twice the largest cross-attempt relative range (13.7%)
-and dominates the 0.01 floor for every current profile. RSS retains the
-historical 4,096 KiB allowance. These limits are designed to detect regression
-across the observed hosted-runner CPU classes. They are not an SLO, a capacity
-claim, or permission to ignore a new runner class; unexpected failures require
-artifact review, never retry voting.
+### Historical v0.1 initial evidence
 
-The first mandatory-budget run, [GitHub Actions run
-29577544792](https://github.com/ArdurAI/ardur-evidence/actions/runs/29577544792),
-falsified that normalization on its first attempt; it was not rerun. On an AMD
-EPYC 7763, all 2,080 candidate events were delivered, recognized, and
-fingerprinted and all wall-p50/RSS checks passed, but normalized CPU failed for
-low (`0.086400 > 0.084482`), sustained (`0.373746 > 0.356972`), and storm
-(`1.379734 > 1.280371`). The single-thread SHA calibration did not co-scale
-with the concurrent production daemon path. Widening the v0.2 tolerance or
-retry voting would hide that model failure, so the v0.2 budget is retained only
-as historical, digest-verifiable evidence and is no longer used by CI. The
-[failed raw report](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-aaac953-run29577544792.json)
-is committed so the methodology falsification remains reproducible.
+Historical measurements from the linked raw reports; these are not release-code measurements or a cross-host capacity guarantee.
 
-### Historical v0.1 CI evidence
+| Report | Calibration p50 | CI upload digest (not the linked file's SHA-256) |
+|---|---:|---|
+| [baseline-967ba670.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | not recorded | [60ec1e25e89375e323d6b564a91b74283aae3b2995a6878665e1ecdc3a399530](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) |
 
-The initial exact-head x86 evidence is [GitHub Actions run
-29321373911](https://github.com/ArdurAI/ardur-evidence/actions/runs/29321373911) for
-source `967ba6702c721a351c9e52e665f16e591ac5d9b6`. The committed
-[raw report](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json)
-has artifact digest
-`60ec1e25e89375e323d6b564a91b74283aae3b2995a6878665e1ecdc3a399530`
-and records Linux amd64, kernel `6.17.0-1018-azure`, Go `1.26.5`, and four
-logical CPUs. Each arm ran 2,080 measured workload executions (4,160 total).
-The recognition-enabled arm delivered, recognized, and fingerprinted all 2,080;
-the recognition-off arm deliberately produced no recognition-filtered capture
-or fingerprint work. Every loss, rejection, unavailable, saturation,
-in-flight, and unexplained counter was zero.
-
-| Profile | Wall p50 | Wall p95 | Enabled daemon CPU p95 | Peak RSS |
+| Profile | Wall p50 range | Diagnostic wall p95 max | Enabled daemon CPU p95 | Max RSS |
 |---|---:|---:|---:|---:|
-| low | 0.0541% | 0.1328% | 13.45 ms | 13,520 KiB |
-| sustained | 0.0947% | 0.1849% | 63.49 ms | 13,552 KiB |
-| storm | 0.5420% | 0.7791% | 208.44 ms | 13,672 KiB |
+| low | [0.0541%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [0.1328%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [13.45 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [13,520 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) |
+| sustained | [0.0947%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [0.1849%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [63.49 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [13,552 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) |
+| storm | [0.5420%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [0.7791%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [208.44 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) | [13,672 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-baseline-967ba670.json) |
 
-Review then identified that Linux `VmHWM` is process-lifetime cumulative, so
-profiles later in an arm could inherit an earlier profile's high-water mark.
-Commit `203c1016dbec3740608e8f1a9a5ce71e90f5de78` resets that watermark before
-each profile and hardens report publication. The corrected-method evidence is
-[GitHub Actions run
-29326060724](https://github.com/ArdurAI/ardur-evidence/actions/runs/29326060724). Its
-[raw report](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json)
-has artifact digest
-`cd0a5e68b45757886e67d6f546de9e2be4bbf0f48f7fdaa1b9a0acbd279c9d23`,
-passed the prior budget digest `33aec8ad75d09e2831f9c65ad8dbfbe7e86a8fd6ef1e3b2b67c50ffba65fe94f`,
-and is the evidence bound by budget version
-`github-ubuntu-24.04-amd64.203c101.v2`. Its enabled arm again delivered,
-recognized, and fingerprinted all 2,080 expected events with zero loss,
-rejection, unavailable, saturation, in-flight, or unexplained work.
+### Historical v0.1 corrected evidence
 
-| Profile | Wall p50 | Wall p95 | Enabled daemon CPU p95 | Per-profile peak RSS |
+Historical measurements from the linked raw reports; these are not release-code measurements or a cross-host capacity guarantee.
+
+| Report | Calibration p50 | CI upload digest (not the linked file's SHA-256) |
+|---|---:|---|
+| [evidence-203c101.json](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | not recorded | [cd0a5e68b45757886e67d6f546de9e2be4bbf0f48f7fdaa1b9a0acbd279c9d23](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) |
+
+| Profile | Wall p50 range | Diagnostic wall p95 max | Enabled daemon CPU p95 | Max RSS |
 |---|---:|---:|---:|---:|
-| low | 0.0619% | 0.0852% | 10.72 ms | 13,372 KiB |
-| sustained | 0.0419% | 0.1257% | 44.24 ms | 13,432 KiB |
-| storm | 0.5646% | 0.8334% | 158.63 ms | 13,464 KiB |
+| low | [0.0619%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [0.0852%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [10.72 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [13,372 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) |
+| sustained | [0.0419%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [0.1257%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [44.24 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [13,432 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) |
+| storm | [0.5646%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [0.8334%](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [158.63 ms](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) | [13,464 KiB](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-203c101.json) |
 
-The historical v0.1 wall tolerance remains 0.5 percentage points. It was selected from the
-initial measurement as greater than twice its largest observed p95-minus-p50
-within-run spread (0.2371 points for storm; twice that is 0.4742), rounded
-upward. CPU allows the
-larger of 30% or 5 ms; 30% is more than twice the largest observed
-p95-normalized initial-run range. RSS allows 4,096 KiB. The correction retained
-all tolerances unchanged; it did not use the methodology change to widen a
-gate. These are historical regression limits, not an SLO or a universal
-performance claim. They should be tightened only after additional exact-hosted-
-runner evidence, never loosened to conceal loss.
-
-The public site mirrors every committed report and versioned budget fixture.
-After changing any fixture, run
-`python3 site/scripts/sync_source_docs.py` and commit the generated artifact
-copies and routes with the source change.
+The v0.3 report for run `29629137197` remains a failed historical report; aggregation does not turn it into a pass. The v0.2 calibration method was later falsified; its [failed report](../../go/pkg/kernelcapture/testdata/agent-recognition-benchmark-evidence-aaac953-run29577544792.json) remains retained. Run-duration and billing estimates without matching retained fields are omitted.
 
 ## Local real-Linux run
 

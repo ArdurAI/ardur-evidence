@@ -21,12 +21,20 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .claude_code_hook import MissionLoadError, load_active_passport
 from .denial import DenialReason
-from .passport import DEFAULT_HOME, _ensure_default_home_dir, load_report_public_key, load_private_key, resolve_keys_dir
-from .receipt import build_receipt, sign_receipt, verify_chain
+from .hook_protect import evaluate_host_policy, map_listed_mcp
+from .hook_scope import HookScope
+from .hook_run_nonce import (
+    JournalFullError,
+    append_receipt_unlocked,
+    chain_parent_unlocked,
+    stamp_observation,
+)
+from .passport import DEFAULT_HOME, _ensure_default_home_dir, keys_dir_path, load_report_public_key, load_private_key, resolve_keys_dir
+from .receipt import build_receipt, sign_journal_receipt, verify_chain
 from .shareable_redaction import path_aliases, redact_local_paths
 
 PASSPORT_ENV_VAR = "ARDUR_MISSION_PASSPORT"
@@ -240,31 +248,6 @@ def _locked(state: ChainState):
             yield
         finally:
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
-
-
-def _append_receipt_unlocked(state: ChainState, signed_jwt: str) -> None:
-    with open(state.file, "a", encoding="utf-8") as f:
-        f.write(signed_jwt.strip() + "\n")
-    from .transparency import queue_receipt_anchor_best_effort
-
-    queue_receipt_anchor_best_effort(signed_jwt, state.file)
-
-
-def _previous_receipt_hash_unlocked(state: ChainState) -> str | None:
-    if not state.file.exists():
-        return None
-    with open(state.file, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        if size == 0:
-            return None
-        read_size = min(size, 16 * 1024)
-        f.seek(-read_size, os.SEEK_END)
-        tail = f.read(read_size).decode("utf-8", errors="replace")
-    lines = [line.strip() for line in tail.splitlines() if line.strip()]
-    if not lines:
-        return None
-    return hashlib.sha256(lines[-1].encode("utf-8")).hexdigest()
 
 
 def _redact_sensitive_values(value: Any) -> Any:
@@ -704,17 +687,17 @@ def _target_from_args(tool_name: str, args: Mapping[str, Any]) -> str:
     return tool_name
 
 
-def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
-    normalized_name = str(tool_name or "").strip()
-    key = normalized_name.lower().replace("-", "_")
+def _map_tool_call(
+    tool_name: str, tool_args: Mapping[str, Any], *, key: str
+) -> tuple[dict[str, Any], str]:
     mapping = _MAPPED_TOOLS.get(key)
-    target = _target_from_args(normalized_name, tool_args)
+    target = _target_from_args(tool_name, tool_args)
     base = dict(tool_args)
     if mapping is None:
         return (
             {
                 **base,
-                "tool_name": normalized_name,
+                "tool_name": tool_name,
                 "target": target,
                 "action_class": "observe",
                 "resource_family": "general",
@@ -740,7 +723,7 @@ def _map_tool_call(tool_name: str, tool_args: Mapping[str, Any]) -> tuple[dict[s
     return (
         {
             **base,
-            "tool_name": normalized_name,
+            "tool_name": tool_name,
             "target": target,
             "action_class": mapping["action_class"],
             "resource_family": mapping["resource_family"],
@@ -873,32 +856,6 @@ def _build_policy_event(
     )
 
 
-def _evaluate_native_policy(event: Any, claims: Mapping[str, Any]) -> tuple[str, list[Any]]:
-    from .policy_backend import compose_decisions, get_backend, timed_evaluate
-
-    backend = get_backend("native")
-    decision = timed_evaluate(
-        backend,
-        tool_name=event.tool_name,
-        arguments=event.arguments,
-        principal=event.actor,
-        target=event.target,
-        context={
-            "passport": dict(claims),
-            "session": {},
-            "policy_metadata": {
-                "action_class": event.action_class,
-                "resource_family": event.resource_family,
-                "side_effect_class": event.side_effect_class,
-            },
-        },
-        policy_spec={},
-    )
-    decisions = [decision]
-    final, _denier = compose_decisions(decisions)
-    return final, decisions
-
-
 def _policy_decision_dicts(decisions: Iterable[Any]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for item in decisions:
@@ -935,7 +892,10 @@ def _emit_chained_receipt(
     private_key = load_private_key(keys_dir=keys_dir)
     state = resolve_chain_state(trace_id=trace_id)
     with _locked(state):
-        parent_hash = _previous_receipt_hash_unlocked(state)
+        parent_hash, event.run_nonce = chain_parent_unlocked(
+            state.file, private_key, trace_id
+        )
+        stamp_observation(event, _utc_timestamp(), phase="codex-app-server")
         receipt_obj = build_receipt(
             decision_enum,
             event,
@@ -947,8 +907,8 @@ def _emit_chained_receipt(
         metadata["verdict"] = receipt_obj.verdict
         metadata["receipt_id"] = receipt_obj.receipt_id
         _set_receipt_metadata(receipt_obj, arguments, metadata)
-        signed = sign_receipt(receipt_obj, private_key)
-        _append_receipt_unlocked(state, signed)
+        signed = sign_journal_receipt(receipt_obj, private_key)
+        append_receipt_unlocked(state.file, signed)
     return receipt_obj
 
 
@@ -1006,6 +966,13 @@ def handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None = Non
     ``status=unknown`` are blocking outputs for local wrappers that choose to
     fail closed.
     """
+    try:
+        return _handle_host_event(host_event, keys_dir=keys_dir)
+    except JournalFullError as exc:
+        return {"status": "deny", "block": True, "message": f"ardur: blocked - {exc}"}
+
+
+def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> dict[str, Any]:
     from .proxy import Decision, PolicyEvent
 
     try:
@@ -1014,8 +981,12 @@ def handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None = Non
         return _missing_active_passport_response()
 
     tool_name = str(host_event.get("tool_name", "") or "").strip() or "unknown_codex_tool"
+    # Preserve the reported identity for exact tool grants and receipts.
+    tool_key = tool_name.lower().replace("-", "_")
     tool_args = _normalize_tool_args(host_event)
-    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args)
+    arguments, mapping_confidence = _map_tool_call(tool_name, tool_args, key=tool_key)
+    if mapping_confidence == "unknown" and map_listed_mcp(claims, host_event, arguments):
+        mapping_confidence = "listed_invocation"
     trace_id = _trace_id_from_input(host_event, claims)
 
     # Extract canonical event type and tool source class from host event.
@@ -1079,7 +1050,23 @@ def handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None = Non
             "unknown_boundaries": list(UNKNOWN_BOUNDARIES) + ["unmapped_codex_host_event_schema"],
         }
 
-    final, decisions = _evaluate_native_policy(event, claims)
+    if (
+        "hook_protect" in claims
+        and tool_key == "apply_patch"
+        and "workdir" in host_event
+    ):
+        # Keep conflicting values unverifiable and on the normal receipt path.
+        directory = host_event["workdir"]
+        if tool_args.get("workdir", directory) != directory:
+            directory = None
+        tool_args = {**tool_args, "workdir": directory}
+    final, decisions = evaluate_host_policy(
+        event,
+        claims,
+        HookScope("codex", tool_args, host_event.get("cwd"))
+        if host_event.get("tool_source_class", "built_in") == "built_in"
+        else None,
+    )
     if final == "Deny":
         denier = next((d for d in decisions if getattr(d, "decision", None) == "Deny"), None)
         reasons = list(getattr(denier, "reasons", ()) or ["denied by composed policy"])
@@ -1271,7 +1258,7 @@ def build_shareable_report(
 ) -> dict[str, Any]:
     ardur_home = Path(home or os.environ.get("VIBAP_HOME", str(DEFAULT_HOME))).expanduser().resolve(strict=False)
     chains = Path(chain_dir or os.environ.get(CHAIN_DIR_ENV_VAR, str(DEFAULT_CHAIN_DIR))).expanduser().resolve(strict=False)
-    signing_keys = resolve_keys_dir(keys_dir)
+    signing_keys = keys_dir_path(keys_dir)
     roots: dict[str, str | Path | None] = {
         "CODEX_HOME": ardur_home,
         "ARDUR_CODEX_CHAIN": chains,
@@ -1370,6 +1357,34 @@ def _print_json(payload: Mapping[str, Any]) -> None:
     print(json.dumps(dict(payload), indent=2, sort_keys=True))
 
 
+def run_host_event(
+    keys_dir: str | Path | None,
+    *,
+    input_failure: Callable[[Exception], dict[str, Any]] | None = None,
+) -> int:
+    """Both event entry points must emit a block on unexpected failure."""
+    try:
+        try:
+            payload = _load_json_stdin()
+        except ValueError as exc:
+            if input_failure is None:
+                raise
+            _print_json({**input_failure(exc), "block": True})
+            return 2
+        output = handle_host_event(payload, keys_dir=keys_dir)
+        _print_json(output)
+        return 2 if output.get("block") else 0
+    except Exception:
+        _print_json(
+            {
+                "status": "deny",
+                "block": True,
+                "message": "ardur: blocked - host event could not be processed safely",
+            }
+        )
+        return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run local Ardur Codex app-server fixture helpers")
     parser.add_argument("phase_pos", nargs="?", choices=["event", "fixture", "report"], help="helper phase")
@@ -1383,9 +1398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     phase = args.phase or args.phase_pos or "event"
 
     if phase == "event":
-        output = handle_host_event(_load_json_stdin(), keys_dir=args.keys_dir)
-        _print_json(output)
-        return 2 if output.get("block") else 0
+        return run_host_event(args.keys_dir)
     if phase == "fixture":
         try:
             fixture = build_local_fixture(

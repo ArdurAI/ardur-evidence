@@ -516,10 +516,11 @@ def _assert_codex_app_server_event_input_error(
     *,
     condition: str,
 ) -> dict:
-    assert completed.returncode == 1
+    assert completed.returncode == 2
     assert completed.stderr == ""
     output = json.loads(completed.stdout)
     output_text = json.dumps(output, sort_keys=True)
+    assert output["block"] is True
     assert output["ok"] is False
     assert output["error"] == condition
     assert output["condition"] == condition

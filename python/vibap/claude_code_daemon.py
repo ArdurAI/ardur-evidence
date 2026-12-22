@@ -81,6 +81,7 @@ def _native_pre_tool_use_client_c_source() -> str:
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char *ardur_errno_symbol(int errnum) {

@@ -124,7 +124,7 @@
         "receiver_attested_count": {"type": "integer", "minimum": 0},
         "authority_narrowing_steps": {
           "type": "array",
-          "maxItems": 2048,
+          "maxItems": 8192,
           "items": {"type": "integer", "minimum": 0}
         }
       }
@@ -132,7 +132,7 @@
     "timeline": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 2048,
+      "maxItems": 8192,
       "items": {"$ref": "#/$defs/timelineEntry"}
     },
     "session_seal": {"$ref": "#/$defs/sessionSeal"},

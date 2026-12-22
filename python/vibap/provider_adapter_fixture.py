@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import secrets
 import sys
 from copy import deepcopy
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from .denial import DenialReason
 from .passport import generate_keypair, issue_passport, load_mission_file, verify_passport
 from .policy_backend import compose_decisions, get_backend, timed_evaluate
 from .proxy import Decision, PolicyEvent, _receipt_step_id
-from .receipt import build_receipt, sign_receipt, verify_chain
+from .receipt import build_receipt, sign_journal_receipt, verify_chain
 from .shareable_redaction import path_aliases, redact_local_paths
 
 CHAIN_FILENAME = "receipts.jsonl"
@@ -377,6 +378,7 @@ def _map_tool_call(adapter: AdapterConfig, tool_name: str, raw_args: Mapping[str
 
 def _build_policy_event(
     *,
+    run_nonce: str,
     adapter: AdapterConfig,
     claims: Mapping[str, Any],
     call_id: str,
@@ -391,6 +393,7 @@ def _build_policy_event(
     step_id = _receipt_step_id(str(claims.get("jti", "")), timestamp, f"{adapter.schema_slug}:{tool_name}", arguments)
     return PolicyEvent(
         timestamp=timestamp,
+        run_nonce=run_nonce,
         step_id=f"{step_id}:{adapter.schema_slug}:{call_id}",
         actor=str(claims.get("sub", "unknown")),
         verifier_id=HOOK_VERIFIER_ID,
@@ -489,7 +492,7 @@ def _emit_receipt(
     metadata["verdict"] = receipt_obj.verdict
     metadata["receipt_id"] = receipt_obj.receipt_id
     _set_receipt_metadata(receipt_obj, arguments, adapter.schema_slug, metadata)
-    signed = sign_receipt(receipt_obj, private_key)
+    signed = sign_journal_receipt(receipt_obj, private_key)
     chain_tokens.append(signed)
     chain_path.write_text("\n".join(chain_tokens) + "\n", encoding="utf-8")
     from .transparency import queue_receipt_anchor_best_effort
@@ -717,6 +720,7 @@ def _result_with_host_semantic_event(result: dict[str, Any], call: Mapping[str, 
 
 def _handle_call(
     *,
+    run_nonce: str,
     adapter: AdapterConfig,
     call: Mapping[str, Any],
     claims: Mapping[str, Any],
@@ -734,6 +738,7 @@ def _handle_call(
     tool_name = str(safe_call["tool_name"])
     arguments, mapping_confidence = _map_tool_call(adapter, tool_name, dict(safe_call.get("arguments", {})))
     base_event = _build_policy_event(
+        run_nonce=run_nonce,
         adapter=adapter,
         claims=claims,
         call_id=str(safe_call["call_id"]),
@@ -752,6 +757,7 @@ def _handle_call(
     if mapping_confidence == "unknown":
         reason = "insufficient evidence: unmapped provider tool schema at visible dispatch boundary"
         unknown_event = _build_policy_event(
+            run_nonce=run_nonce,
             adapter=adapter,
             claims=claims,
             call_id=str(safe_call["call_id"]),
@@ -802,6 +808,7 @@ def _handle_call(
         reasons = list(getattr(denier, "reasons", ()) or ["denied by composed policy"])
         reason = "; ".join(str(item) for item in reasons)
         deny_event = _build_policy_event(
+            run_nonce=run_nonce,
             adapter=adapter,
             claims=claims,
             call_id=str(safe_call["call_id"]),
@@ -929,6 +936,7 @@ def run_fixture(*, adapter_id: str, out_dir: str | Path, mission_path: str | Pat
     passport_claims = verify_passport(passport_token, public_key)
 
     trace_id = f"{adapter.adapter_id}:no-key-fixture"
+    run_nonce = secrets.token_urlsafe(24)
     chain_tokens: list[str] = []
     roots = {
         "OUTPUT_DIR": output,
@@ -937,6 +945,7 @@ def run_fixture(*, adapter_id: str, out_dir: str | Path, mission_path: str | Pat
     }
     call_results = [
         _handle_call(
+            run_nonce=run_nonce,
             adapter=adapter,
             call=call,
             claims=passport_claims,

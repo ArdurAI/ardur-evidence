@@ -1,8 +1,8 @@
 ---
 title: "Roadmap"
-description: "Already present:"
+description: "See [Support levels](docs/support-levels.md) for the retained core, previews and lab work; moving up requires evidence."
 source_path: "ROADMAP.md"
-source_sha256: "ad109428b8a41160694dac79a73271981db5e3bf589c9fb0a506eec831811ceb"
+source_sha256: "5ed4df0da1307a94a68e4ae2b40632ffde0ab68b8d54d34c7973f4343b1cb4e1"
 weight: 100
 maturity: ["in-progress"]
 claim_types: ["roadmap"]
@@ -16,6 +16,8 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="ROADMAP.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+See [Support levels](/__ardur_internal__/source/docs/support-levels/) for the retained core, previews and lab work; moving up requires evidence.
 
 ## Public Foundation
 

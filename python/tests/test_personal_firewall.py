@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from vibap import personal_firewall
+
 from vibap.personal_firewall import run_personal_firewall_demo
 
 
@@ -40,9 +44,26 @@ def test_personal_firewall_demo_human_output_uses_safe_fixed_details(tmp_path, c
     run_personal_firewall_demo(temp_parent=tmp_path, emit=True)
 
     output = capsys.readouterr().out
+    assert "verified offline" in output
+    assert "--chain-only" in output
     assert "synthetic-demo-value" not in output
     assert (
         "DENY  secret-like argument: matched the personal secret-like argument policy"
         in output
     )
     assert str(tmp_path) not in output
+
+
+def test_demo_rejects_failed_offline_verification(tmp_path, monkeypatch, capsys):
+    run = personal_firewall._run_json
+
+    def failed_verification(command, **kwargs):
+        if "verify" in command:
+            return {"result": "failed"}
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(personal_firewall, "_run_json", failed_verification)
+    with pytest.raises(personal_firewall.PersonalFirewallDemoError, match="offline"):
+        run_personal_firewall_demo(temp_parent=tmp_path)
+    assert "PASS" not in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())

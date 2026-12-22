@@ -2,7 +2,7 @@
 title: "ardur` CLI Reference"
 description: "The `ardur` console entry point ships with the Python package. After installing"
 source_path: "docs/reference/cli.md"
-source_sha256: "1e1a497b325df899827f417f2f1d6e7d4a9117e784e51c4c9b4c0ac994891855"
+source_sha256: "c00bff4d4d101cf41f83f2978c61c8fb4ae99aa5b753eae795cf93a4d1131b4f"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -23,7 +23,7 @@ to see this list at runtime.
 
 The CLI splits into two groups:
 
-- **Protocol path** — `start`, `issue`, `verify`, `evidence correlate`, `telemetry export`, `anchor`, `attest`. Used by builders
+- **Protocol path** — `start`, `issue`, `recover-public-key`, `verify`, `evidence correlate`, `telemetry export`, `anchor`, `attest`. Used by builders
   who want to issue Mission Passports and run a governance proxy directly.
 - **Personal path** — `hub`, `setup`, `status`, `doctor`, `doctor-claude-code`,
   `uninstall`, `run`, `desktop-observe`, `personal-native-host`,
@@ -251,6 +251,109 @@ than copying raw tokens, URL credentials, or private paths. Successful
 activate/deactivate responses preserve the proxy response shape and omit
 remediation noise.
 
+### Mission Passport key setup and recovery
+
+Use a private directory you own (mode `0700`). Select it with `--keys-dir DIR`
+on commands that accept that flag. Keep a secure backup of both files and
+an independently trusted copy of the public key for old evidence.
+
+| Files in the signing directory | What happens on signing startup |
+| --- | --- |
+| Neither | Ardur creates a new pair. The private file has mode `0600` and the public file has mode `0644`. |
+| Only `passport_private.pem` | Ardur derives the missing public file from the same private key. The key ID stays the same. |
+| Only `passport_public.pem` | Verification still works. To sign, restore the matching private key from a trusted backup. |
+| Both | Ardur checks that they match before signing. An unreadable or mismatched public key stops signing. |
+
+A command that requires existing keys, such as Rekor anchoring, never creates
+either file. A matching public file can still have unsafe write permissions
+removed during signing.
+
+Ardur can read `passport_private.pem` through a symlink, including a Kubernetes
+Secret volume's `..data` link. The final target must be a readable regular file
+with no group or other permissions (`0600` or stricter). Dangling links, loops
+and directory targets stop signing. Ardur never creates, writes, repairs or
+changes permissions through a symlink at either key filename. Rotation refuses
+either link. On a read-only volume, mount both halves of the matching pair.
+
+#### Kubernetes Secrets and non-root pods
+
+Kubernetes Secret volume files are owned by root. Setting `fsGroup` adds
+group read permission, which Ardur rejects on a private key symlink target.
+With mode `0600`, a non-root process cannot read the root-owned file.
+
+Have an init container running as the signing user copy `passport_private.pem`
+from the readable Secret into a private directory on a shared `emptyDir`.
+Use `umask 077` before copying and check that the copy belongs to the signing
+user and has mode `0600`. Copy the matching `passport_public.pem` alongside it.
+Point `--keys-dir` at the copies. Recreate the pod after rotating the Secret
+so the init container copies the new pair.
+
+#### Interrupted first start
+
+Ardur syncs each new key before publishing its filename. If hard links are
+unavailable, it uses an atomic rename that refuses to overwrite an existing
+file. If neither operation is supported, use a filesystem that supports one
+of them or provision a trusted pair before startup.
+
+If an interrupted setup left a partial private key, Ardur refuses to use
+or replace it automatically.
+
+1. Stop every signer using that directory.
+2. Confirm this was the first start in an empty directory, the private file
+   is incomplete and there is no `passport_public.pem`. If unsure, preserve
+   the files and restore a trusted pair. A valid private key alone is enough
+   to recover the original identity.
+3. Delete only the incomplete `passport_private.pem` and start Ardur again
+   with the same directory. Ardur creates a fresh pair.
+
+If Ardur warns that it could not sync the directory, the key file itself
+was synced. Startup continues, but a system crash could lose the new
+directory entry. Back up the pair.
+
+**Restart the proxy, Hub and any signing daemon after any key-file change.**
+Long-running signers keep the key they loaded at startup. They do not recheck
+the files for every signature.
+
+If the signing identity changed, reissue active passports before resuming
+traffic. For a protected hook, rerun the original `ardur protect` command
+with the intended profile and key directory. The hook rejects passports
+signed by the previous key. Restoring the original public key does not
+require reissuing otherwise valid passports.
+
+For hook diagnostics, pass the same `--keys-dir` override as the hook.
+Without it, the hook doctor checks `VIBAP_KEYS_DIR` first, then the
+`keys` directory under the selected home.
+
+The proxy's `--revoke JTI` command initializes the proxy before updating
+revocation state. A mismatched pair blocks the command and leaves the
+revocation list unchanged. Keep traffic stopped, restore the trusted pair,
+then retry with the same state directory and confirm the revocation before
+resuming traffic.
+
+#### `ardur recover-public-key`
+
+If the files disagree, stop signers and preserve both files securely.
+Check the intended identity against an independent backup or trusted key ID.
+If you cannot establish which private key is correct, restore a known good
+pair before continuing. Never copy an unverified key into a signing directory.
+
+If you trust the current private key, move the disputed public file to a
+separate backup location. Then run
+
+```text
+ardur recover-public-key --keys-dir DIR
+```
+
+This creates only a missing `passport_public.pem`. It requires an existing
+private file with mode `0600` or stricter and refuses to replace either file.
+Compare the printed `spki_fingerprint` with the independently trusted key ID
+before restarting signers. It is the same `sha256:<hex>` digest of the public
+key's DER SubjectPublicKeyInfo used for receipt `kid` and offline verification
+reports. If it differs, keep signers stopped and restore the trusted pair.
+A lost private key cannot be reconstructed from
+a public key. Keep the old public key for verification and use a separate
+empty directory if you deliberately start a new identity.
+
 ### `ardur issue`
 
 Issue an ES256-signed Mission Passport JWT.
@@ -298,6 +401,10 @@ traceback, does not create or print a token or private key, and does not copy
 local paths or secret material. `--max-tool-calls 0` remains valid.
 
 ### `ardur verify`
+
+For a Passport or attestation, point `--keys-dir` at the trusted issuer's
+`passport_public.pem` directory. Verification needs no private key and
+creates no keys. Use separate verification directories for different issuers.
 
 Verify a full offline receipt evidence bundle, an explicitly downgraded receipt
 journal, a Mission Passport, a portable receipt transparency anchor, or a
@@ -793,6 +900,11 @@ the command still requires a usable TLS context before binding.
 See [Personal Hub HTTP API](/__ardur_internal__/source/docs/reference/personal-hub-api/) for the endpoints exposed.
 
 ### `ardur setup`
+
+Setup checks an existing Mission Passport pair in the Personal home's
+`keys` directory before writing configuration. The Hub creates the keys
+on first startup if both are absent. Rotating the Hub token leaves the
+signing identity alone. See [key setup and recovery](#mission-passport-key-setup-and-recovery).
 
 Configure Ardur Personal on this machine. Generates a Hub token (or reuses an
 existing one), writes the local config, prints the token once for setup, and
@@ -1606,6 +1718,14 @@ Claude or provider proof.
 
 ### `ardur claude-code-hook`
 
+**Upgrading a running hook daemon**
+Pause hook traffic and restart the daemon with the upgraded installation
+before resuming. Both clients can reach an older process that still writes
+the previous nonce format. Verify the journal with `ardur verify` before
+reusing the trace. If verification reports mixed run nonces, preserve the
+old journal and use a fresh passport and trace. Restarting cannot repair
+previous receipts.
+
 Implements the Claude Code hook executable invoked by
 `plugins/claude-code/hooks/`. Not intended for human invocation; called by
 Claude Code with hook-specific stdin payloads (`pre`, `post`, `subagent-start`,
@@ -1768,7 +1888,7 @@ ardur gemini-cli-hook [pre|--phase pre] [--keys-dir DIR]
 ```
 
 If stdin is malformed JSON or parses to a non-object JSON value, the command
-fails closed with exit code `1` and prints a JSON response with `ok: false`,
+fails closed with exit code `2` and prints `block: true`, `ok: false`,
 matching `error` and `condition` fields, a concise `detail`, and
 placeholder-only `next_steps`. The recovery hints point to local commands such
 as `ardur gemini-cli-fixture --project-dir <your-project>` and
@@ -1796,7 +1916,7 @@ schemas or other coverage gaps instead of silently treating insufficient
 evidence as safe success.
 
 If `--keys-dir` is empty or whitespace-only, the command fails closed with exit
-code `1` and prints a JSON response with `ok: false`, matching
+code `2` and prints a JSON response with `block: true`, `ok: false`, matching
 `error`/`error_code`/`condition` values of `path_arg_invalid`, a concise
 `message`, a `detail`, and placeholder-only `next_steps` such as
 `ardur gemini-cli-hook pre --keys-dir <keys-dir>`. The failure path keeps
@@ -1898,6 +2018,8 @@ and print a JSON result.
 ardur codex-app-server-event [--keys-dir DIR]
 ```
 
+Malformed or non-object input returns `block: true` and exit code `2`.
+
 If stdin is a valid JSON object but no active Mission Passport is available,
 the command fails closed with exit code `2` and stdout JSON containing
 `status: "deny"`, `block: true`, matching `condition`/`error` fields set to
@@ -1918,7 +2040,7 @@ unmapped Codex host-event schemas or other coverage gaps instead of treating
 insufficient evidence as safe success.
 
 If `--keys-dir` is empty or whitespace-only, the command fails closed with exit
-code `1` and prints a JSON response with `ok: false`, matching
+code `2` and prints a JSON response with `block: true`, `ok: false`, matching
 `error`/`error_code`/`condition` values of `path_arg_invalid`, a concise
 `message`, a `detail`, and placeholder-only `next_steps` such as
 `ardur codex-app-server-event --keys-dir <keys-dir>`. The failure path keeps

@@ -207,7 +207,7 @@ def test_verify_well_formed_invalid_token_fails_before_key_artifacts(
     raw_token = _well_formed_invalid_es256_token()
     keys_dir = tmp_path / "keys"
     if precreate_keys_dir:
-        keys_dir.mkdir()
+        keys_dir.mkdir(mode=0o700)
     before_entries = _relative_tree_entries(tmp_path)
 
     rc, payload = _run_cli_and_read_json(
@@ -255,7 +255,7 @@ def test_verify_corrupt_existing_public_key_returns_safe_json_without_key_artifa
     )
     assert issue_rc == 0
     raw_token = issued["token"]
-    corrupt_keys_dir.mkdir()
+    corrupt_keys_dir.mkdir(mode=0o700)
     corrupt_public_key = corrupt_keys_dir / "passport_public.pem"
     corrupt_public_key.write_text("not a pem public key\n", encoding="utf-8")
     before_entries = _relative_tree_entries(corrupt_keys_dir)
@@ -307,7 +307,7 @@ def test_verify_existing_public_key_path_shape_returns_safe_json_without_key_art
     )
     assert issue_rc == 0
     raw_token = issued["token"]
-    broken_keys_dir.mkdir()
+    broken_keys_dir.mkdir(mode=0o700)
     public_key_path = broken_keys_dir / "passport_public.pem"
     if path_shape == "directory":
         public_key_path.mkdir()
@@ -368,7 +368,7 @@ def test_verify_unreadable_existing_public_key_returns_safe_json_without_key_art
     )
     assert issue_rc == 0
     raw_token = issued["token"]
-    broken_keys_dir.mkdir()
+    broken_keys_dir.mkdir(mode=0o700)
     public_key_path = broken_keys_dir / "passport_public.pem"
     public_key_path.write_text(
         "unreadable public key content must not leak\n", encoding="utf-8"
@@ -2542,7 +2542,7 @@ def test_protect_claude_code_explicit_dot_keys_dir_still_succeeds(tmp_path, caps
     project = tmp_path / "project"
     project.mkdir()
     keys_dir = tmp_path / "keys-cwd"
-    keys_dir.mkdir()
+    keys_dir.mkdir(mode=0o700)
     rc, payload = _run_cli_and_read_json(
         [
             "protect",
@@ -2872,7 +2872,7 @@ def test_issue_keys_dir_whitespace_rejected(tmp_path, capsys, keys_dir_value):
 def test_issue_keys_dir_dot_still_works(tmp_path, capsys):
     """Explicit --keys-dir . (current working directory) must still succeed."""
     cwd = tmp_path / "cwd"
-    cwd.mkdir()
+    cwd.mkdir(mode=0o700)
 
     rc, payload = _run_cli_and_read_json(
         [

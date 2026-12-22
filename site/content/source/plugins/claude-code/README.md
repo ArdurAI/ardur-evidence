@@ -1,8 +1,8 @@
 ---
 title: "Ardur Claude Code Plugin"
-description: "This plugin protects Claude Code at the local tool boundary. `PreToolUse` runs"
+description: "Add a [Protect section](../../docs/reference/ardur-md-profile.md#protect)"
 source_path: "plugins/claude-code/README.md"
-source_sha256: "36197f3af657957f00b34d5945bcb38b9cda78a1572fe2b10651cba460801042"
+source_sha256: "d21583797cc2c85e6b3ed3392ae5b35a70d76abb1e0a974c92c67e6cb6c24370"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -16,6 +16,39 @@ evidence_levels: ["code-and-doc"]
 {{< proof-status state="public" label="Source-backed mirror" source="plugins/claude-code/README.md" >}}
 This page is generated from the public repository source file. Edit the source file, then run `python3 site/scripts/sync_source_docs.py` to refresh the Hugo mirror.
 {{< /proof-status >}}
+
+## Protect files while you work
+
+Add a [Protect section](/__ardur_internal__/source/docs/reference/ardur-md-profile/#protect)
+to `ARDUR.md` and rerun setup. For example, `- Never change: .env, release/`
+blocks recognized writes to that file and directory. Add `- Never read: .env`
+to block direct reads too. Existing tool and budget limits
+still apply. If you allow shell commands, tests and builds can execute
+code beyond the hook's view. Package installs may execute third-party
+code. They and Git fetches and pulls require review with Never read or
+Never send data out, unless a rule already blocks the call.
+
+A command like `make test` can run arbitrary steps. If other checks pass,
+the pre-hook requests confirmation for uncertain calls by default. The host
+may never show a prompt. Add `- If unsure: block` under `## Protect` to
+deny these calls on every supported local adapter. Use this for unattended runs.
+
+For a missing `permission_mode`, `default`, `plan` or `acceptEdits`, the
+default is to request confirmation. A missing mode gives no assurance
+that a person sees the request. The [hook contract](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+specifies a prompt for an explicit `ask` even though `acceptEdits` ordinarily
+auto-approves edits and common file commands. Use `If unsure: block` for
+headless runs. In `auto`, `dontAsk`, `bypassPermissions`
+or an unrecognized mode, the hook denies uncertain calls. A request uses
+one call of the budget and records `protect_ask` and `insufficient_evidence`
+before any answer. See the [hook input reference](https://code.claude.com/docs/en/hooks#common-input-fields),
+[permission modes](https://code.claude.com/docs/en/permission-modes)
+and [limits](/__ardur_internal__/source/docs/known-limitations/#protect-rules).
+
+For a bound child agent, the hook denies uncertain Protect calls before
+reserving a tool call. A declined prompt may produce no follow-up event
+to release the reservation. The denial records `protect_ask_denied` and
+leaves the child free to make its next permitted call.
 
 ## What it does
 
@@ -164,13 +197,12 @@ Operational toggles:
   client when benchmarking or diagnosing the fast path; do not use it if you
   want Python fallback behavior.
 
-Claim boundary — per-platform numbers:
+Configured latency targets (not measured release results):
 
 - **In-process compute** (passport validation + scope check + receipt emit,
-  no IPC): p95 **<10ms**. Gated by `test_claude_code_daemon_hot_path_latency_target`.
+  no IPC): p95 target **<10ms**. Gated by `test_claude_code_daemon_hot_path_latency_target`.
 - **Full native daemon-client path** (native binary exec + Unix-socket
-  send/recv + response parse): p95 **<20ms**, measured ~15-17ms on Apple
-  Silicon macOS. Gated by `test_claude_code_native_daemon_client_latency_target`.
+  send/recv + response parse): p95 target **<20ms**; no observed platform timing is claimed here. Gated by `test_claude_code_native_daemon_client_latency_target`.
 - **Shell wrapper path**: latency recorded as telemetry only. `/bin/bash`
   startup and workstation scheduler tails can dominate p95 even when the
   native hot path is fast; enforcing a gate here would measure shell overhead,
@@ -179,8 +211,11 @@ Claim boundary — per-platform numbers:
 ## Built-In Options
 
 - `ardur profile init --template personal-firewall`: workspace-scoped reads
-  and edits, common secret-like argument blocks, no shell/network tools, and a
-  signed 40-action session cap.
+  and edits, no shell or network tools, and a signed 40-action session cap.
+  Its defense-in-depth rule checks new text for private-key headers, token
+  shapes and secret-like assignments. It skips old edit text. Examples may
+  trigger it and real credentials can pass. Replace the old template forbid
+  rules and rerun setup to update an existing profile.
 - `ardur profile init --template read-only`: safest first run. Allows reading
   and searching only.
 - `ardur profile init --template safe-coding`: allows local file edits inside
@@ -191,7 +226,7 @@ Claim boundary — per-platform numbers:
   for technical users.
 - `ardur protect claude-code --scope . --mode personal-firewall`: the same
   native capability defaults without a Markdown profile; use the profile when
-  you also want its secret-like argument rules.
+  you also want its secret-like content rule.
 
 The action cap is enforced in governed tool calls. Ardur does not infer a
 dollar cost when Claude Code supplies no trusted signed billing telemetry.
@@ -247,6 +282,60 @@ references: [Hooks reference](https://code.claude.com/docs/en/hooks) and
 `SubagentStart`, `SubagentStop`, and post hooks are evidence/reconciliation
 points after the relevant platform event.
 
+## Which inputs count as resources
+
+For absolute POSIX project roots, native scope checks use the original
+tool inputs. The receipt and other policies still get the complete mapped
+arguments. In particular, `path:pattern` and `notebook_path#cell_id` remain
+display targets. Readers and runtime evidence correlation use the same
+strings as before.
+
+| Built-in | Target | Data or controls | Unknown or conservatively scanned |
+| --- | --- | --- | --- |
+| Read | file_path | offset, limit, pages | other fields |
+| Write | file_path | content | other fields |
+| Edit | file_path | old_string, new_string, replace_all | other fields |
+| NotebookEdit | notebook_path | new_source, cell_id, cell_type, edit_mode | other fields |
+| Grep | path or working directory, glob filter prefix | pattern, output_mode, -i, -n, -A, -B, -C, context, multiline, type, offset, head_limit | other fields |
+| Glob | path or working directory, pattern prefix | wildcard suffix | other fields |
+| Bash | command operands | literal echo or printf output, timeout, run_in_background | description, other command forms and options |
+| WebFetch | url | offset | prompt and other fields |
+| WebSearch | query, allowed_domains, blocked_domains | mode | other fields |
+| Task, Agent | subagent_type, agent_type or type | model, run_in_background | prompt, description, name, resume, team_name, mode, isolation and other fields |
+| MCP and unmapped tools | uri or name when present, resource-shaped arguments including url | none assumed | every argument |
+
+For recognised forms the generic scan skips the generated display `target`,
+Write `content`, Edit `old_string` and `new_string`, NotebookEdit `new_source`,
+Grep `pattern` and literal `echo` or `printf` output. Glob `pattern` and Grep
+`glob` skip that scan only after their own selector check. Payload exemptions
+apply only to strings. Controls, caller-supplied `target` and unknown fields
+still go through the scan, including nested values. Web and delegation tools
+retain their existing checks.
+
+Relative paths start at the reported working directory, or the signed
+directory if omitted. With a restricted scope, a search without a path
+requires a verifiable, in-scope directory. The hook trims path and selector
+edges using JavaScript trim rules and preserves the working directory.
+Leading `~`, `~/`, `~user/`, `$HOME` and `${HOME}` can expand. Unknown account
+names stay relative. A resolved home path outside the grant is denied.
+Names such as `app/[slug]/page.tsx` and `routes/$slug.tsx` stay literal. The hook accepts links to in-project
+targets. A parent step such as `sub/../notes.txt` needs an existing directory
+`sub` and agreement between the lexical and physical destinations.
+
+Glob and Grep selector checks are **best effort**. They check the fixed
+prefix and matching directory steps. Listing a final link name does not
+read its target. Recursive filters can miss linked trees. An incomplete
+walk or multiply linked file keeps the original scan.
+See [local hook limits](/__ardur_internal__/source/docs/known-limitations/#local-hook-resource-checks).
+
+Recognised forms include a single `cat` or `head` operand, optionally after
+one successful `cd`. For example, `cd sub && cat ../notes.txt` requires a
+reported working directory, an existing unaliased directory and no inherited
+CDPATH. The shell scan checks unquoted `~` and `~user` and unquoted or
+double-quoted `$HOME` and `${HOME}`, with or without a path suffix.
+Simple `echo` and `printf` output is allowed. Assignment words such as
+`dd if=~/x` can be missed. The hook never executes a command to infer its effects.
+
 ## Where receipts live
 
 Receipts are written to:
@@ -273,10 +362,10 @@ $ARDUR_CC_HOOK_DIR/<trace_id>/subagents.jsonl
 PYTHONPATH=python python3 -c "
 from pathlib import Path
 from vibap.receipt import verify_chain
-from vibap.passport import load_public_key
+from vibap.passport import load_existing_public_key
 jwts = Path('~/.vibap/claude-code-hook/<trace>/receipts.jsonl').expanduser().read_text().splitlines()
 jwts = [j.strip() for j in jwts if j.strip()]
-pk = load_public_key()
+pk = load_existing_public_key()
 verify_chain(jwts, pk)
 print('chain ok:', len(jwts), 'receipts')
 "

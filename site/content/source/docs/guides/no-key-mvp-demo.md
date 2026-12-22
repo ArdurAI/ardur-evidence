@@ -2,7 +2,7 @@
 title: "No-Key MVP Demo"
 description: "Run this from a source checkout when you want to see the core governance loop"
 source_path: "docs/guides/no-key-mvp-demo.md"
-source_sha256: "22f4e1929278b760eb3203c24a9371f7399d1a706e4d9f8c80d4961effc99bd1"
+source_sha256: "e8d01f12a57be88fb741c64a8004a0d87cbf9d66dc032db1360fcc13e28e6c68"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -47,11 +47,7 @@ PASS  delete_file returned DENY
 PASS  signed attestation verified with the temporary public key
 ```
 
-**Measured timing:** on 2026-07-09, a new Python 3.13 virtual environment ran
-the source install plus this demo in **6 seconds**; the local proxy lifecycle
-itself completed in **1.0 second**. Network dependency downloads on another
-machine can add time, but the measured path is comfortably within the 10-minute
-first-run target.
+Install and demo duration depends on dependency downloads, host load, and the local environment. Measure it on the intended host before making a first-run timing claim.
 
 ## Next no-key paths
 

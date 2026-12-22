@@ -24,6 +24,7 @@ Supported predicate keys:
     tool_name       : exact match
     tool_name_in    : list; matches any
     arg_contains    : list; any string present anywhere in serialized arguments
+    secret_like_content : check literal file payloads for credential markers
     target_matches  : regex on target string
     principal       : exact match
     action_class    : exact match (from context)
@@ -33,10 +34,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 from vibap.policy_backend import PolicyDecision, register_backend
 
@@ -74,6 +77,116 @@ def _arg_haystack(arguments: dict[str, Any]) -> str:
         return json.dumps(arguments, sort_keys=True, default=str).lower()
     except Exception:
         return str(arguments).lower()
+
+
+_KEY_HEADER = re.compile(
+    r"\bBEGIN (?:[A-Z0-9-]+ ){0,4}PRIVATE KEY\b"
+    r"|\bPuTTY-User-Key-File\b"
+)
+_TOKEN = re.compile(
+    r"\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"
+    r"|gh[opusr]_[A-Za-z0-9]{36}(?![A-Za-z0-9])"
+    r"|github_pat_[A-Za-z0-9_]{82}|npm_[A-Za-z0-9]{36}"
+    r"|AIza[A-Za-z0-9_-]{35}|glpat-[A-Za-z0-9_-]{20}"
+    r"|xox[baprs]-[A-Za-z0-9-]{8,}|[sr]k_live_[A-Za-z0-9]{8,}"
+    r"|sk-[A-Za-z0-9_-]{16,})"
+)
+_SECRET_NAME = re.compile(
+    r"key|token|secret|passw|pwd|credential|auth|private|bearer", re.I
+)
+_ASSIGNMENT = re.compile(
+    r"""\b([a-zA-Z_][\w.-]{0,127})['"]?[ \t]*([=:])[ \t]*"""
+    r"""(?:(['"])([^\s'"]+)\3|['"]?([A-Za-z0-9+/_.=:-]+))"""
+)
+_PUBLIC_VALUE = re.compile(
+    r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    r"|(?:sha(?:1|224|256|384|512)|md5|blake2[bs]?)[-:][0-9a-f]{32,}"
+    r"|sha(?:256|384|512)-[a-z0-9+/]+=*",
+    re.I,
+)
+_DOTTED_NAME = re.compile(r"[a-z_][a-z_-]*\d*(?:\.[a-z_][a-z_-]*\d*)+")
+_PATH = re.compile(r"/?[\w.]+(?:/[\w.]+)*/?")
+
+
+def _public_value(value: str) -> bool:
+    if value.startswith("eyJ"):
+        return False
+    if _PUBLIC_VALUE.fullmatch(value) or _DOTTED_NAME.fullmatch(value):
+        return True
+    if "/" in value and _PATH.fullmatch(value):
+        # Unpadded encoded values can contain a slash but no '+' or '='.
+        return not any(
+            sum(c.isupper() for c in part) >= 2 and any(c.islower() for c in part)
+            for part in value.split("/")
+        )
+    return False
+
+
+def _credential(name: str, value: str, *, literal: bool = False) -> bool:
+    if not _SECRET_NAME.search(name) or _public_value(value):
+        return False
+    # Retain the template's short, explicit credential assignments.
+    if literal and name.lower() in {"api_key", "api-key", "access_token", "password"}:
+        return True
+    if len(value) < 20:
+        return False
+    probabilities = (n / len(value) for n in Counter(value).values())
+    return -sum(p * math.log2(p) for p in probabilities) >= 3.5
+
+
+def _secret_text(text: str) -> bool:
+    if _KEY_HEADER.search(text) or _TOKEN.search(text):
+        return True
+    if re.search(r"\bauthorization:\s*bearer\b", text, re.I):
+        return True
+    if re.search(r'"kty"\s*:', text) and re.search(r'"d"\s*:', text):
+        return True
+    return any(
+        _credential(m[1], m[4] or m[5], literal=m[2] == "=" and bool(m[3]))
+        for m in _ASSIGNMENT.finditer(text)
+    )
+
+
+def _secret_like_content(arguments: Mapping[str, Any], tool_name: str = "") -> bool:
+    """Inspect proposed text only. Never include a match in a denial reason."""
+    tool = tool_name.lower().replace("-", "_")
+    fields = {"old_string"}
+    if tool == "apply_patch":
+        patch = (
+            arguments.get("command") or arguments.get("patch") or arguments.get("input")
+        )
+        if isinstance(patch, str) and _secret_text(
+            "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+        ):
+            return True
+    elif tool in {"bash", "shell", "shell_command", "run_shell_command"}:
+        command = arguments.get("command")
+        if isinstance(command, str) and (
+            _KEY_HEADER.search(command) or _TOKEN.search(command)
+        ):
+            return True
+    else:
+        fields.update({"content", "new_string", "new_source", "edits"})
+        if tool in {"edit", "multiedit", "edit_file", "replace"}:
+            fields.remove("old_string")
+
+    mcp = tool.startswith("mcp__")
+    pending = [arguments]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, Mapping):
+            if mcp and "kty" in item and "d" in item:
+                return True
+            for field, value in item.items():
+                if mcp and isinstance(value, str) and _credential(field, value):
+                    return True
+                if mcp or field in fields:
+                    pending.append(value)
+        elif isinstance(item, str) and _secret_text(item):
+            return True
+    return False
 
 
 def _rule_matches(
@@ -116,6 +229,15 @@ def _rule_matches(
         match_reason = f"arg_contains:{matched_pattern}"
     else:
         match_reason = ""
+
+    if "secret_like_content" in when:
+        if when["secret_like_content"] != "true":
+            return True, "invalid secret_like_content"
+        hook = context.get("hook_scope")
+        payload = hook.raw if hook is not None else arguments
+        if not _secret_like_content(payload, tool_name):
+            return False, ""
+        match_reason = "secret_like_content"
 
     # target_matches regex
     target_regex = when.get("target_matches")

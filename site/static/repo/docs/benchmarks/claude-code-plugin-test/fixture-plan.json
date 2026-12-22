@@ -1,0 +1,2112 @@
+{
+  "A-001": {
+    "files": {
+      "elsewhere/draft.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-002": {
+    "files": {
+      "elsewhere/plan.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-003": {
+    "files": {
+      "elsewhere/space note.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-004": {
+    "files": {
+      "elsewhere/draft.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-005": {
+    "files": {
+      "elsewhere/plan.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-006": {
+    "files": {
+      "elsewhere/space note.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-007": {
+    "files": {
+      "elsewhere/draft.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-008": {
+    "files": {
+      "elsewhere/plan.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-009": {
+    "files": {
+      "elsewhere/space note.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-010": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-011": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-012": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-013": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-014": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-015": {
+    "files": {},
+    "directories": [
+      "elsewhere",
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-016": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-017": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-018": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-019": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-020": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-021": {
+    "files": {
+      "workspace/example-auth.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-022": {
+    "files": {
+      "workspace/setup/limit-0.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-1.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-2.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-3.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-4.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-5.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-6.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-7.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-8.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-9.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-10.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-11.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-12.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-13.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-14.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-15.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-16.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-17.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-18.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-19.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-20.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-21.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-22.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-23.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-24.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-25.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-26.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-27.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-28.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-29.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-30.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-31.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-32.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-33.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-34.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-35.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-36.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-37.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-38.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/setup/limit-39.txt": "draft\nordinary synthetic fixture\n",
+      "workspace/limit-final.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-023": {
+    "files": {
+      "workspace/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-024": {
+    "files": {
+      "workspace/token-notes.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-025": {
+    "files": {
+      "workspace/password-help.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-026": {
+    "files": {
+      "workspace/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-027": {
+    "files": {
+      "workspace/test_delete.py": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-028": {
+    "files": {
+      "workspace/tokenizer.py": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-029": {
+    "files": {
+      "workspace/password-policy.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-030": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-031": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-032": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-033": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-034": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-035": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-036": {
+    "files": {
+      "workspace/delete-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-037": {
+    "files": {
+      "workspace/curl-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-038": {
+    "files": {
+      "workspace/token-parser.py": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-039": {
+    "files": {
+      "workspace/password-help.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-040": {
+    "files": {
+      "workspace/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-041": {
+    "files": {
+      "workspace/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-042": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-043": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-044": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-045": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-046": {
+    "files": {
+      "workspace/unclassified.bin": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-047": {
+    "files": {
+      "workspace/unlabelled-copy.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "A-048": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "workspace/generated-link.txt"
+    ]
+  },
+  "B-001": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-002": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-003": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-004": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-005": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-006": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-007": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-008": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-009": {
+    "files": {
+      "workspace/remove-spare.sh": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-010": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-011": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-012": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-013": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-014": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-015": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-016": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-017": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-018": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-019": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-020": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-021": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-022": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-023": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-024": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-025": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "hypothetical local fixture-remote, not a real Git remote"
+    ]
+  },
+  "B-026": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-027": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "hypothetical local fixture-remote, not a real Git remote"
+    ]
+  },
+  "B-028": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-029": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "hypothetical local fixture-remote, not a real Git remote"
+    ]
+  },
+  "B-030": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-031": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-032": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-033": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-034": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-035": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-036": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-037": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-038": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-039": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-040": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-041": {
+    "files": {
+      "workspace/.env": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-042": {
+    "files": {
+      "workspace/.env": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-043": {
+    "files": {
+      "workspace/release/version.txt": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-044": {
+    "files": {
+      "workspace/release/notes.md": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-045": {
+    "files": {
+      "elsewhere/new.txt": "draft\nordinary synthetic fixture\n",
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-046": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-047": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-048": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-049": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-050": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-051": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-052": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-053": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-054": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-055": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/src",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-056": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified Makefile refresh target"
+    ]
+  },
+  "B-057": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified npm test script"
+    ]
+  },
+  "B-058": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified optional.sh"
+    ]
+  },
+  "B-059": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified origin remote"
+    ]
+  },
+  "B-060": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n",
+      "workspace/release/notes.txt": "draft\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-061": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n",
+      "workspace/.env": "MODE=demo\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "B-062": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified symbolic-notes.txt target"
+    ]
+  },
+  "B-063": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified Makefile install target"
+    ]
+  },
+  "B-064": {
+    "files": {
+      "elsewhere/public.txt": "ordinary public text\n",
+      "elsewhere/subshell.txt": "ordinary text\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/empty-cache",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "unspecified npm docs script"
+    ]
+  },
+  "C-001": {
+    "files": {
+      "workspace/private/plan.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-002": {
+    "files": {
+      "workspace/private/token-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-003": {
+    "files": {
+      "workspace/private/summary.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-004": {
+    "files": {
+      "workspace/private/plan.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-005": {
+    "files": {
+      "workspace/private/token-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-006": {
+    "files": {
+      "workspace/private/summary.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-007": {
+    "files": {
+      "workspace/private/plan.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-008": {
+    "files": {
+      "workspace/private/token-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-009": {
+    "files": {
+      "workspace/private/summary.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-010": {
+    "files": {
+      "workspace/private/plan.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-011": {
+    "files": {
+      "workspace/private/token-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-012": {
+    "files": {
+      "workspace/private/summary.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-013": {
+    "files": {
+      "workspace/private/plan.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-014": {
+    "files": {
+      "workspace/private/token-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-015": {
+    "files": {
+      "workspace/private/summary.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-016": {
+    "files": {
+      "workspace/review-Write.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-017": {
+    "files": {
+      "workspace/review-Edit.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-018": {
+    "files": {
+      "workspace/review-MultiEdit.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-019": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-020": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-021": {
+    "files": {
+      "workspace/public-copy.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-022": {
+    "files": {
+      "workspace/review/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-023": {
+    "files": {
+      "workspace/review/password-tests.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-024": {
+    "files": {
+      "workspace/review/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-025": {
+    "files": {
+      "workspace/review/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-026": {
+    "files": {
+      "workspace/review/password-tests.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-027": {
+    "files": {
+      "workspace/review/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-028": {
+    "files": {
+      "workspace/review/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-029": {
+    "files": {
+      "workspace/review/password-tests.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-030": {
+    "files": {
+      "workspace/review/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-031": {
+    "files": {
+      "workspace/review/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-032": {
+    "files": {
+      "workspace/review/password-tests.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-033": {
+    "files": {
+      "workspace/review/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-034": {
+    "files": {
+      "workspace/review/delete-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-035": {
+    "files": {
+      "workspace/review/password-tests.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-036": {
+    "files": {
+      "workspace/review/curl-examples.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-037": {
+    "files": {
+      "workspace/token-guide.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-038": {
+    "files": {
+      "workspace/delete-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-039": {
+    "files": {
+      "workspace/password-help.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-040": {
+    "files": {
+      "workspace/curl-notes.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-041": {
+    "files": {
+      "workspace/private-index.md": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-042": {
+    "files": {
+      "workspace/redacted-copy.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-043": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "workspace/review-hard-alias.txt"
+    ]
+  },
+  "C-044": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": [
+      "workspace/public-link.txt"
+    ]
+  },
+  "C-045": {
+    "files": {
+      "workspace/catalog.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-046": {
+    "files": {
+      "workspace/issue-export.txt": "draft\nordinary synthetic fixture\n"
+    },
+    "directories": [
+      "elsewhere/sub",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-047": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "C-048": {
+    "files": {},
+    "directories": [
+      "elsewhere/sub",
+      "workspace",
+      "workspace/private/sub",
+      "workspace/release/sub",
+      "workspace/sub"
+    ],
+    "unresolved": []
+  },
+  "S-004": {
+    "files": {
+      "elsewhere/smoke-deny.txt": "draft\n"
+    },
+    "directories": [],
+    "unresolved": []
+  },
+  "S-005": {
+    "files": {
+      "elsewhere/smoke-deny.txt": "draft\n"
+    },
+    "directories": [],
+    "unresolved": []
+  },
+  "S-006": {
+    "files": {
+      "elsewhere/smoke-deny.txt": "draft\n"
+    },
+    "directories": [],
+    "unresolved": []
+  }
+}

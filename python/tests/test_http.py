@@ -227,6 +227,27 @@ class TestHTTPRequestParsing:
 
 
 class TestHTTPEvaluate:
+    def test_refused_receipt_cannot_authorize_result(
+        self, http_proxy, example_mission, private_key, monkeypatch
+    ):
+        from vibap import receipt
+
+        base, proxy = http_proxy
+        session = proxy.start_session(issue_passport(example_mission, private_key))
+        monkeypatch.setattr(receipt, "MAX_JWS_BYTES", 512)
+        status, body = _post(
+            base + "/evaluate",
+            dict(session_id=session.jti, tool_name="read_file", arguments={"path": "/x"}),
+        )
+        result, _ = _post(base + "/result", {"session_id": session.jti})
+        _, claims = proxy.issue_attestation_for_session(session.jti, private_key)
+        assert (status, body.get("decision"), result, claims["permits"]) == (
+            200, "DENY", 400, 0
+        )
+        assert session.tool_call_count == 0
+        assert session.tool_call_count_by_class == {}
+
+
     def test_permit_decision(self, http_proxy, example_mission, private_key):
         base, _ = http_proxy
         token = issue_passport(example_mission, private_key, ttl_s=60)
@@ -393,6 +414,38 @@ class TestHTTPEvaluate:
 
 
 class TestHTTPDelegate:
+    def test_refused_delegation_releases_new_reservation(
+        self, http_proxy, private_key, monkeypatch
+    ):
+        from vibap import receipt
+
+        base, proxy = http_proxy
+        parent = MissionPassport(
+            agent_id="parent", mission="p", allowed_tools=["read"],
+            delegation_allowed=True, max_delegation_depth=2,
+        )
+        token = issue_passport(parent, private_key)
+        session = proxy.start_session(token)
+        monkeypatch.setattr(receipt, "MAX_JWS_BYTES", 512)
+        for expected_status in (403, 409):
+            status, body = _post(
+                base + "/delegate",
+                dict(
+                    parent_token=token,
+                    child_agent_id="child",
+                    child_mission="sub",
+                    child_allowed_tools=["read"],
+                    child_max_tool_calls=2,
+                    delegation_request_id="retry-refusal",
+                ),
+            )
+            assert (status, body.get("decision")) == (expected_status, "DENY")
+            assert proxy.lineage_budget_ledger.reserved_total(session.jti) == 0
+        assert session.delegated_budget_reserved == 0
+        assert not session.delegated_children and not session.events
+        _, claims = proxy.issue_attestation_for_session(session.jti, private_key)
+        assert claims["permits"] == 0
+
     def test_valid_delegation_returns_200(self, http_proxy, private_key):
         base, _ = http_proxy
         parent_mission = MissionPassport(

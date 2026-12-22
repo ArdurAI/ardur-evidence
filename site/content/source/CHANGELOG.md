@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "050d51bef4c65bf0c3603d2b88e61ca66d6dd0e75b0d6ad764e6a19cb0b8e3db"
+source_sha256: "3ba8d27f47c4abc85f835204533824bd0f43ed0ec154386900afce3e50265234"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -21,7 +21,125 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-18
+
 ### Added
+- Add optional `## Protect` rules to local hook profiles. Protect files
+  and folders, block common deletion, transfer and publishing commands,
+  and record requests for confirmation in signed receipts. Local adapters
+  without prompt support deny uncertain calls.
+
+### Fixed
+- Reduce unnecessary Protect prompts for local copies, moves, links,
+  read-only searches and filters, formatter globs and conventional project
+  scripts. Check forwarded write flags against the current tree and named
+  paths. Resolve missing folder steps while retaining checks on real links.
+- The CLI pre-call hook and app-server adapter now evaluate declared
+  forbid rules and Cedar policies alongside native checks, with or without
+  Protect. Previously both skipped additional policies. A matching veto
+  can now block a call that previously passed.
+- Check individual paths and URLs in text on explicitly listed MCP tools.
+  Only Never send data out blocks a visible remote URL. Transfers and
+  publishing inside the server remain outside visibility.
+- In the personal-firewall template, replace the argument-wide
+  `personal_secret_like_argument` rule with `personal_secret_like_content`.
+  It checks new text, including patch additions, so removing a credential
+  can pass. It catches more dotted and slash-containing tokens. Secrets
+  under innocent names, split keys, encoded headers and short passwords
+  can still pass. Update existing template rules and reissue the grant
+  to adopt the change.
+- Keep the Mission Passport signing identity when the public file is missing.
+  Signing now stops if the private key is missing from a public-only directory
+  or the files disagree. Verification still works with the public key alone.
+  Ardur can read a private-key symlink if it resolves to a readable regular
+  file with no group or other permissions (`0600` or stricter). It never
+  writes through either key symlink or changes the target's permissions.
+  Kubernetes Secret files are root-owned and `fsGroup` adds group permissions
+  that Ardur refuses on a private key link. In non-root pods, use an init
+  container to make a `0600` copy owned by the signing user.
+  First use publishes only synced files. Without hard links it requires
+  an atomic rename that refuses to overwrite an existing file.
+  If a crash leaves a partial private key, Ardur refuses it. Stop signers,
+  confirm this was first use with no public key, delete only the incomplete
+  `passport_private.pem` and restart. A directory sync failure after publication
+  now warns once and lets startup continue. File sync failures still stop it.
+  Use `ardur recover-public-key --keys-dir DIR` to restore a missing public
+  file and compare the printed fingerprint with a trusted key ID. Restart
+  long-running signers after any key-file change. See [recovery steps](/__ardur_internal__/source/docs/reference/cli/#mission-passport-key-setup-and-recovery).
+- Refresh the proxy and demo images to Python 3.13.18. The proxy also
+  updates Debian security packages, PyJWT, pyasn1 and SPIFFE, and removes
+  pip and its bundled dependencies after checking the installation.
+- Across the proxy, expand leading home references in paths and scope
+  patterns alike. Text fields keep the ordinary resource scan. Unknown
+  account names stay literal and `["**"]` skips home resolution.
+- Respect host-specific path whitespace and preserve the reported working
+  directory. Check implicit search roots by directory identity when spellings
+  differ. Scan shell operands such as `~`, `~user`, `$HOME` and `"${HOME}"`
+  while allowing simple `echo` and `printf` output. Check shell commands once
+  without treating their generated display target as a file path.
+- Check recognised forms of `cd` followed by `cat` or `head`.
+  Glob directory-link checks are best effort. Listing a final link is allowed.
+- For recognised forms the generic scan skips generated `target`, Write
+  `content`, Edit `old_string` and `new_string`, NotebookEdit `new_source`,
+  Grep `pattern`, literal `echo` and `printf` output, and, after their own
+  selector checks, Glob `pattern` and Grep `glob`. Signed targets are unchanged.
+- Publish passport public keys atomically with mode `0644` and create key
+  directories with mode `0700` even under restrictive umasks. Loading,
+  reporting and verification accept public-key symlinks to regular files,
+  including Kubernetes Secret volumes. Warn about unsafe key directories
+  and resolved target directories. Signing tries to remove group and other
+  write access from directly opened public keys you own. A failed repair
+  warns once per cached path and leaves private signing available. New key writes
+  refuse public-key symlinks and leave their targets untouched.
+- **Upgrade step.** Restart the Claude Code hook daemon before the next
+  call. An older process can still append incompatible receipts. Start a
+  fresh trace if a journal already contains mixed run nonces.
+- Offline reports bound display labels after verification and redaction,
+  including tool names, targets, denial reasons and policy outcomes.
+  Shortened labels show the character count and SHA-256 of the original,
+  omitting the digest when redaction changed the value or its display
+  contains `[REDACTED]`. Verification errors identify failed checks without
+  quoting evidence. Runtime correlation distinguishes markers from paths.
+- Claude Code blocks unnamed pre-tool calls. The Claude Code, Gemini CLI
+  and Codex app-server adapters request mode `0600` for new receipt journals
+  and refuse symlinks and special files at the journal filename. Existing
+  file permissions are unchanged. They refuse appends beyond 2 MiB per
+  token, 8,192 entries or 64 MiB per journal. A blocked append records
+  no receipt. Local wrappers must honor block responses.
+- The proxy denies calls if the receipt fails schema validation, contains
+  more than 1,024 policy outcomes or exceeds 2 MiB when signed. A refused
+  receipt grants no authority. Retry a rejected delegation with a fresh
+  request ID after correcting the cause.
+- Gemini CLI and Codex app-server event commands exit 2 for every
+  `block: true` response, including invalid input and path failures.
+- Hook journals warn on stderr at 90% of either limit. The Claude Code pre
+  hook also warns in `systemMessage` on a cached trace. Claude Code keeps
+  the last 32 slots and 2 MiB plus one newline for observations. Start a
+  new passport or trace when pre calls stop. Its state reader now accepts
+  64 MiB. Update offline readers and v0.1 schemas before sharing journals
+  above the previous 2,048-entry limit.
+- Resource denials identify the blocked resource and show up to three
+  allowed patterns. Each preview is redacted and limited to 120 characters.
+  Filesystem exception text stays out of the reason.
+- The native Linux hook client includes the C declaration for `time()`
+  so strict C99 builds can install it.
+- Hook receipts reuse the trace journal's run nonce across parallel calls,
+  child activity and daemon requests. By default Claude Code uses the
+  passport ID. Gemini CLI and the Codex app-server fixture prefer a
+  session ID when provided. Use a distinct trace for each independent run.
+- Hook timestamps record observation under the trace lock. Parent hashes
+  cover the complete preceding compact token, including tokens over 16 KiB.
+- Provider fixture journals now use a fresh nonce per invocation.
+- The personal-firewall demo now requires the offline journal verifier to pass.
+- The Go module and build workflows use Go 1.26.12. Updated the networking
+  and JOSE dependencies.
+- Clone instructions use the repository's actual `ardur-evidence` folder.
+- The sensor descriptor-failure test restores shared OS functions before
+  pytest output capture runs.
+
+### Added
+- Support levels (Supported, Preview, Lab) for retained repository parts, with
+  source-linked limits and a source-derived inventory completeness test.
 - `ardur verify --seal FILE` checks a signed session attestation against the
   journal: its `receipt_chain_head` must name the final receipt, so a journal
   with receipts removed from, or added to, its end fails with

@@ -23,6 +23,210 @@ This page distinguishes documented product boundaries from implementation bugs.
   still needs expansion
 - fast HMAC is intentionally not a cross-organization non-repudiation tier
 
+## Local hook resource checks
+
+For simple absolute POSIX project scopes, the hook resolves named paths
+before dispatch. A hard link inside a project can share file contents with
+a name outside it. The original scan still applies to multiply linked files.
+A permit establishes neither inode ownership nor protection against a later
+path swap.
+
+For a missing folder, the hook checks the remaining names lexically.
+For example, `missing/../report` is checked as `report`. Existing links
+still need to resolve, including links encountered after that parent step.
+There is a race between the check and the operation. Another process could
+create the missing folder as a link and redirect the operation. Use
+filesystem isolation when another writer can change the tree.
+
+The CLI pre-call hook and app-server adapter previously ran native checks
+and optional Protect rules only. Both now use the same policy evaluator
+as the pre-use hook for mapped calls, even without Protect. Declared
+forbid rules and Cedar policies can veto a call. A nonmatching policy
+leaves the native decision in place. Cedar requires the optional
+`cedarpy` dependency. An unavailable backend or failed policy integrity
+check blocks the call. These adapters still supply an empty session
+context, so rules cannot rely on the pre-use hook's cumulative counts.
+Policies see each host's own tool names, such as `write_file` or
+`apply_patch`. A Cedar or forbid rule written against Claude Code names
+such as `Write` or `Bash` does not match Gemini CLI or Codex calls.
+
+The personal-firewall template replaces the argument-wide
+`personal_secret_like_argument` rule with `personal_secret_like_content`.
+This **defense-in-depth** check examines new file and notebook content,
+replacement text and added patch lines. A credential present only in an
+old string, patch context or removed line no longer triggers it.
+The rule also recognizes private-key headers and token shapes in shell
+commands, and examines nested MCP payload strings when those tools are
+separately allowed. The template itself blocks shell and network tools.
+
+The check looks for private-key headers (including PGP and PuTTY), paired
+JWK `kty` and `d` members, case-sensitive token shapes and explicit
+credential markers. Short assignments to `password`, `api_key`, `api-key`
+and `access_token` require a quoted literal after `=`. For other
+assignments, including YAML and JSON, it requires a secret-like name
+and at least 20 token characters with Shannon
+entropy of at least 3.5 bits per character. It skips likely paths, dotted
+identifiers, UUIDs, recognized prefixed digests and integrity hashes for
+this test. Shell commands never get the entropy test.
+
+A sample key header, unrelated `kty` and `d` fields, or a random identifier
+under a secret-like name can still trigger a denial. Secrets under innocent
+names, split keys, encoded headers, short passwords and credentials that
+look like paths or identifiers can pass. The rule does not reconstruct
+the resulting file or inspect what a command generates. Replace the old
+template rules and reissue the grant to adopt this behavior. Custom `arg_contains` rules
+still search the entire serialized argument object.
+
+For restricted scopes, the Claude Code hook trims path and selector inputs
+using ECMAScript whitespace and line terminators, including U+FEFF. The
+Gemini and Codex adapters deny ambiguous padding on file paths. Leading
+format characters that remain after trimming are rejected. The working
+directory retains its exact spelling. An implicit search needs an existing
+in-scope directory. A symlinked parent can be checked by its resolved path.
+
+Home expansion applies across the proxy, including direct callers. Path
+fields, standalone path-shaped tokens and scope patterns recognise `~`,
+`~/...`, `~name/...` (letters A–Z or a–z, digits, dot, underscore or
+hyphen), and a leading `$HOME` or `${HOME}` component. An unknown account
+stays a relative name subject to the same scope and link checks. The
+local account database and home must agree with the host. When `HOME` is
+unset and a scope pattern uses `~` for the current home, every call is denied,
+even if it has no path or matches another grant. The sole grant `["**"]` skips
+home resolution and the implicit directory check. Other input checks still apply.
+
+Prose and data fields keep their existing resource scan without home
+expansion. This can still reject embedded paths. Other environment variables
+and embedded dollar signs remain literal.
+
+Glob and Grep selector checks are best effort. The hook checks the fixed
+prefix, then walks up to 4,096 directory entries. It treats a directory
+segment containing `[` or `{` as matching every name and folds case on
+macOS. This can reject a selector the host would match more narrowly.
+A final name can be listed even when its link points outside.
+
+Recursive `**` descends real directories and checks explicit directory
+steps at each depth. For `**/name` with a literal leaf, `**/*` or a terminal
+`**`, an outside directory link encountered during descent causes denial.
+For filtered searches such as `**/*.ts`, unrelated links do not veto the
+whole project. The check does not enumerate linked trees to find matches.
+A host following such links may reach a match the hook missed.
+
+An outside directory link detected before the cap still denies. If the walk
+runs out of entries or cannot finish, the original scan decides. This avoids
+denying a project just because a dependency tree is large. That scan can
+miss links beyond the cap or reject harmless inputs. A permit does not
+establish that every match was checked.
+
+The shell check recognizes literal output and a narrow single-file read,
+optionally after one successful directory change. It assumes ordinary shell
+builtins and the host's reported working directory. It cannot observe shell
+startup changes, aliases, later expansion or subprocess effects. Other commands
+retain the generic resource scan. It checks unquoted `~` and `~name`, plus
+unquoted or double-quoted `$HOME` and `${HOME}`, with or without a path
+suffix. Simple `echo` and `printf` output can print these names. Assignment
+words such as `dd if=~/x`, complex quoting and substitutions can escape this
+check. The scan can block harmless text and cannot
+prove shell confinement. Generic proxy calls, including those made through
+`ardur run`, cannot establish a built-in tool schema from a name alone.
+
+## Protect rules
+
+The [optional profile rules](reference/ardur-md-profile.md#protect) check
+visible inputs before a local tool runs. They rely on the reported working
+directory and filesystem at that instant. Case and Unicode comparisons
+err on the side of blocking aliases. Ambiguous paths and multiply linked
+file operands can be blocked even when harmless. With a Never read rule,
+a search checks linked directories too. Dangling links expose no contents.
+The hook asks if a link reaches a protected path or a directory that could
+contain one, or if it cannot safely resolve the target. It also asks for
+ambiguous hard links or when a search would need to inspect more than
+4,096 entries per root, including entries in linked directories. A file or
+link can still change between checking and use.
+
+Shell checks recognize common spellings of deletion, redirection, copying,
+editing, reading, network transfer and publishing commands. They do not
+interpret a full shell language. Unknown scripts, substitutions and pipelines
+into a shell can require review. Aliases, option syntax, wrappers, expansion,
+environment settings and executable substitutions can hide effects.
+
+- **Copies and moves.** A copy checks visible sources and destinations,
+  including the source name under an existing destination folder. A move
+  also changes the source name, so Never delete files requests confirmation
+  even within one folder. A link can expose a new name for the same data.
+  Future changes to its target remain outside the check.
+- **Search and printing.** Simple read-only `find` expressions check each
+  search root and any `-newer` reference. Only a limited set of printing
+  and substitution forms in `sed` and printing forms in `awk` are recognized.
+  Script files, execution and output commands can require review.
+- **Project scripts.** The names `test`, `lint` and `typecheck` assume a
+  trusted project, just like `npm test`. Forwarding `--fix`, `--fix-only`,
+  `--write`, `-w` or `--fix-dry-run=false` checks the current tree for
+  possible writes as well as any named paths.
+  A project can define any command behind those names, including uploads
+  or deletion.
+- **MCP tools.** Listing an exact `mcp__server__tool` name under
+  `## Allowed tools` trusts that server and its reported tool name.
+  The hook checks path-shaped mapping keys and values at every depth.
+  In prose it checks individual path-like words and remote URLs. This can
+  miss filenames containing spaces, a bare protected name in prose such as
+  `rm -rf release`, a path wrapped in markdown emphasis or typographic
+  quotes, and Windows-style separators. It can also mistake an example path
+  for a target.
+  It checks Never read for local read names and both Never read and
+  Never change for other names, including mixed verbs. A bare name that
+  does not exist can be missed. A wildcard grant supplies no such trust.
+  **Never send data out and Never publish cannot be enforced on listed
+  MCP tools.** Ardur cannot see what the server does. Never send data out
+  blocks visible remote URLs, but the server can send or publish data
+  without a URL, ignore a path or resolve it elsewhere.
+- **Working directory.** The hook tracks simple `cd` steps within a command.
+  If a command ends with `cd` and the shell keeps the new directory, the
+  host must report that directory as `cwd` on the next call. The hook
+  cannot recover a missing or stale working directory from earlier calls.
+- **Project settings.** Check mode can still write files. The hook looks
+  for Ruff fix settings, but does not inspect mypy `cache_dir`, flake8
+  `output-file`, golangci-lint `issues.fix` or TypeScript `tsBuildInfoFile`
+  with `incremental` enabled. A project can redirect caches, reports or
+  build state into a restricted folder, or enable source edits.
+  A Cargo `--config` file is checked as a read. Its contents can select
+  programs that the hook cannot see.
+- **Formatters.** The hook checks visible targets for `black`, `ruff format`,
+  `prettier --write`, `gofmt -w`, `cargo fmt`, `eslint --fix`, `rustfmt` and
+  `clang-format -i`. It assumes the current folder for a write with no
+  target. A simple star glob checks the entire folder before the first
+  wildcard. This can require review even if the suffix would exclude a
+  protected file. Configuration, plugins and workspace discovery can change which
+  files a tool touches.
+- **Git history.** With Never read, unbounded content requests like
+  `git show`, `git diff`, `git log -p`, `git log -L`, `git grep`, `git blame`,
+  `git cat-file` and `git archive` can require review. The hook looks up
+  the nearest `.git` directory or file for repository-relative `REV:path`
+  arguments. A missing root requires review. Checking visible paths cannot trace
+  earlier names, object contents or copies of protected data.
+- **Repository configuration.** Even `git status` can run a command via
+  `core.fsmonitor`. A diff can run `diff.external` or textconv filters.
+- **Transfers.** Never send data out blocks `curl`, `wget`, `ssh`, `scp`,
+  `sftp`, `nc`, `ncat`, `socat`, `telnet`, `ftp`, `git push` and `rsync` with a
+  colon in an argument. It also blocks a visible `://` argument on `aws`,
+  `gsutil`, `rclone`, `az`, `http`, `httpie`, `git`, `gh`, `docker`, `npm`, `pnpm`,
+  `yarn`, `twine`, `poetry`, `cargo` and `gem`. Other clients, implicit
+  endpoints and subprocess traffic have no general transfer check.
+- **Install and fetch.** Never read or Never send data out requests review
+  for `git fetch`, `git pull`, npm, pnpm and yarn `install` or `ci`, pip and
+  Poetry installs, `uv sync`, `uv pip install`, `uv pip sync`, `cargo fetch`
+  and `go mod download`. Explicit denials still win. Package installation
+  can execute third-party code. Even local builds, tests, linters and Git
+  hooks can read or change files and contact remotes outside the visible
+  command. Block shell access when these effects are unacceptable.
+
+Only the interactive pre-hook requests confirmation. The host can handle
+the request without asking a person. Use `- If unsure: block` under
+`## Protect` for unattended work. The other local
+adapters deny an uncertain call and explain why. The app-server fixture
+reports a blocking decision to its caller. Enforcement depends on the caller
+honoring that decision. The signed prompt outcome records uncertainty at
+request time and says nothing about the eventual answer or execution.
+
 ## Evidence limits
 
 If a delegated tool or gateway can hide all relevant side effects and emits no
@@ -131,8 +335,8 @@ in the 2026-04-28 hostile audit are closed by task t_dcbf560b:
 - explicit invocation-envelope signature (Section 6.3 #5) — verified via
   `envelope_signature_valid` telemetry field
 
-All 29 MIC conformance tests in `python/tests/test_mic_conformance.py`
-pass, validating all three profiles. See
+The MIC conformance suite in `python/tests/test_mic_conformance.py`
+exercises the supported profiles. See
 `docs/specs/verifier-contract-v0.1.md` Section 13 for the full conformance
 map.
 

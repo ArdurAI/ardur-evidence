@@ -13,6 +13,10 @@ evidence_levels: ["code-and-doc"]
 
 This section lists hosted documentation and mirrored artifacts generated from `examples/missions/`.
 
+## Hosted Docs
+
+- [`ARDUR.md`](/__ardur_internal__/source/examples/missions/ardur/)
+
 ## Hosted Artifacts
 
 - [`claude-project-context-no-key-mission.json`](/__ardur_internal__/repo/examples/missions/claude-project-context-no-key-mission.json)
