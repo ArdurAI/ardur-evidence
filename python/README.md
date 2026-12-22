@@ -257,7 +257,7 @@ provider prices are hard-coded or fetched on the authorization hot path.
 
 ## Protocol identifier rename
 
-This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before that rename, applied on 2026-04-27, they won't validate against this code, and that's intentional. The 2026-09-29 rename of the project and repository to Ardur Evidence did not change protocol identifiers, so receipts issued since April 2026 stay valid.
+This implementation is a **clean break** on protocol identifiers — v0.1 receipts, passports, and attestations only emit and accept the new Ardur type strings. There is no dual-type backward-compat shim. If you have artifacts produced before that rename, applied on 2026-04-27, they won't validate against this code, and that's intentional. The 2026-09-29 rename of the project and repository to Ardur Evidence did not change protocol identifiers and does not by itself invalidate receipts issued on or after 2026-04-27.
 
 Full reasoning is in [`docs/specs/README.md`](https://github.com/ArdurAI/ardur-evidence/blob/dev/docs/specs/README.md) under "Protocol identifier rename."
 
