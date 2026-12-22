@@ -15,8 +15,6 @@ import hashlib
 import json
 import os
 import re
-import stat
-import time
 from collections import OrderedDict
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -30,6 +28,10 @@ from ._diagnostics import warn
 from .hook_scope import HookScope
 from .hook_run_nonce import (
     JournalFullError,
+    _charges_call,
+    _hook_session_state,
+    read_journal_unlocked,
+    verified_usage_by_class,
     append_receipt_unlocked,
     chain_parent_unlocked,
     check_pre_capacity,
@@ -721,41 +723,16 @@ def _evaluate_composed_policy(
     return final, decisions
 
 
-def _charges_call(verdict: str, outcomes: list[dict[str, Any]]) -> bool:
-    # A user can approve a prompt. Reserve its budget even if no post event arrives.
-    return verdict == "compliant" or (
-        verdict == "insufficient_evidence"
-        and any(item.get("backend") == "protect_ask" for item in outcomes)
-    )
-
-
 def _verified_pretool_session_state_unlocked(
     state: ChainState,
     public_key: Any,
     passport_claims: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Return cumulative state from a verified chain, caching daemon hot paths."""
-    from .receipt import verify_chain
-
-    raw = b""
-    tokens = []
-    try:
-        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(state.file, flags)
-    except FileNotFoundError:
-        fd = None
-    if fd is not None:
-        with os.fdopen(fd, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise ValueError("Claude Code receipt chain is not a regular file")
-            raw = handle.read(HOOK_STATE_MAX_BYTES + 1)
-        if len(raw) > HOOK_STATE_MAX_BYTES:
-            raise ValueError("Claude Code receipt chain exceeds the verification limit")
-        tokens = [
-            line.strip() for line in raw.decode("utf-8").splitlines() if line.strip()
-        ]
-        if len(tokens) > HOOK_STATE_MAX_RECEIPTS:
-            raise ValueError("Claude Code receipt chain has too many receipts")
+    raw, tokens = read_journal_unlocked(
+        state.file, max_bytes=HOOK_STATE_MAX_BYTES, max_receipts=HOOK_STATE_MAX_RECEIPTS
+    )
+    if tokens:
         # Decline before allocating child authority. The locked append checks
         # the exact signed size, which isn't known at admission time.
         check_pre_capacity(len(tokens) + 1, len(raw))
@@ -777,26 +754,13 @@ def _verified_pretool_session_state_unlocked(
             by_class=cached.by_class,
         )
 
-    receipt_claims = (
-        verify_chain(tokens, public_key, verify_expiry=False) if tokens else []
-    )
-    active_grant_id = str(passport_claims.get("jti", ""))
-    permitted_pre = [
-        claim
-        for claim in receipt_claims
-        if str(claim.get("step_id", "")).endswith(":pre")
-        and _charges_call(claim.get("verdict", ""), claim.get("policy_decisions", []))
-        and str(claim.get("grant_id", "")) == active_grant_id
-    ]
-    by_class: dict[str, int] = {}
-    for claim in permitted_pre:
-        side_effect = str(claim.get("side_effect_class", "none"))
-        by_class[side_effect] = by_class.get(side_effect, 0) + 1
+    by_class = verified_usage_by_class(tokens, public_key, str(passport_claims["jti"]))
+    count = sum(by_class.values())
     _VERIFIED_SESSION_CACHE[cache_key] = _VerifiedSessionCacheEntry(
         passport_digest=passport_digest,
         chain_hasher=chain_hasher,
         chain_size=len(raw),
-        tool_call_count=len(permitted_pre),
+        tool_call_count=count,
         by_class=dict(by_class),
     )
     _VERIFIED_SESSION_CACHE.move_to_end(cache_key)
@@ -804,7 +768,7 @@ def _verified_pretool_session_state_unlocked(
         _VERIFIED_SESSION_CACHE.popitem(last=False)
     return _hook_session_state(
         passport_claims=passport_claims,
-        tool_call_count=len(permitted_pre),
+        tool_call_count=count,
         by_class=by_class,
     )
 
@@ -823,26 +787,6 @@ def _hook_session_passport_digest(
     ).encode("utf-8")
     key = public_key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     return hashlib.sha256(key + b"\x00" + claims).hexdigest()
-
-
-def _hook_session_state(
-    *,
-    passport_claims: Mapping[str, Any],
-    tool_call_count: int,
-    by_class: Mapping[str, int],
-    delegated_budget_reserved: int = 0,
-) -> dict[str, Any]:
-    try:
-        issued_at = float(passport_claims.get("iat", time.time()))
-    except (TypeError, ValueError):
-        issued_at = time.time()
-    return {
-        "tool_call_count": tool_call_count,
-        "tool_call_count_by_class": dict(by_class),
-        "side_effect_counts": dict(by_class),
-        "delegated_budget_reserved": max(0, int(delegated_budget_reserved)),
-        "elapsed_s": max(0.0, time.time() - issued_at),
-    }
 
 
 def _advance_verified_session_cache_unlocked(

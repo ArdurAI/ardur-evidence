@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import jwt
-from spiffe.errors import PySpiffeError
 
 from . import __version__
 from .ardur_profile import (
@@ -44,7 +43,8 @@ from .passport import (
     MissionPassport,
     PassportKeyError,
     UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
-    _ensure_default_home_dir,
+    _default_home_dir,
+    key_directory_warnings,
     check_existing_keypair,
     derive_mission_id,
     generate_keypair,
@@ -192,7 +192,12 @@ def _fetch_configured_workload_identity(socket_path: str | None) -> SvidBundle |
     normalized = str(socket_path).strip()
     if not normalized:
         raise ValueError("configured SPIFFE endpoint socket is empty")
-    return fetch_svid(normalized)
+    from ._spiffe import PySpiffeError
+
+    try:
+        return fetch_svid(normalized)
+    except PySpiffeError as exc:
+        raise RuntimeError("SPIFFE workload identity unavailable") from exc
 
 
 def _biscuit_peer_configuration_failure_response() -> dict[str, object]:
@@ -1750,7 +1755,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         workload_identity = _fetch_configured_workload_identity(
             getattr(args, "spiffe_endpoint_socket", None)
         )
-    except (OSError, PySpiffeError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         _print_json(_spiffe_svid_fetch_failure_response())
         return 1
     if workload_identity is not None:
@@ -4774,7 +4779,7 @@ def cmd_hub(args: argparse.Namespace) -> int:
         workload_identity = _fetch_configured_workload_identity(
             getattr(args, "spiffe_endpoint_socket", None)
         )
-    except (OSError, PySpiffeError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         _print_json(_spiffe_svid_fetch_failure_response())
         return 1
     if workload_identity is not None:
@@ -5385,7 +5390,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     try:
         response = doctor_personal(args)
     except PassportKeyError as exc:
-        response = _key_failure(exc, doctor=True)
+        response = {**_key_failure(exc, doctor=True), **key_directory_warnings()}
     except HubError as exc:
         return _path_failure_exit_code(exc)
     return _handle_output_and_redact(
@@ -6200,6 +6205,7 @@ def claude_code_doctor(
     home: Path | None = None,
     keys_dir: Path | None = None,
 ) -> dict[str, object]:
+    warnings = key_directory_warnings()
     plugin = (plugin_dir or _default_claude_plugin_dir()).expanduser().resolve()
     plugin_checks = _claude_code_plugin_checks(plugin)
     checks = list(plugin_checks)
@@ -6228,6 +6234,7 @@ def claude_code_doctor(
         )
     except PassportKeyError as exc:
         failure = _key_failure(exc, doctor=True)
+        failure.update(warnings)
         failure["checks"] = checks + failure["checks"]
         return failure
     checks.append(
@@ -6264,6 +6271,7 @@ def claude_code_doctor(
         )
     ok = all(bool(check["ok"]) for check in checks)
     return {
+        **warnings,
         "ok": ok,
         "checks": checks,
         "next_steps": [] if ok else _claude_code_doctor_next_steps(checks),
@@ -7115,11 +7123,11 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         except ClaudeChildBindingError as exc:
             return _protect_claude_code_child_policy_invalid_response(exc.code)
         child_policy_path = child_policy_input.resolve()
-    home = Path(args.home).expanduser().resolve() if args.home else DEFAULT_HOME
-    if args.home:
-        home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    else:
-        _ensure_default_home_dir()
+    # Protect intentionally provisions a project even on first use.
+    home = (
+        Path(args.home).expanduser().resolve() if args.home else _default_home_dir(project=True)
+    )
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
     plugin_dir = Path(args.plugin_dir).expanduser().resolve()
     failed_plugin_checks = [
         check for check in _claude_code_plugin_checks(plugin_dir) if not check["ok"]

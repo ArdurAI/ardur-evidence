@@ -53,6 +53,25 @@ def _run_in_clean_env(
         )
 
 
+def test_hooks_defer_spiffe_and_keep_warning_filters_local() -> None:
+    result = _run_in_clean_env(
+        "cli",
+        extra_code="""
+import sys
+import warnings
+from cryptography.utils import CryptographyDeprecationWarning
+from vibap import claude_code_hook, codex_app_server_fixture, gemini_cli_hook
+assert "spiffe" not in sys.modules
+warnings.simplefilter("error", CryptographyDeprecationWarning)
+before = list(warnings.filters)
+from vibap._spiffe import spiffe
+assert warnings.filters == before
+""",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+
+
 @pytest.mark.parametrize("module", _IMPORT_SIDE_EFFECT_MODULES)
 def test_import_does_not_create_vibap_home(module: str) -> None:
     """Importing each vibap module must not create .vibap in cwd or HOME."""
@@ -213,7 +232,7 @@ def test_explicit_vibap_home_not_recreated() -> None:
 
 
 def test_empty_vibap_home_treated_as_unset() -> None:
-    """VIBAP_HOME='' falls through to the cwd candidate (treated as unset)."""
+    """VIBAP_HOME='' falls through to the home candidate (treated as unset)."""
     with tempfile.TemporaryDirectory() as tmpdir:
         cwd = Path(tmpdir) / "cwd"
         home = Path(tmpdir) / "home"
@@ -249,7 +268,49 @@ def test_empty_vibap_home_treated_as_unset() -> None:
         ]
         assert path_line, f"No PATH= line in output: {result.stdout}"
         resolved = path_line[0].split("=", 1)[1]
-        expected = str((cwd / ".vibap").resolve())
+        expected = str((home / ".vibap").resolve())
         assert Path(resolved).resolve() == Path(expected).resolve(), (
-            f"Empty VIBAP_HOME should resolve to cwd/.vibap ({expected}), got {resolved}"
+            f"Empty VIBAP_HOME should resolve to home/.vibap ({expected}), got {resolved}"
         )
+
+
+def test_home_precedence(tmp_path, monkeypatch):
+    from vibap.passport import _default_home_dir
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.delenv("VIBAP_HOME", raising=False)
+    monkeypatch.delenv("ARDUR_HOME", raising=False)
+    local = tmp_path / ".vibap"
+    assert _default_home_dir() == tmp_path / "user/.vibap"
+    assert _default_home_dir(project=True) == local
+    local.mkdir()
+    assert _default_home_dir() == local
+    monkeypatch.setenv("ARDUR_HOME", str(tmp_path / "explicit"))
+    assert _default_home_dir() == tmp_path / "explicit"
+    monkeypatch.setenv("VIBAP_HOME", str(tmp_path / "override"))
+    assert _default_home_dir() == tmp_path / "override"
+
+
+def test_key_creation_and_multiple_roots(tmp_path, monkeypatch, capsys):
+    from vibap.passport import generate_keypair, key_directory_warnings, public_key_fingerprint
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))
+    monkeypatch.setenv("VIBAP_HOME", str(tmp_path / ".vibap"))
+    monkeypatch.delenv("ARDUR_HOME", raising=False)
+    local = tmp_path / ".vibap/keys"
+    _, public = generate_keypair(keys_dir=local)
+    notice = capsys.readouterr()
+    assert not notice.out
+    assert str(local / "passport_private.pem") in notice.err
+    assert public_key_fingerprint(public) in notice.err
+    generate_keypair(keys_dir=local)
+    assert not capsys.readouterr().err
+    assert not key_directory_warnings()
+    _, other = generate_keypair(keys_dir=tmp_path / "user/.vibap/keys")
+    warning, = key_directory_warnings()["warnings"]
+    assert warning["spki_fingerprints"] == {
+        "$CWD/.vibap/keys": public_key_fingerprint(public),
+        "$HOME/.vibap/keys": public_key_fingerprint(other),
+    }

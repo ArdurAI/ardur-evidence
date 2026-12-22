@@ -70,6 +70,8 @@ class TestCommandNotFoundJsonError:
         data = json.loads(result.stderr)
         assert data["ok"] is False
         assert data["error"] == "run_command_not_found"
+        assert data["created_key"]["path"].endswith("passport_private.pem")
+        assert data["created_key"]["spki_fingerprint"].startswith("sha256:")
         assert "next_steps" in data
 
     def test_nonexistent_command_human_readable_without_json(self):
@@ -90,6 +92,7 @@ class TestCommandNotExecutableJsonError:
         """Non-executable file with --json: structured JSON error on stderr."""
         result = _run_ardur([
             "run", "--json", "--mission", "test",
+            "--redact-paths",
             "--", "/etc/passwd",
         ])
         assert result.returncode == 2
@@ -97,6 +100,7 @@ class TestCommandNotExecutableJsonError:
         data = json.loads(result.stderr)
         assert data["ok"] is False
         assert data["error"] == "run_command_not_executable"
+        assert data["created_key"]["path"] == "<keys-dir>/passport_private.pem"
         assert "next_steps" in data
 
 

@@ -42,7 +42,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import psutil
 
@@ -841,7 +841,7 @@ def _wrap_command_with_seccomp_shim(
     wrapping) and the filter carries over unchanged.
 
     ``--ready-file`` points the shim at a marker file this run creates right
-    after its own ``register_session`` call succeeds (see
+    after its policy installation attempt (see
     ``run_governed``) — the shim waits for it before attempting its one-shot
     daemon handoff, closing a real race caught only by running the actual
     shim through an actual `ardur run` (issue #104's verification): the
@@ -930,7 +930,10 @@ def _verify_seccomp_listener_attached(
         except (kc.DaemonUnavailable, kc.DaemonProtocolError, ValueError):
             return False
         if response.get("seccomp_listener_attached") is True:
-            return True
+            return (
+                response.get("method") == "session_status"
+                and response.get("session_id") == session_id
+            )
         if time.time() >= deadline:
             return False
         time.sleep(poll_interval_s)
@@ -951,9 +954,8 @@ def _apply_kernel_policy(
 
     Loud-abort contract: when ``enforce`` is True, any failure to install
     kernel-level enforcement — the cgroup never got correlated with the
-    daemon, the daemon rejected the plan, or (issue #104) the active tier is
-    seccomp and no ``ardur-exec-shim`` listener ever attached for this
-    session — raises :class:`KernelPolicyEnforcementError` so the caller
+    daemon or the daemon rejected the plan — raises
+    :class:`KernelPolicyEnforcementError` so the caller
     aborts the run instead of letting the agent proceed unguarded. When
     ``enforce`` is False the same failures degrade to a recorded reason in
     the returned dict; the hook/proxy path still governs the run.
@@ -1030,46 +1032,33 @@ def _apply_kernel_policy(
             raise KernelPolicyEnforcementError(reason)
         return {"applied": False, "reason": reason, "tier2_ops": tier2_ops}
     try:
-        kc.KernelCaptureClient(kc.daemon_socket_path()).apply_policy(
+        response = kc.KernelCaptureClient(kc.daemon_socket_path()).apply_policy(
             session_id=session_id,
             plan=plan,
             generation=generation,
             control_plane_endpoint=control_plane_endpoint,
             bootstrap_read_allow=bootstrap_read_allow,
         )
+        status = response.get("status")
+        expected = {
+            kc.ENFORCEMENT_TIER_SECCOMP: ("applied_seccomp_tier",),
+            kc.ENFORCEMENT_TIER_BPF_LSM: (None, "applied"),
+        }
+        if (
+            response.get("method") != "apply_policy"
+            or response.get("session_id") != session_id
+            or status not in expected.get(seccomp_plan.tier, ())
+        ):
+            raise kc.DaemonProtocolError("unconfirmed session policy or tier mismatch")
     except (kc.DaemonUnavailable, kc.DaemonProtocolError, ValueError) as exc:
         reason = f"kernel policy apply rejected: {exc}"
         if enforce:
             raise KernelPolicyEnforcementError(reason) from exc
         return {"applied": False, "reason": reason, "tier2_ops": tier2_ops}
 
-    # Issue #104: apply_policy succeeding only proves the daemon's in-memory
-    # policy store is synced — on a seccomp-tier host that says nothing about
-    # whether anything actually enforces it. That requires a live
-    # ardur-exec-shim listener attached to *this* session, which is a
-    # separate, asynchronous handoff this function has no other visibility
-    # into. Without this check, a host where the shim silently failed to
-    # hand off (or was never invoked) would report "applied" while nothing
-    # wraps the agent — exactly the false-success this closes. BPF-LSM needs
-    # no equivalent check: correlation.available already proved cgroup
-    # adoption succeeded before this function was ever called, and cgroup
-    # membership *is* that tier's enforcement mechanism, not a separate
-    # asynchronous step.
-    if seccomp_plan.tier == kc.ENFORCEMENT_TIER_SECCOMP:
-        if not seccomp_plan.wrapped:
-            reason = f"seccomp tier active but not wired: {seccomp_plan.reason}"
-            if enforce:
-                raise KernelPolicyEnforcementError(reason)
-            return {"applied": False, "reason": reason, "tier2_ops": tier2_ops}
-        if not _verify_seccomp_listener_attached(session_id):
-            reason = "seccomp listener never attached (ardur-exec-shim handoff did not complete)"
-            if enforce:
-                raise KernelPolicyEnforcementError(reason)
-            return {"applied": False, "reason": reason, "tier2_ops": tier2_ops}
-
     return {
         "applied": True,
-        "reason": "kernel BPF policy installed",
+        "reason": "kernel policy installed",
         "generation": generation,
         "tier2_ops": tier2_ops,
     }
@@ -1552,6 +1541,7 @@ def run_governed(
     cwd: Path | None = None,
     stdout: Any | None = None,
     stderr: Any | None = None,
+    on_key_created: Callable[[Path, str], None] | None = None,
 ) -> GovernanceRunResult:
     """Launch ``command`` under a fresh, fully-governed Ardur session.
 
@@ -1614,7 +1604,7 @@ def run_governed(
     state_dir = home / "state"
 
     # 1. Key material + Mission Passport (zero manual `ardur protect`).
-    private_key, _public_key = generate_keypair(keys_dir=keys_dir)
+    private_key, _public_key = generate_keypair(keys_dir=keys_dir, on_create=on_key_created)
     mission_text = mission or "Ardur-governed agent run."
     passport = MissionPassport(
         agent_id=agent_id,
@@ -1711,6 +1701,31 @@ def run_governed(
         # Popen below — see SeccompShimPlan's docstring for why this can't
         # be done after the fact.
         seccomp_plan = _plan_seccomp_shim(enabled=enable_kernel_correlation)
+        # 4. Dedicated cgroup (Linux + cgroup v2 + writable), best effort.
+        if enable_kernel_correlation:
+            cgroup_handle = kc.create_run_cgroup(session_id)
+
+        # A child PID does not exist until Popen returns, but an ordinary target
+        # can exec before that PID is adopted into the cgroup and registered
+        # with the daemon. Launch a tiny inherited-FD gate as the child whenever
+        # a cgroup exists; exec preserves its PID after the parent releases it.
+        popen_extra: dict[str, Any] = {}
+        bpf_trace_handoff = (
+            enforce
+            and cgroup_handle is not None
+            and seccomp_plan.tier == kc.ENFORCEMENT_TIER_BPF_LSM
+        )
+        if bpf_trace_handoff:
+            run_command = _wrap_command_with_launch_gate(run_command, trace_exec=True)
+        elif cgroup_handle is not None or seccomp_plan.wrapped:
+            launch_gate_read_fd, launch_gate_write_fd = os.pipe()
+            run_command = _wrap_command_with_launch_gate(
+                run_command, ready_fd=launch_gate_read_fd
+            )
+            popen_extra["pass_fds"] = (launch_gate_read_fd,)
+
+        # The shim can hand off its listener while the target remains behind
+        # the inherited pipe. The shim preserves the PID and fd across exec.
         seccomp_ready_file = home / f"seccomp-ready-{session_id}"
         if seccomp_plan.wrapped and seccomp_plan.shim_path is not None:
             run_command = _wrap_command_with_seccomp_shim(
@@ -1729,29 +1744,6 @@ def run_governed(
             # policy dimensions at all.
             notes.append(f"seccomp tier active but not wired: {seccomp_plan.reason}")
 
-        # 4. Dedicated cgroup (Linux + cgroup v2 + writable), best effort.
-        if enable_kernel_correlation:
-            cgroup_handle = kc.create_run_cgroup(session_id)
-
-        # A child PID does not exist until Popen returns, but an ordinary target
-        # can exec before that PID is adopted into the cgroup and registered
-        # with the daemon. Launch a tiny inherited-FD gate as the child whenever
-        # a cgroup exists; exec preserves its PID after the parent releases it.
-        popen_extra: dict[str, Any] = {}
-        bpf_trace_handoff = (
-            enforce
-            and cgroup_handle is not None
-            and seccomp_plan.tier == kc.ENFORCEMENT_TIER_BPF_LSM
-        )
-        if bpf_trace_handoff:
-            run_command = _wrap_command_with_launch_gate(run_command, trace_exec=True)
-        elif cgroup_handle is not None:
-            launch_gate_read_fd, launch_gate_write_fd = os.pipe()
-            run_command = _wrap_command_with_launch_gate(
-                run_command, ready_fd=launch_gate_read_fd
-            )
-            popen_extra["pass_fds"] = (launch_gate_read_fd,)
-
         # 5. Launch the agent.
         _launch_monotonic = time.monotonic()
         _launch_wall_clock = time.time()
@@ -1761,6 +1753,11 @@ def run_governed(
         # (user/sys CPU time, peak RSS) after it exits.  Zero-privilege
         # POSIX accounting — no polling, no daemon.
         _rusage_before = _get_child_rusage()
+        if enforce and cgroup_handle is None:
+            raise KernelPolicyEnforcementError(
+                "kernel policy not applied: a writable run cgroup is required"
+            )
+
         try:
             proc = subprocess.Popen(
                 run_command,
@@ -1816,23 +1813,7 @@ def run_governed(
         if daemon_registered:
             receipt_registrar.activate(session_id)
 
-        # 5a. Signal ardur-exec-shim (if this run wrapped the agent with it)
-        # that register_session has landed — see _wrap_command_with_seccomp_shim's
-        # docstring for why this is a marker file rather than a daemon call
-        # or a signal. Only meaningful when the wrap actually happened;
-        # touching it otherwise would be inert but pointless.
-        if seccomp_plan.wrapped and correlation.available:
-            with suppress(OSError):
-                seccomp_ready_file.touch()
-
-        # The seccomp shim must run before _apply_kernel_policy can verify its
-        # listener handoff. Other tiers stay gated through policy application,
-        # eliminating both the registration race and a target-vs-policy race.
-        if seccomp_plan.wrapped and launch_gate_write_fd is not None:
-            _release_launch_gate(launch_gate_write_fd)
-            launch_gate_write_fd = None
-
-        # 5b. Push the mission's lowered BPF policy to the daemon now that the
+        # Push the mission's lowered BPF policy to the daemon now that the
         # cgroup is registered. Under --enforce a failure here kills the agent
         # and aborts the run; under permissive it degrades to a recorded note.
         try:
@@ -1851,17 +1832,43 @@ def run_governed(
                 if bpf_trace_handoff
                 else (),
             )
+            if enforce and not kernel_policy["applied"]:
+                raise KernelPolicyEnforcementError(kernel_policy["reason"])
+            # Only start the one-shot handoff once registration and policy
+            # installation have finished. The target gate stays closed until
+            # the daemon confirms the listener for this session.
+            if seccomp_plan.wrapped:
+                try:
+                    seccomp_ready_file.touch()
+                except OSError as exc:
+                    raise KernelPolicyEnforcementError("shim readiness failed") from exc
+            if (
+                kernel_policy["applied"]
+                and seccomp_plan.tier == kc.ENFORCEMENT_TIER_SECCOMP
+            ):
+                reason = ""
+                if not seccomp_plan.wrapped:
+                    reason = f"seccomp tier active but not wired: {seccomp_plan.reason}"
+                elif not _verify_seccomp_listener_attached(session_id):
+                    reason = "seccomp listener never attached (shim handoff did not complete)"
+                if reason:
+                    if enforce:
+                        raise KernelPolicyEnforcementError(reason)
+                    kernel_policy = dict(kernel_policy, applied=False, reason=reason)
         except KernelPolicyEnforcementError as exc:
             notes.append(f"ENFORCE abort: {exc}")
-            proc.kill()
-            proc.wait()
             raise
         if not kernel_policy["applied"]:
             notes.append(kernel_policy["reason"])
 
         if launch_gate_write_fd is not None:
-            _release_launch_gate(launch_gate_write_fd)
-            launch_gate_write_fd = None
+            release_fd, launch_gate_write_fd = launch_gate_write_fd, None
+            try:
+                _release_launch_gate(release_fd)
+            except OSError as exc:
+                proc.kill()
+                proc.wait()
+                raise KernelPolicyEnforcementError("target gate release failed") from exc
         if bpf_exec_stopped:
             try:
                 release_exec_stop(proc.pid)
@@ -1888,7 +1895,7 @@ def run_governed(
                 f"agent exceeded max-duration {max_duration_s}s and was terminated"
             )
     finally:
-        if bpf_exec_stopped and proc is not None:
+        if (bpf_exec_stopped or launch_gate_write_fd is not None) and proc is not None:
             with suppress(OSError):
                 proc.kill()
             with suppress(Exception):
@@ -2511,7 +2518,8 @@ def _run_governed_budget_failure(
 
 
 def _run_governed_preexec_json_error(
-    condition: str, message: str, detail: str, next_steps: list[dict[str, str]]
+    condition: str, message: str, detail: str, next_steps: list[dict[str, str]],
+    *, created_key: dict[str, str] | None = None,
 ) -> None:
     """Emit a structured JSON pre-execution error to stderr.
 
@@ -2528,11 +2536,15 @@ def _run_governed_preexec_json_error(
         "detail": detail,
         "next_steps": next_steps,
     }
+    if created_key:
+        response["created_key"] = created_key
     json.dump(response, sys.stderr, indent=2)
     sys.stderr.write("\n")
 
 
-def _run_output_write_error(args: Any, exc: object) -> None:
+def _run_output_write_error(
+    args: Any, exc: object, *, created_key: dict[str, str] | None = None
+) -> None:
     """Emit a structured ``--output`` write-failure error.
 
     When ``--json`` is set, the error goes to stderr as structured JSON
@@ -2563,6 +2575,8 @@ def _run_output_write_error(args: Any, exc: object) -> None:
             "detail": detail,
             "next_steps": next_steps,
         }
+        if created_key:
+            response["created_key"] = created_key
         json.dump(response, sys.stderr, indent=2)
         sys.stderr.write("\n")
     else:
@@ -2808,8 +2822,19 @@ def run_governed_cli(args: Any) -> int:
                 _run_max_tool_calls_invalid_next_steps("run_max_tool_calls_invalid"),
             )
 
+    # In JSON mode stderr must contain one document even on launch failure.
+    created_key: dict[str, str] = {}
+
+    def record_key(path: Path, fingerprint: str) -> None:
+        created_key["path"] = (
+            "<keys-dir>/passport_private.pem" if getattr(args, "redact_paths", False)
+            else str(path)
+        )
+        created_key["spki_fingerprint"] = fingerprint
+
     try:
         result = run_governed(
+            on_key_created=record_key if getattr(args, "json", False) else None,
             command=command,
             mission=getattr(args, "mission", None),
             allowed_tools=allowed,
@@ -2834,6 +2859,7 @@ def run_governed_cli(args: Any) -> int:
                 "Run governance feature is not available on this platform.",
                 str(exc),
                 run_governed_value_error_next_steps(),
+                created_key=created_key,
             )
         else:
             print(f"ardur run: {exc}", file=sys.stderr)
@@ -2845,6 +2871,7 @@ def run_governed_cli(args: Any) -> int:
                 "Run governance --enforce requires kernel-level policy enforcement.",
                 str(exc),
                 run_governed_value_error_next_steps(),
+                created_key=created_key,
             )
         else:
             print(
@@ -2862,6 +2889,7 @@ def run_governed_cli(args: Any) -> int:
                 "Run governance input validation failed.",
                 str(exc),
                 run_governed_value_error_next_steps(),
+                created_key=created_key,
             )
         else:
             print(f"ardur run: {exc}", file=sys.stderr)
@@ -2877,6 +2905,7 @@ def run_governed_cli(args: Any) -> int:
                 "Run governance command not found.",
                 f"The governed command '{cmd_repr}' could not be found. Check the spelling, confirm it is installed, and verify it is on your PATH or the full path exists.",
                 run_governed_command_not_found_next_steps(cmd_repr),
+                created_key=created_key,
             )
         else:
             print(
@@ -2896,6 +2925,7 @@ def run_governed_cli(args: Any) -> int:
                 "Run governance command not executable.",
                 f"The governed command '{cmd_repr}' exists but is not executable.",
                 run_governed_command_not_executable_next_steps(cmd_repr),
+                created_key=created_key,
             )
         else:
             print(
@@ -2934,7 +2964,7 @@ def run_governed_cli(args: Any) -> int:
         try:
             write_report(output_path, payload)
         except RuntimeEvidenceError as exc:
-            _run_output_write_error(args, exc)
+            _run_output_write_error(args, exc, created_key=created_key)
             return 2
         output_digest = hashlib.sha256(payload).hexdigest()
 
@@ -2943,6 +2973,8 @@ def run_governed_cli(args: Any) -> int:
         # This lets consumers do: ardur run --json -- pytest  2>governance.json
         redact = getattr(args, "redact_paths", False)
         json_dict = result.to_result_dict(redact_paths=redact)
+        if created_key:
+            json_dict["created_key"] = created_key
         if output_path is not None and output_digest is not None:
             json_dict["output_file"] = str(output_path)
             json_dict["output_sha256"] = output_digest

@@ -20,17 +20,9 @@
 // tier's scope and its documented weaker-than-BPF-LSM security claim is in
 // go/pkg/kernelcapture/seccomp_policy.go's header comment.
 //
-// Fail-closed without a supervisor: if the handoff to the daemon fails, or
-// the daemon later dies without a replacement attaching, the kernel's own
-// seccomp-notify semantics take over — a USER_NOTIF-returning filter with no
-// live listener answers every trapped syscall with -ENOSYS
-// (Documentation/userspace-api/seccomp_filter.rst). So a missing or lost
-// supervisor blocks connect(2) outright rather than letting it through
-// unfiltered; there is deliberately no separate "abort, don't exec at all"
-// fallback path here — the filter itself is already the fail-closed
-// mechanism, and refusing to run the target at all would only be a *weaker*
-// guarantee (no filter, but also no program) for a caller who asked to run
-// something.
+// A failed readiness check or listener transfer aborts before exec. The
+// bridge also gates its target until the daemon confirms the session policy
+// and listener. After exec, losing the listener blocks connect with ENOSYS.
 //
 // Startup race, and why it needs its own pre-flight step: the launcher
 // spawns this shim and then calls register_session on the daemon
@@ -44,7 +36,7 @@
 // verification), not by any unit test.
 //
 // waitForReadyFile below closes this: the launcher creates a marker file
-// right after its own register_session call succeeds, and this shim polls
+// after registration and policy setup, and this shim polls
 // for that file's existence before doing anything seccomp-related. A first
 // attempt at this used a daemon round trip (session_status) instead, but
 // that check enforces exact-PID peer ownership on the session record
@@ -112,7 +104,7 @@ func main() {
 	var (
 		sessionID     = flag.String("session-id", "", "ardur session_id this shim's connect(2) decisions are evaluated against (required)")
 		seccompSocket = flag.String("seccomp-socket", defaultSeccompSocketPath, "ardur-kernelcaptured's seccomp handoff socket path")
-		readyFile     = flag.String("ready-file", "", "path the launcher creates once its own register_session call has succeeded (optional; skips the pre-flight wait if empty)")
+		readyFile     = flag.String("ready-file", "", "path the launcher creates after session setup (optional; skips the pre-flight wait if empty)")
 	)
 	flag.Usage = usage
 	flag.Parse()
@@ -165,7 +157,7 @@ func run(sessionID, seccompSocketPath, readyFilePath string, args []string) erro
 	// race" section.
 	if readyFilePath != "" {
 		if err := waitForReadyFile(readyFilePath, readyFileTimeout, readyFileInterval); err != nil {
-			fmt.Fprintf(os.Stderr, "ardur-exec-shim: warning: %v; proceeding anyway (handoff may still race)\n", err)
+			return err
 		}
 	}
 
@@ -198,24 +190,18 @@ func run(sessionID, seccompSocketPath, readyFilePath string, args []string) erro
 		handoffErr = sendHandoff(handoffConn, sessionID, listenerFD)
 		handoffConn.Close()
 	}
-	if handoffErr != nil {
-		fmt.Fprintf(os.Stderr,
-			"ardur-exec-shim: warning: seccomp handoff to daemon failed, connect(2) will fail closed (ENOSYS) until a listener attaches: %v\n", handoffErr)
-	}
-	// Whether or not the handoff above succeeded, this process's own
-	// reference to listenerFD must not survive into the target: on success
-	// the daemon holds an independent SCM_RIGHTS-duplicated reference, so
-	// closing ours is just cleanup; on failure closing it removes the *last*
-	// reference, which is what makes the kernel answer -ENOSYS rather than
-	// leaving connect(2) calls blocked forever waiting on a notification
-	// nobody will ever read. It also isn't safe to just let exec's implicit
-	// CLOEXEC handling deal with this: the fd came back from a raw
-	// SYS_SECCOMP syscall, not one of Go's fd-tracking open paths, so
-	// CLOEXEC was never set on it — leaving it open would leak a working
-	// listener fd straight into the governed process's own fd table.
+	// Never leak the raw listener into the target, even on handoff failure.
 	_ = unix.Close(listenerFD)
+	return execAfterHandoff(handoffErr, func() error {
+		return unix.Exec(target, args, os.Environ())
+	})
+}
 
-	return unix.Exec(target, args, os.Environ())
+func execAfterHandoff(handoffErr error, execute func() error) error {
+	if handoffErr != nil {
+		return fmt.Errorf("seccomp listener handoff: %w", handoffErr)
+	}
+	return execute()
 }
 
 // lookupTarget resolves argv[0] to an executable path, matching the PATH
@@ -232,14 +218,7 @@ func lookupTarget(name string) (string, error) {
 	return resolved, nil
 }
 
-// waitForReadyFile polls for readyFilePath's existence until the launcher
-// creates it (right after its own register_session call succeeds) or
-// timeout elapses. See the package doc comment's "Startup race" section for
-// why this exists, and why it's a file rather than a daemon round trip or a
-// signal.
-//
-// Returns an error (never fatal to the caller — see run's warn-and-proceed
-// handling) if the file never appears in time.
+// A timeout must never substitute for launcher readiness.
 func waitForReadyFile(readyFilePath string, timeout, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {

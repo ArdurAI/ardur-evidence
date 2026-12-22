@@ -191,6 +191,8 @@ class _FakeKernelDaemon:
                     "method": method,
                 }
                 response = self.responses.get(method, default_response)
+                if method in {"apply_policy", "session_status"}:
+                    response = {"session_id": request[method]["session_id"], **response}
                 conn.sendall(json.dumps(response).encode("utf-8") + b"\n")
 
     def close(self) -> None:
@@ -390,30 +392,21 @@ def test_ardur_run_denies_when_no_tools_allowed(
 
 
 def test_ardur_run_applies_kernel_policy_when_daemon_available(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standin_agent: Path, sockdir: Path
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    standin_agent: Path,
+    sockdir: Path,
+    fake_exec_shim: Path,
 ) -> None:
-    """End to end: a real cgroup + a live (fake) daemon get a lowered BPF plan.
+    """A fake cgroup and daemon receive the lowered policy plan.
 
     Proves the plan is actually encoded and sent over the socket by the
     run_bridge orchestration, not just by the client method in isolation.
     """
     socket_path = _live_kernel_env(monkeypatch, tmp_path, sockdir)
+    monkeypatch.setattr(kc, "exec_shim_path", lambda: fake_exec_shim)
     daemon = _FakeKernelDaemon(
-        socket_path,
-        responses={
-            "register_session": {
-                "protocol_version": kc.DAEMON_PROTOCOL_VERSION,
-                "ok": True,
-                "method": "register_session",
-                "status": "registered",
-            },
-            "apply_policy": {
-                "protocol_version": kc.DAEMON_PROTOCOL_VERSION,
-                "ok": True,
-                "method": "apply_policy",
-                "status": "applied",
-            },
-        },
+        socket_path, responses=_seccomp_daemon_responses(listener_attached=True)
     )
     daemon.start()
     try:
@@ -467,7 +460,7 @@ def test_ardur_run_applies_kernel_policy_when_daemon_available(
     assert apply_req["session_id"] == result.session_id
     assert apply_req["generation"] == 1
     assert apply_req["enforce_mode"] == 1  # ENFORCE_MODE_ENFORCE
-    assert "control_plane_endpoint" not in apply_req
+    assert apply_req["control_plane_endpoint"]["ip"] == "127.0.0.1"
 
     from vibap.bpf_types import ACT_DENY, OP_EXEC
 
@@ -2615,3 +2608,78 @@ def test_print_next_steps_renders_all_steps_to_stderr(
         "2. ardur run -- <command>\n"
         "3. ardur doctor\n"
     )
+
+
+@pytest.mark.parametrize("failure", [None, "policy", "listener", "wrong_session", "degraded"])
+def test_network_launch_order(tmp_path, monkeypatch, sockdir, fake_exec_shim, failure):
+    socket_path = _live_kernel_env(monkeypatch, tmp_path, sockdir)
+    monkeypatch.setattr(kc, "exec_shim_path", lambda: fake_exec_shim)
+    daemon = _FakeKernelDaemon(
+        socket_path, responses=_seccomp_daemon_responses(listener_attached=True)
+    )
+    order = []
+    marker = tmp_path / "target"
+    release = run_bridge._release_launch_gate
+
+    def apply(self, **kwargs):
+        order.append("policy")
+        if failure == "policy":
+            raise kc.DaemonProtocolError("rejected")
+        return {
+            "method": "apply_policy",
+            "status": "degraded_no_enforcement" if failure == "degraded" else "applied_seccomp_tier",
+            "session_id": "other" if failure == "wrong_session" else kwargs["session_id"],
+        }
+
+    def attached(session_id):
+        order.append("listener")
+        return failure != "listener"
+
+    def release_target(fd):
+        order.append("release")
+        release(fd)
+
+    monkeypatch.setattr(kc.KernelCaptureClient, "apply_policy", apply)
+    monkeypatch.setattr(run_bridge, "_verify_seccomp_listener_attached", attached)
+    monkeypatch.setattr(run_bridge, "_release_launch_gate", release_target)
+    daemon.start()
+    try:
+        def launch():
+            return run_governed(
+                command=[
+                    sys.executable, "-c",
+                    "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker),
+                ],
+                mission="Network only",
+                home=tmp_path / "home",
+                via="env",
+                enforce=True,
+                no_resource_scope=True,
+            )
+
+        if failure:
+            with pytest.raises(KernelPolicyEnforcementError):
+                launch()
+            assert not marker.exists()
+            assert order == (["policy", "listener"] if failure == "listener" else ["policy"])
+        else:
+            assert launch().exit_code == 0
+            assert marker.exists()
+            assert order == ["policy", "listener", "release"]
+    finally:
+        daemon.close()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_required_policy_without_cgroup_never_spawns(tmp_path, monkeypatch, enabled):
+    _hermetic_kernel_env(monkeypatch, tmp_path)
+
+    def unexpected_launch(*args, **kwargs):
+        pytest.fail("target started without a cgroup")
+
+    monkeypatch.setattr(run_bridge.subprocess, "Popen", unexpected_launch)
+    with pytest.raises(KernelPolicyEnforcementError, match="cgroup"):
+        run_governed(
+            command=["unused"], mission="Require a policy", via="env",
+            home=tmp_path / "home", enforce=True, enable_kernel_correlation=enabled,
+        )

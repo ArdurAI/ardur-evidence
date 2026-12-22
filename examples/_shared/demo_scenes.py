@@ -295,7 +295,8 @@ def datalog_rules_from_mission(mission) -> list[str]:
 # SVID fetch backends -------------------------------------------------------
 def fetch_svid_via_spiffe_python():
     """Uses the real spiffe-python WorkloadApiClient (v0.2.6 path)."""
-    import spiffe  # only imported when this fetcher is called
+    from vibap._spiffe import spiffe
+
     with spiffe.WorkloadApiClient(
         socket_path="unix:///run/spire/agent/public/api.sock"
     ) as c:
@@ -1158,7 +1159,7 @@ def scene_6_session(ctx: DemoContext):
     except Exception as exc:
         print(f"        (SVID binding fallback: {type(exc).__name__}: "
               f"{str(exc)[:80]})")
-        print(f"        (falling back to biscuit-only start_session)")
+        print("        (falling back to biscuit-only start_session)")
         session = ctx.proxy.start_session_from_biscuit(
             ctx.biscuit_bytes, ctx.issuer_pub)
         show("svid_bound", False)

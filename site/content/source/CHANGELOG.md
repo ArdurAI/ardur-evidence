@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "30847a695ab5373b12c6015a000e4014aa07956eb44a90af647aaf5e8b7e52e3"
+source_sha256: "26524362a338be2a4b7d38f8a1fc542ab7e5cf01030fde3d844482ac6bd5625d"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -26,6 +26,33 @@ All notable changes to Ardur will be documented in this file.
   90-day coordinated disclosure window, credit for reporters, and a
   good-faith safe harbour; security fixes target `dev` and the latest
   release.
+### Fixed
+- Keep enforced targets gated through session policy installation. The
+  network fallback requires a confirmed listener before target execution.
+- Gemini CLI and the Codex app-server fixture each enforce total and
+  per-class call limits per passport (`jti`) across sessions and traces.
+  Each adapter reads and locks only the active grant's traces. Old keys,
+  expired grants and damaged journals from other grants no longer block
+  calls. Reusing a session with a new passport starts a separate chain.
+  Reissue active passports on upgrade because earlier flat journals are
+  retained for offline verification only.
+- Hooks defer the SPIFFE dependency until workload identity is requested.
+  Its DSA import warning no longer reaches hook stderr with cryptography 51.
+
+### Changed
+- `--enforce` now aborts before launching the target if the mission has
+  no policy dimensions the kernel can enforce. Previously it continued.
+- In permissive seccomp mode, the run now fails if policy installation
+  takes longer than the shim's ready timeout. Previously it continued.
+- First use in a new project now defaults to `$HOME/.vibap`. Projects
+  using that default share one signing identity. Fresh CI checkouts now
+  use the runner's home keys instead of per-checkout keys. An existing
+  project `.vibap` still wins over the home default, and `protect` still
+  creates it. `VIBAP_HOME` takes precedence over `ARDUR_HOME`, which
+  overrides even an existing project `.vibap`. To keep per-project keys,
+  set `export VIBAP_HOME="$PWD/.vibap"` from the project root. Key creation
+  reports the path and SPKI fingerprint. Both doctors warn about multiple
+  signing directories.
 
 ## [0.3.0] — 2026-12-18
 

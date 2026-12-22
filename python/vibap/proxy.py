@@ -3681,7 +3681,7 @@ class GovernanceProxy:
         svid_bound = False
         if peer_jwt_svid is not None:
             from .spiffe_identity import verify_jwt_svid
-            from spiffe import SpiffeId
+            from ._spiffe import spiffe
 
             try:
                 svid_claims = verify_jwt_svid(
@@ -3696,7 +3696,7 @@ class GovernanceProxy:
                 )
                 raise PermissionError("peer_jwt_svid_verification_failed") from exc
 
-            verified_trust_domain = SpiffeId(svid_claims.spiffe_id).trust_domain.name
+            verified_trust_domain = spiffe.SpiffeId(svid_claims.spiffe_id).trust_domain.name
             if verified_trust_domain != peer_trust_bundle.trust_domain:
                 # Intentional caller-identifier reflection: this is parsed
                 # from the caller-presented SVID, not library exception text.

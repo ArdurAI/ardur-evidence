@@ -2,7 +2,7 @@
 # Ardur PostToolUseFailure hook - quarantines uncertain child authority.
 set -eu
 
-hook_home="${VIBAP_HOME:-}"
+hook_home="${VIBAP_HOME:-${ARDUR_HOME:-}}"
 if [ -z "$hook_home" ]; then
   if [ -d "$PWD/.vibap" ]; then
     hook_home="$PWD/.vibap"

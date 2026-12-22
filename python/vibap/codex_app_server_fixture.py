@@ -11,13 +11,11 @@ capture.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
 import re
 import sys
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +29,9 @@ from .hook_run_nonce import (
     JournalFullError,
     append_receipt_unlocked,
     chain_parent_unlocked,
-    stamp_observation,
+    host_grant_dir,
+    locked_host_journals,
+    verified_host_session,
 )
 from .passport import DEFAULT_HOME, _ensure_default_home_dir, keys_dir_path, load_report_public_key, load_private_key, resolve_keys_dir
 from .receipt import build_receipt, sign_journal_receipt, verify_chain
@@ -226,28 +226,24 @@ def _trace_id_from_input(host_event: Mapping[str, Any], claims: Mapping[str, Any
     return _external_trace_id(str(host_event.get("session_id") or claims.get("jti") or ""))
 
 
-def resolve_chain_state(*, trace_id: str) -> ChainState:
+def resolve_chain_state(*, trace_id: str, grant_id: str) -> ChainState:
     base = Path(os.environ.get(CHAIN_DIR_ENV_VAR, str(DEFAULT_CHAIN_DIR))).expanduser().resolve(strict=False)
     # When the chain dir falls through to the DEFAULT_HOME-derived default,
     # materialise the home with 0o700 before creating trace directories.
     if CHAIN_DIR_ENV_VAR not in os.environ:
         _ensure_default_home_dir()
+    base = host_grant_dir(base, grant_id)
     state = ChainState(chain_dir=base, trace_id=trace_id, trace_dir_id=_trace_dir_id(trace_id))
+    if state.file.parent.is_symlink():
+        raise ValueError("invalid trace directory")
     _ensure_under_chain_root(chain_root=base, path=state.file)
     _ensure_under_chain_root(chain_root=base, path=state.lock_file)
     state.file.parent.mkdir(parents=True, exist_ok=True)
     return state
 
 
-@contextmanager
 def _locked(state: ChainState):
-    state.lock_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(state.lock_file, "a+b") as fd:
-        fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+    return locked_host_journals(state.lock_file)
 
 
 def _redact_sensitive_values(value: Any) -> Any:
@@ -879,36 +875,33 @@ def _set_receipt_metadata(receipt_obj: Any, arguments: Mapping[str, Any], metada
     receipt_obj.measurements = {"codex_app_server": dict(metadata)}
 
 
-def _emit_chained_receipt(
+def _emit_receipt_unlocked(
     *,
     decision_enum: Any,
     event: Any,
     reason: str,
     trace_id: str,
-    keys_dir: Path | None,
+    state: ChainState,
+    private_key: Any,
     arguments: Mapping[str, Any],
     measurements: Mapping[str, Any],
 ) -> Any:
-    private_key = load_private_key(keys_dir=keys_dir)
-    state = resolve_chain_state(trace_id=trace_id)
-    with _locked(state):
-        parent_hash, event.run_nonce = chain_parent_unlocked(
-            state.file, private_key, trace_id
-        )
-        stamp_observation(event, _utc_timestamp(), phase="codex-app-server")
-        receipt_obj = build_receipt(
-            decision_enum,
-            event,
-            parent_hash,
-            policy_decisions=None,
-            reason=reason,
-        )
-        metadata = dict(measurements)
-        metadata["verdict"] = receipt_obj.verdict
-        metadata["receipt_id"] = receipt_obj.receipt_id
-        _set_receipt_metadata(receipt_obj, arguments, metadata)
-        signed = sign_journal_receipt(receipt_obj, private_key)
-        append_receipt_unlocked(state.file, signed)
+    parent_hash, event.run_nonce = chain_parent_unlocked(
+        state.file, private_key, trace_id
+    )
+    receipt_obj = build_receipt(
+        decision_enum,
+        event,
+        parent_hash,
+        policy_decisions=None,
+        reason=reason,
+    )
+    metadata = dict(measurements)
+    metadata["verdict"] = receipt_obj.verdict
+    metadata["receipt_id"] = receipt_obj.receipt_id
+    _set_receipt_metadata(receipt_obj, arguments, metadata)
+    signed = sign_journal_receipt(receipt_obj, private_key)
+    append_receipt_unlocked(state.file, signed)
     return receipt_obj
 
 
@@ -970,15 +963,39 @@ def handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None = Non
         return _handle_host_event(host_event, keys_dir=keys_dir)
     except JournalFullError as exc:
         return {"status": "deny", "block": True, "message": f"ardur: blocked - {exc}"}
+    except (OSError, ValueError):
+        return {"status": "deny", "block": True, "message": "ardur: blocked - signed receipt chain is unavailable or invalid"}
 
 
 def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> dict[str, Any]:
-    from .proxy import Decision, PolicyEvent
-
     try:
         claims = load_active_passport(keys_dir=keys_dir)
     except MissionLoadError:
         return _missing_active_passport_response()
+
+    trace_id = _trace_id_from_input(host_event, claims)
+    state = resolve_chain_state(trace_id=trace_id, grant_id=claims["jti"])
+    private_key = load_private_key(keys_dir=keys_dir)
+    with _locked(state):
+        session = verified_host_session(
+            state.file,
+            trace_id,
+            private_key.public_key(),
+            claims,
+            trace_pattern=_SAFE_TRACE_DIR_ID_RE,
+            trace_dir_id=_trace_dir_id,
+        )
+        return _decide_unlocked(host_event, claims, state, private_key, session)
+
+
+def _decide_unlocked(
+    host_event: dict[str, Any],
+    claims: Mapping[str, Any],
+    state: ChainState,
+    private_key: Any,
+    session: Mapping[str, Any],
+) -> dict[str, Any]:
+    from .proxy import Decision, PolicyEvent
 
     tool_name = str(host_event.get("tool_name", "") or "").strip() or "unknown_codex_tool"
     # Preserve the reported identity for exact tool grants and receipts.
@@ -987,7 +1004,7 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
     arguments, mapping_confidence = _map_tool_call(tool_name, tool_args, key=tool_key)
     if mapping_confidence == "unknown" and map_listed_mcp(claims, host_event, arguments):
         mapping_confidence = "listed_invocation"
-    trace_id = _trace_id_from_input(host_event, claims)
+    trace_id = state.trace_id
 
     # Extract canonical event type and tool source class from host event.
     # canonical_event_type: one of CANONICAL_EVENT_TYPES keys (host-emitted evidence).
@@ -1032,12 +1049,13 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
             denial_reason=DenialReason.TELEMETRY_MISSING,
             budget_delta=event.budget_delta,
         )
-        receipt_obj = _emit_chained_receipt(
+        receipt_obj = _emit_receipt_unlocked(
             decision_enum=Decision.INSUFFICIENT_EVIDENCE,
             event=unknown_event,
             reason="insufficient evidence: unmapped Codex app-server host-event schema",
             trace_id=trace_id,
-            keys_dir=keys_dir,
+            state=state,
+            private_key=private_key,
             arguments=arguments,
             measurements=measurements,
         )
@@ -1066,6 +1084,7 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
         HookScope("codex", tool_args, host_event.get("cwd"))
         if host_event.get("tool_source_class", "built_in") == "built_in"
         else None,
+        session_state=session,
     )
     if final == "Deny":
         denier = next((d for d in decisions if getattr(d, "decision", None) == "Deny"), None)
@@ -1090,12 +1109,13 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
             budget_delta=event.budget_delta,
             policy_decisions=_policy_decision_dicts(decisions),
         )
-        receipt_obj = _emit_chained_receipt(
+        receipt_obj = _emit_receipt_unlocked(
             decision_enum=Decision.DENY,
             event=deny_event,
             reason=reason_text,
             trace_id=trace_id,
-            keys_dir=keys_dir,
+            state=state,
+            private_key=private_key,
             arguments=arguments,
             measurements=measurements,
         )
@@ -1108,12 +1128,13 @@ def _handle_host_event(host_event: dict[str, Any], *, keys_dir: Path | None) -> 
         }
 
     event.policy_decisions = _policy_decision_dicts(decisions)
-    receipt_obj = _emit_chained_receipt(
+    receipt_obj = _emit_receipt_unlocked(
         decision_enum=Decision.PERMIT,
         event=event,
         reason="allowed by composed policy",
         trace_id=trace_id,
-        keys_dir=keys_dir,
+        state=state,
+        private_key=private_key,
         arguments=arguments,
         measurements=measurements,
     )

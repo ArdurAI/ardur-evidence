@@ -44,6 +44,7 @@ from .passport import (
     _ensure_default_home_dir,
     _is_under_default_home,
     check_existing_keypair,
+    key_directory_warnings,
     generate_keypair,
     issue_passport,
 )
@@ -2646,6 +2647,7 @@ def doctor_personal(args: argparse.Namespace) -> dict[str, Any]:
         },
     ]
     return {
+        **key_directory_warnings(),
         "ok": all(item["ok"] for item in checks[:4]),
         "checks": checks,
         "next_steps": _doctor_personal_next_steps(

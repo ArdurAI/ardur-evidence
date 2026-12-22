@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -300,7 +301,12 @@ def test_write_outputs_are_owner_only_and_stdout_is_path_free(
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.err == ""
+    assert captured.err
+    for notice in captured.err.splitlines():
+        assert re.fullmatch(
+            r"Created signing key .+passport_private\.pem \(SPKI sha256:[0-9a-f]{64}\)",
+            notice,
+        )
     summary = json.loads(captured.out)
     assert summary["condition"] == "linux_governance_benchmark_written"
     assert str(tmp_path) not in captured.out

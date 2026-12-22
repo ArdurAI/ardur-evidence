@@ -39,12 +39,14 @@ class _DaemonDispatchResult:
 
 
 def _vibap_home_dir() -> Path:
-    explicit = os.environ.get("VIBAP_HOME", "").strip()
+    explicit = (
+        os.environ.get("VIBAP_HOME", "").strip() or os.environ.get("ARDUR_HOME", "").strip()
+    )
     if explicit:
         return Path(explicit).expanduser()
 
     local_home = Path.cwd() / ".vibap"
-    if local_home.exists():
+    if local_home.is_dir():
         return local_home
 
     return Path.home() / ".vibap"
