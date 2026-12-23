@@ -89,14 +89,10 @@ def _e2e_showcase_applies(
 ) -> bool:
     normalized = " ".join(condition.split())
     assert normalized == (
-        "(github.event_name != 'workflow_dispatch' && "
-        "github.ref == 'refs/heads/main') || "
-        "(github.event_name == 'workflow_dispatch' && "
-        "inputs.recheck_mode == 'full')"
+        "github.event_name == 'workflow_dispatch' && "
+        "inputs.recheck_mode == 'full'"
     )
-    return (
-        event_name != "workflow_dispatch" and ref == "refs/heads/main"
-    ) or (event_name == "workflow_dispatch" and recheck_mode == "full")
+    return event_name == "workflow_dispatch" and recheck_mode == "full"
 
 
 def test_mirror_sync_workflow_is_bot_only_and_least_privilege() -> None:
@@ -242,6 +238,12 @@ def test_every_dispatched_workflow_is_credential_safe() -> None:
         condition,
         event_name="pull_request",
         ref="refs/pull/406/merge",
+        recheck_mode="",
+    )
+    assert not _e2e_showcase_applies(
+        condition,
+        event_name="push",
+        ref="refs/heads/main",
         recheck_mode="",
     )
     assert _e2e_showcase_applies(

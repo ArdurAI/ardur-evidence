@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "b868afd2a930a5f8f7ac3fb49f6a01d977de29e2c310ba3079dca6fe1eb2a0a7"
+source_sha256: "815285a10ae1dcd9a121bfb1050dcab11b9f0676397e8835043b79f798eecf5f"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,10 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Changed
+- CI: the informational real-model showcase job now runs only on a manual
+  run of the test workflow. It no longer runs on pushes to main.
 
 ## [0.3.0] — 2026-12-23
 

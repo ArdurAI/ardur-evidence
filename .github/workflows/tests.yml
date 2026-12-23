@@ -360,24 +360,24 @@ jobs:
       contents: read
     # Decision (issue #375): this job stays informational and is NOT added to
     # the blocking ``tests`` aggregate below. It requires live cloud
-    # credentials (ARDUR_OLLAMA_API_KEY secret + ARDUR_OLLAMA_CLOUD_MODEL var)
-    # that are not available on every PR, so making it required would gate
-    # unrelated contributions on a credentialled showcase. Instead, the
-    # fail-closed logic below makes the job honest about its own skip state:
-    # when the showcase job DOES have credentials configured, it must either
-    # run the model-gated tests or fail loudly -- it may not silently skip
-    # them and report green. ``continue-on-error`` is retained so an
-    # informational red on a credentialled run does not block the release
-    # train, but the signal is now trustworthy rather than a false green.
+    # credentials (ARDUR_OLLAMA_API_KEY secret + ARDUR_OLLAMA_CLOUD_MODEL var),
+    # so making it required would gate unrelated contributions on a
+    # credentialled showcase. The fail-closed logic below keeps the job honest
+    # about its own skip state: when it runs it must either run the
+    # model-gated tests or fail loudly -- it may not silently skip them and
+    # report green. ``continue-on-error`` is retained so an informational red
+    # on a credentialled run does not block the release train.
     continue-on-error: true
-    # Dependabot mirror repairs dispatch protected checks in ``secretless``
-    # mode. Keep manual dispatches credentialed by default while ensuring bot
-    # branch code cannot receive repository secrets through that recheck path.
+    # Decision (issue #501): the showcase runs by hand only. It no longer runs
+    # on pushes to main, where missing credentials left a red job on every
+    # push. Start it with a manual dispatch of this workflow in ``full`` mode
+    # (the default) once the credentials are configured, for example before a
+    # release. Dependabot mirror repairs dispatch protected checks in
+    # ``secretless`` mode, so bot branch code cannot receive repository
+    # secrets through that recheck path.
     if: >-
-      (github.event_name != 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' &&
-      inputs.recheck_mode == 'full')
+      github.event_name == 'workflow_dispatch' &&
+      inputs.recheck_mode == 'full'
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
 
