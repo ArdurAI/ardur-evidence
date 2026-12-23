@@ -4,6 +4,10 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- CI: the informational real-model showcase job now runs only on a manual
+  run of the test workflow. It no longer runs on pushes to main.
+
 ## [0.3.0] — 2026-12-23
 
 ### Changed

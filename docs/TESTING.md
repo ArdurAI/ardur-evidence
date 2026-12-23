@@ -197,6 +197,14 @@ This workflow exists because a misplaced comma in a JSON schema or a stray inden
   one `DENY`, a signed attestation, session end, and authenticated metrics.
   Failure logs are emitted before containers and volumes are removed. The
   aggregate `tests` check requires this job to succeed.
+- **E2E showcase (manual only)**: the `e2e-showcase` job runs
+  `tests/test_e2e_showcase.py` against a real Ollama cloud model. It runs
+  only when this workflow is started by hand in `full` mode (the default
+  for a manual run); it does not run on pushes or pull requests. It needs
+  the `ARDUR_OLLAMA_API_KEY` secret and the `ARDUR_OLLAMA_CLOUD_MODEL`
+  variable, fails at its preflight step when either is missing, and is
+  informational: it is not part of the required `tests` check. It was not
+  run for the 0.3.0 release.
 
 ### What's Not Enforced By CI Today
 
