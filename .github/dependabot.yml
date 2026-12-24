@@ -38,6 +38,12 @@ updates:
   # Go modules. go.mod is in /go.
   - package-ecosystem: "gomod"
     directory: "/go"
+    # k8s.io 0.38 raises the module's Go version to 1.27, while CI, the images
+    # and the docs are pinned to Go 1.26. Remove this rule with the Go 1.27 move.
+    ignore:
+      - dependency-name: "k8s.io/*"
+        versions:
+          - ">= 0.38.0"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -82,6 +88,13 @@ updates:
     # those pins supports a newer Python line.
     ignore:
       - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      # The example uses the spire-agent binary as a client of the local stack,
+      # whose SPIRE server and agent are pinned in docker-compose.yml. Keep the
+      # client on its current minor line until that stack moves.
+      - dependency-name: "spiffe/spire-agent"
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"

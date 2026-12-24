@@ -1,9 +1,8 @@
 """Ardur live-governance demo — AutoGen v0.4+ flavor.
 
-Shares the scene structure from demo_scenes.py. SVID fetching uses
-the official spire-agent CLI binary (copied from the real
-ghcr.io/spiffe/spire-agent:1.14.2 image at build time) because
-autogen-core pins protobuf ~= 5.29 which collides with the
+Shares the scene structure from demo_scenes.py. The Dockerfile copies
+the CLI from the pinned spire-agent image. We use it to fetch SVIDs
+because autogen-core pins protobuf ~= 5.29, which collides with the
 spiffe-python 0.2.x gencode. The Biscuit, Cedar, native, forbid-rules,
 and receipt/attestation layers are identical to the LangChain and
 LangGraph variants.
