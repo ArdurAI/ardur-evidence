@@ -5,6 +5,8 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Ardur now rejects SPIFFE IDs containing whitespace or control characters
+  on every supported version of the Python `spiffe` library.
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
@@ -13,6 +15,7 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- The allowed Python `spiffe` range now includes 0.4.x (`>=0.2,<0.5`).
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call
