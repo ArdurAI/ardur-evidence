@@ -41,7 +41,16 @@ updates:
     # k8s.io 0.38 raises the module's Go version to 1.27, while CI, the images
     # and the docs are pinned to Go 1.26. Remove this rule with the Go 1.27 move.
     ignore:
-      - dependency-name: "k8s.io/*"
+      - dependency-name: "k8s.io/api"
+        versions:
+          - ">= 0.38.0"
+      - dependency-name: "k8s.io/apimachinery"
+        versions:
+          - ">= 0.38.0"
+      - dependency-name: "k8s.io/client-go"
+        versions:
+          - ">= 0.38.0"
+      - dependency-name: "k8s.io/apiextensions-apiserver"
         versions:
           - ">= 0.38.0"
     schedule:
