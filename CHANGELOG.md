@@ -12,6 +12,10 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- Reduced per-call receipt verification cost in both host adapters. With
+  1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
+  container (five calls per version on identical histories). Each call
+  still verifies the full grant history. Issue #497 remains open.
 - CI: the informational real-model showcase job now runs only on a manual
   run of the test workflow. It no longer runs on pushes to main.
 

@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "0106826c74bc3f845f2cb8c29df5f5ac8efe49bb71309c086833f457194664dd"
+source_sha256: "06bf1e0c5d679181e3c8dd5e2beaa32e4e8814719cb5206a59a47d70aa29fbf6"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -29,6 +29,10 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- Reduced per-call receipt verification cost in both host adapters. With
+  1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
+  container (five calls per version on identical histories). Each call
+  still verifies the full grant history. Issue #497 remains open.
 - CI: the informational real-model showcase job now runs only on a manual
   run of the test workflow. It no longer runs on pushes to main.
 

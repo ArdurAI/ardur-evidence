@@ -54,6 +54,14 @@ updates:
   # Docker base images for example quickstarts.
   - package-ecosystem: "docker"
     directory: "/examples/langchain-quickstart"
+    # python/pyproject.toml and this example's Dockerfile pin biscuit-python 0.4.0,
+    # which does not support Python 3.14. Remove this rule only after every one of
+    # those pins supports a newer Python line.
+    ignore:
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -69,6 +77,14 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/examples/autogen-quickstart"
+    # python/pyproject.toml and this example's Dockerfile pin biscuit-python 0.4.0,
+    # which does not support Python 3.14. Remove this rule only after every one of
+    # those pins supports a newer Python line.
+    ignore:
+      - dependency-name: "python"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     schedule:
       interval: "weekly"
       day: "monday"

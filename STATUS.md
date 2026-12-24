@@ -202,7 +202,7 @@ complete sensor coverage.
 
 ## Not Public Yet
 
-- a tagged, packaged distribution on PyPI / Homebrew / OCI suitable for non-technical users
+- a published Homebrew formula and OCI images
 - full deployment material for cluster, identity, and receipt storage paths
 - the full public docs spine (the current set is the public-safe subset)
 - benchmark corpora and independently reproduced cross-host performance claims beyond the public local harness
@@ -212,7 +212,8 @@ complete sensor coverage.
 
 ## Current Posture
 
-The repo is published progressively: v0.1.0 is tagged with runnable code and
-tests, while packaging (PyPI, Homebrew) and companion fixtures remain in active
-development. Each surface declares its readiness level rather than implying a
-complete production distribution is already present.
+The latest tag is `v0.3.0`. The `ardur` 0.3.0 package has been available on
+PyPI since 2026-12-23. The Homebrew formula and OCI images remain unpublished.
+Companion fixtures remain in active development. Each surface declares its
+readiness level rather than implying a complete production distribution is
+already present.

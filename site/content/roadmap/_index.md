@@ -32,14 +32,14 @@ These are planned or in-progress items, not shipped claims:
 | Filesystem snapshots | Coming soon | Current public capture does not see file changes caused below a shell command or MCP server. |
 | Codex hooks | Coming soon | Not first-class in the current public release candidate. |
 | Claude Desktop MCP packaging | Coming soon | Not first-class in the current public release candidate. |
-| Tagged packaging | Coming soon | PyPI, Homebrew, or OCI distribution suitable for regular users is not public yet. |
+| Homebrew and OCI | Coming soon | `ardur` is available on PyPI. The Homebrew formula and OCI images are not published. |
 | Rerunnable proof media | In progress | Current casts are archival until stable verifier commands and artifact paths land. |
 | Live-provider OpenAI Agents SDK and Google ADK wrappers | In progress | Current directories are runnable no-key fixtures; live provider API enforcement and provider-hidden/server-side behavior remain unclaimed. |
 | Broader deployment material | In progress | Current deployment evidence is useful SPIRE/Helm material, not a production-complete walkthrough. |
 
 ## Not Public Yet
 
-- PyPI, Homebrew, or OCI distribution suitable for non-technical users.
+- The Homebrew formula and OCI images.
 - Production-complete cluster, identity, and receipt-storage walkthroughs.
 - Hardware-rooted TEE production claims.
 - Benchmark-heavy material and internal session artifacts.
