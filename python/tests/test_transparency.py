@@ -24,6 +24,7 @@ from vibap.receipt import assert_receipt_shaped, build_receipt, sign_receipt
 from vibap.transparency import (
     BACKEND_LOCAL_SIGNED,
     BACKEND_REKOR_V1,
+    DEFAULT_ALLOWED_CLOCK_SKEW_S,
     AnchorVerificationError,
     LocalSignedLogBackend,
     RekorV1Backend,
@@ -466,6 +467,73 @@ def test_drain_refuses_only_stale_receipts_and_keeps_them_pending(
 
 
 @pytest.mark.parametrize("allow_stale", [False, True])
+def test_drain_holds_future_receipt_beyond_skew(
+    tmp_path: Path, allow_stale: bool
+) -> None:
+    now = 1_800_000_000
+    ahead = DEFAULT_ALLOWED_CLOCK_SKEW_S + 1
+    token, key = _signed_receipt(now=now + ahead)
+    log = tmp_path / "receipts.jsonl"
+    pending = queue_receipt_anchor(token, log)
+    original = pending.read_bytes()
+    backend = _recording_backend(tmp_path, now)
+
+    (result,) = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        receipt_private_key=key,
+        max_registration_delay_s=60,
+        clock=lambda: now,
+        allow_stale_receipts=allow_stale,
+    )
+
+    backend.submit.assert_not_called()
+    assert result.status == "held"
+    assert result.reason == "receipt_issued_in_future"
+    assert result.receipt_age_s == -ahead
+    assert result.age_source == "signature_verified_receipt"
+    assert not result.submitted_past_limit
+    assert result.path == pending
+    assert pending.read_bytes() == original
+
+
+@pytest.mark.parametrize("ahead", [1, DEFAULT_ALLOWED_CLOCK_SKEW_S])
+def test_drain_submits_future_receipt_within_verifier_skew(
+    tmp_path: Path, ahead: int
+) -> None:
+    now = 1_800_000_000
+    token, key = _signed_receipt(now=now + ahead)
+    log = tmp_path / "receipts.jsonl"
+    pending = queue_receipt_anchor(token, log)
+    log_key = ed25519.Ed25519PrivateKey.generate()
+    backend = LocalSignedLogBackend(
+        tmp_path / "log.jsonl",
+        log_key,
+        origin="operator.example/log",
+        clock=lambda: now,
+    )
+
+    (result,) = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=0,
+        clock=lambda: now,
+    )
+
+    assert result.status == "anchored"
+    assert result.receipt_age_s == -ahead
+    assert not result.submitted_past_limit
+    assert not pending.exists()
+    report = verify_anchor_bundle(
+        load_anchor_bundle(result.path),
+        receipt_public_key=key.public_key(),
+        log_public_key=log_key.public_key(),
+    )
+    assert report["valid"] is True
+    assert report["registration_delay_s"] == -ahead
+
+
+@pytest.mark.parametrize("allow_stale", [False, True])
 @pytest.mark.parametrize("iat", [None, "1700000000", True, -1, 0.5])
 def test_drain_holds_unevaluable_receipts_even_with_override(
     tmp_path: Path, iat: object, allow_stale: bool
@@ -699,18 +767,7 @@ def test_rekor_cli_rejects_loose_existing_private_key_before_transport(
     assert private_path.read_bytes() == private_bytes
 
 
-@pytest.mark.parametrize("json_mode", [False, True])
-def test_cli_refuses_stale_receipts_until_explicit_override(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    json_mode: bool,
-) -> None:
-    now = 1_800_000_000
-    log = tmp_path / "receipts.jsonl"
-    tokens = [_signed_receipt(now=now - age)[0] for age in (0, 86_401, 90_000)]
-    log.write_text("\n".join(tokens) + "\n", encoding="utf-8")
-    paths = [queue_receipt_anchor(token, log) for token in tokens]
+def _local_anchor_args(tmp_path: Path, log: Path, json_mode: bool) -> list[str]:
     log_key = ed25519.Ed25519PrivateKey.generate()
     key_path = tmp_path / "log-private.pem"
     key_path.write_bytes(
@@ -721,7 +778,6 @@ def test_cli_refuses_stale_receipts_until_explicit_override(
         )
     )
     key_path.chmod(0o600)
-    monkeypatch.setattr("vibap.transparency.time.time", lambda: now)
     args = [
         "anchor",
         "--receipt-log",
@@ -737,6 +793,76 @@ def test_cli_refuses_stale_receipts_until_explicit_override(
     ]
     if json_mode:
         args.append("--json")
+    return args
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_cli_holds_future_receipt_then_drains_quietly_when_clock_catches_up(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    json_mode: bool,
+) -> None:
+    now = 1_800_000_000
+    ahead = DEFAULT_ALLOWED_CLOCK_SKEW_S + 1
+    token, _ = _signed_receipt(now=now + ahead)
+    log = tmp_path / "receipts.jsonl"
+    log.write_text(token + "\n", encoding="utf-8")
+    pending = queue_receipt_anchor(token, log)
+    args = _local_anchor_args(tmp_path, log, json_mode)
+    monkeypatch.setattr("vibap.transparency.time.time", lambda: now)
+
+    assert cli_main([*args, "--allow-stale-receipts"]) == 1
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["held"] == report["pending"] == 1
+    assert report["anchored"] == report["refused"] == 0
+    assert report["oldest_age_s"] == -ahead
+    (result,) = report["results"]
+    assert result["reason"] == "receipt_issued_in_future"
+    assert result["receipt_age_s"] == -ahead
+    assert result["age_source"] == "unverified_receipt"
+    assert pending.exists()
+    assert not (tmp_path / "log.jsonl").exists()
+    if json_mode:
+        assert captured.err == ""
+    else:
+        assert "held 1" in captured.err
+        assert "clock skew" in captured.err
+        assert "Age read from an unverified receipt." in captured.err
+        assert "Cannot evaluate receipt age" not in captured.err
+
+    now += ahead
+    assert cli_main(args) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    report = json.loads(captured.out)
+    assert report["processed"] == report["anchored"] == 1
+    assert report["oldest_age_s"] == 0
+    assert not pending.exists()
+
+    assert cli_main(args) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    report = json.loads(captured.out)
+    assert report["processed"] == report["pending"] == 0
+    assert report["oldest_age_s"] is None
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_cli_refuses_stale_receipts_until_explicit_override(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    json_mode: bool,
+) -> None:
+    now = 1_800_000_000
+    log = tmp_path / "receipts.jsonl"
+    tokens = [_signed_receipt(now=now - age)[0] for age in (0, 86_401, 90_000)]
+    log.write_text("\n".join(tokens) + "\n", encoding="utf-8")
+    paths = [queue_receipt_anchor(token, log) for token in tokens]
+    monkeypatch.setattr("vibap.transparency.time.time", lambda: now)
+    args = _local_anchor_args(tmp_path, log, json_mode)
     assert cli_main(args) == 1
     captured = capsys.readouterr()
     report = json.loads(captured.out)

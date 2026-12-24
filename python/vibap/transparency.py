@@ -48,6 +48,7 @@ BACKEND_REKOR_V1 = "rekor-v1"
 # verified anchor must stay in step with this set.
 ANCHORED_BACKEND_KINDS = frozenset({BACKEND_LOCAL_SIGNED, BACKEND_REKOR_V1})
 DEFAULT_MAX_REGISTRATION_DELAY_S = 86_400
+DEFAULT_ALLOWED_CLOCK_SKEW_S = 300
 DEFAULT_NETWORK_TIMEOUT_S = 10.0
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 MAX_LOG_BYTES = 64 * 1024 * 1024
@@ -993,7 +994,7 @@ def verify_anchor_bundle(
     receipt_public_key: ec.EllipticCurvePublicKey,
     log_public_key: Any,
     max_registration_delay_s: int | None = DEFAULT_MAX_REGISTRATION_DELAY_S,
-    allowed_clock_skew_s: int = 300,
+    allowed_clock_skew_s: int = DEFAULT_ALLOWED_CLOCK_SKEW_S,
 ) -> dict[str, Any]:
     """Verify a portable anchor without contacting the transparency service."""
     if max_registration_delay_s is not None and (
@@ -1248,14 +1249,19 @@ def drain_anchor_store(
                     if public_key is not None
                     else "unverified_receipt"
                 )
+                future = age < -DEFAULT_ALLOWED_CLOCK_SKEW_S
                 stale = age > max_registration_delay_s
-                if stale and not allow_stale_receipts:
+                if future or (stale and not allow_stale_receipts):
                     results.append(
                         AnchorDrainResult(
                             anchor_id=pending["anchor_id"],
-                            status="refused",
+                            status="held" if future else "refused",
                             path=pending_path,
-                            reason="registration_delay_exceeded",
+                            reason=(
+                                "receipt_issued_in_future"
+                                if future
+                                else "registration_delay_exceeded"
+                            ),
                             receipt_age_s=age,
                             age_source=source,
                         )

@@ -5,10 +5,11 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
-- `ardur anchor` now leaves receipts older than `--max-registration-delay-s`
-  (default 86,400 seconds) pending and continues with eligible receipts.
-  `--allow-stale-receipts` explicitly overrides the age limit. Receipts whose
-  age cannot be evaluated remain pending even with the override. (#429)
+- `ardur anchor` reports receipts older than `--max-registration-delay-s`
+  (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
+  Receipts with unknown age or issued more than 300 seconds ahead are `held`
+  even with the override. JSON `pending` counts all bundles left in the queue,
+  including both new result statuses. (#429)
 
 ### Changed
 - CI: the informational real-model showcase job now runs only on a manual

@@ -3417,7 +3417,7 @@ def cmd_anchor(args: argparse.Namespace) -> int:
             f"Submitted {len(late)} past the limit. Default verification will reject "
             f"anchors integrated more than {DEFAULT_MAX_REGISTRATION_DELAY_S:,} seconds after receipt issuance."
         )
-    if not args.json:
+    if not args.json and (refused or held or late):
         age_text = f"{oldest}s" if oldest is not None else "unknown"
         print(
             f"Refused {refused}, held {held}. Oldest receipt age: {age_text}. "
@@ -3431,10 +3431,14 @@ def cmd_anchor(args: argparse.Namespace) -> int:
                 "Use --allow-stale-receipts to override the age limit.", file=sys.stderr
             )
         if held:
-            print(
-                "Cannot evaluate receipt age. Held bundles cannot be overridden.",
-                file=sys.stderr,
-            )
+            if any(r.reason == "receipt_age_unavailable" for r in results):
+                print("Cannot evaluate receipt age.", file=sys.stderr)
+            if any(r.reason == "receipt_issued_in_future" for r in results):
+                print(
+                    "Receipt is too far in the future. Check clock skew.",
+                    file=sys.stderr,
+                )
+            print("Held bundles cannot be overridden.", file=sys.stderr)
         if late:
             print(f"Warning: {output['warning']}", file=sys.stderr)
     return _handle_output_and_redact(
@@ -8229,13 +8233,13 @@ def build_parser() -> argparse.ArgumentParser:
     anchor.add_argument(
         "--allow-stale-receipts",
         action="store_true",
-        help="submit receipts past the age limit, keeping unevaluable receipts pending",
+        help="submit receipts past the age limit without overriding holds",
     )
     anchor.add_argument(
         "--json",
         action="store_true",
-        help="suppress the stderr summary for consistency with other JSON commands "
-        "(stdout is always JSON)",
+        help="suppress the stderr summary when bundles are refused, held, or "
+        "submitted past the limit (for consistency, stdout is always JSON)",
     )
     anchor.add_argument(
         "--output",

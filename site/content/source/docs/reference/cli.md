@@ -2,7 +2,7 @@
 title: "ardur` CLI Reference"
 description: "The `ardur` console entry point ships with the Python package. After installing"
 source_path: "docs/reference/cli.md"
-source_sha256: "7b5ddf6fdb57ca66654ea3b6479512b9101b75b8e5f13a1aa389316a854c3d12"
+source_sha256: "f832f06f6e396159593c106128a31e79209acbd7418974ee8efdf7421a5c9b52"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -709,6 +709,10 @@ this check does not guarantee verification.
 
 - An older receipt stays pending with status `refused` and reason
   `registration_delay_exceeded`. Other eligible receipts still proceed.
+- If `iat` is more than 300 seconds ahead of the local clock, the bundle stays
+  pending with status `held` and reason `receipt_issued_in_future`, even with
+  `--allow-stale-receipts`. Exactly 300 seconds ahead is within the verifier's
+  default clock skew. Check the clocks before retrying.
 - If the age cannot be evaluated, including a missing or invalid `iat`, the
   bundle stays pending with status `held` and reason `receipt_age_unavailable`.
   Even `--allow-stale-receipts` cannot submit it.
@@ -720,10 +724,13 @@ this check does not guarantee verification.
 The command exits non-zero if any bundle remains pending. JSON reports
 `refused` and `held` as subsets of `pending`, the oldest evaluable age
 (`oldest_age_s`, or `null`), `max_registration_delay_s` and `override_flag`.
+If all evaluable receipts are future-dated, `oldest_age_s` is negative.
 Each evaluated age has an `age_source`. Local anchoring without `--keys-dir`
 checks receipt structure only and reports `unverified_receipt`. With the
 receipt key, a successful signature check yields `signature_verified_receipt`.
-Standard output remains JSON. Use `--json` to suppress the summary on stderr.
+Standard output remains JSON. A summary appears on stderr only if at least
+one bundle is refused, held, or submitted past the limit. Use `--json` to
+suppress the summary and its warnings.
 
 If `--receipt-log` points to a directory, a dangling symlink, or a nonexistent
 path, the command returns `ok: false` with stable

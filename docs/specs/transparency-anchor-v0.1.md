@@ -134,10 +134,14 @@ if `now - receipt.iat > max_registration_delay_s`. Equality is allowed.
 The queue timestamp plays no part in this check. Without a receipt public
 key the age comes from a structurally checked, unverified receipt.
 
-Refused bundles remain pending while the drain continues. The explicit
+If `receipt.iat > now + 300` (the verifier's default clock skew in seconds),
+the command holds the bundle with reason `receipt_issued_in_future` and
+reports its negative age and source. Equality is allowed.
+
+Refused and held bundles remain pending while the drain continues. The explicit
 `--allow-stale-receipts` override permits a known excess and marks the
-submission in the report. A missing, non-integer or otherwise unevaluable
-`iat` always leaves the bundle on hold, even with the override. Neither
+submission in the report. It cannot override a hold for future issuance
+or a missing, non-integer or otherwise unevaluable `iat`. Neither
 the pre-submission check nor the override changes verification, which uses
 the actual integration time.
 
