@@ -35,8 +35,8 @@ the tool runs.
 - {{< repo-link "docs/reference/cli.md" "CLI reference" >}}
 - {{< repo-link "docs/reference/ardur-md-profile.md" "ARDUR.md profile reference" >}}
 
-**Coming soon:** packaged installation so this path does not require a source
-checkout.
+**Install:** `pip install ardur` installs the released package, so this path
+does not require a source checkout.
 
 ## Deny Dangerous Local Tool Calls
 
