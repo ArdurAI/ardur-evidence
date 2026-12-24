@@ -290,6 +290,9 @@ jobs:
       - name: Verify health, PERMIT, DENY, and signed attestation
         run: ./scripts/verify-mvp.sh
 
+      - name: Verify proxy JWT-SVID and reject a wrong audience
+        run: docker compose exec -T proxy python3 - < scripts/smoke_jwt_svid.py
+
       - name: Show demo status and logs on failure
         if: failure()
         run: |
