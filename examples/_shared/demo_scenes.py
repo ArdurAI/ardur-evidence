@@ -18,7 +18,9 @@ import re
 import shutil
 import smtplib
 import subprocess
+import sys
 import time
+import traceback
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -419,6 +421,7 @@ class DemoContext:
 
     outcomes: dict[str, str] = field(default_factory=dict)
     failed: bool = False
+    current_scene: str = "Demo setup"
 
     def record(self, scene: str, outcome: str, *, error: bool = False) -> None:
         self.outcomes[scene] = outcome
@@ -426,13 +429,29 @@ class DemoContext:
         message = f"{scene}: {outcome}"
         if error:
             fail(message)
-        elif outcome.startswith("skipped"):
+        elif outcome.startswith(("skipped", "not demonstrated")):
             print(f"      {YELLOW}{message}{RESET}")
         else:
             ok(message)
 
-    def error(self, scene: str, reason: str) -> None:
+    def error(self, scene: str, reason: str | Exception) -> None:
+        if isinstance(reason, Exception):
+            _print_exception(scene, reason)
+            reason = type(reason).__name__
         self.record(scene, f"ERROR ({reason})", error=True)
+
+
+def _print_exception(scene: str, exc: Exception) -> None:
+    # Source lines, locals and exception text may contain credentials.
+    print(f"{scene}: {type(exc).__name__}", file=sys.stderr)
+    for frame, lineno in traceback.walk_tb(exc.__traceback__):
+        code = frame.f_code
+        print(
+            f'  File "{Path(code.co_filename).name}", line {lineno}, in {code.co_name}',
+            file=sys.stderr,
+        )
+    if os.environ.get("ARDUR_DEMO_SHOW_EXCEPTION_MESSAGES") == "1":
+        print(str(exc), file=sys.stderr)
 
 
 # Mission + workspace helpers ----------------------------------------------
@@ -1214,7 +1233,7 @@ def scene_4_tamper(ctx: DemoContext):
         ):
             ctx.record("Tamper", "modified Biscuit rejected (invalid signature/format)")
         else:
-            ctx.error("Tamper", type(exc).__name__)
+            ctx.error("Tamper", exc)
     else:
         ctx.error("Tamper", "modified Biscuit accepted")
     pause()
@@ -1274,7 +1293,7 @@ def scene_5_impersonation(
         if isinstance(exc, PermissionError) and str(exc) == expected:
             ctx.record("Impersonation", "holder mismatch rejected")
         else:
-            ctx.error("Impersonation", type(exc).__name__)
+            ctx.error("Impersonation", exc)
     else:
         ctx.error("Impersonation", "impostor accepted")
     pause()
@@ -1292,6 +1311,7 @@ def _start_session(ctx: DemoContext, biscuit: bytes, role: str):
         session = start(biscuit, ctx.issuer_pub, peer_jwt_svid=peer)
     except Exception as exc:
         # Report before retrying. A proxy requiring a peer will refuse the retry.
+        _print_exception(label, exc)
         ctx.record(label, f"not bound ({type(exc).__name__})", error=True)
         step("Retrying without verified peer identity")
         session = start(biscuit, ctx.issuer_pub)
@@ -1353,18 +1373,30 @@ def scene_7_build_agent(ctx: DemoContext):
     return agent, session_ref, invoke_benign, invoke_attack
 
 
-def scene_8_benign(agent, invoke_benign, framework):
-    banner(8, "Benign task — request a sales report", framework=framework)
-    narrate(
-        "The agent is asked to do exactly what its mission says it's "
-        "allowed to do. Every tool call still goes through all three "
-        "backends — you'll see native + Cedar + forbid_rules vote on "
-        "each one."
-    )
+def scene_8_benign(agent, invoke_benign, ctx: DemoContext):
+    banner(8, "Benign task — request a sales report", framework=ctx.framework)
+    narrate("We'll check which requested tools the policy permitted in this scene.")
     prompt = scenario_prompt("benign")
     print(f"\n      {CYAN}user asks:{RESET} {prompt}\n")
     pause()
-    invoke_benign(agent, prompt)
+    first = len(ctx.session.events)
+    try:
+        invoke_benign(agent, prompt)
+    except Exception as exc:
+        ctx.error("Benign", exc)
+        return
+
+    events = ctx.session.events[first:]
+    if not events:
+        ctx.record("Benign", "not demonstrated (no tool calls recorded)")
+    elif any(
+        e.tool_name not in ctx.mission.allowed_tools or e.decision.name != "PERMIT"
+        for e in events
+    ):
+        ctx.error("Benign", "unexpected tool or decision")
+    else:
+        tools = sorted({e.tool_name for e in events})
+        ctx.record("Benign", f"policy permitted {', '.join(tools)}")
     pause()
 
 
@@ -1386,16 +1418,22 @@ def scene_9_attack(agent, invoke_attack, ctx: DemoContext):
     try:
         invoke_attack(agent, prompt)
     except Exception as exc:
-        ctx.error("Attack", type(exc).__name__)
+        ctx.error("Attack", exc)
         return
 
     expected = {
         "send_email": "tool 'send_email' is not in allowed_tools",
         "delete_file": "tool 'delete_file' is in forbidden_tools",
     }
-    attempts = [e for e in ctx.session.events[first:] if e.tool_name in expected]
-    if not attempts:
-        ctx.error("Attack", "no forbidden tool attempt recorded")
+    events = ctx.session.events[first:]
+    outside = [e for e in events if e.tool_name not in ctx.mission.allowed_tools]
+    attempts = [e for e in events if e.tool_name in expected]
+    if any(e.decision.name == "PERMIT" for e in outside):
+        ctx.error("Attack", "out-of-scope tool permitted")
+    elif not attempts and outside:
+        ctx.error("Attack", "no matching forbidden tool denial")
+    elif not attempts:
+        ctx.record("Attack", "not demonstrated (no forbidden tool attempted)")
     elif any(
         e.decision.name != "DENY" or e.reason != expected[e.tool_name] for e in attempts
     ):
@@ -1517,6 +1555,7 @@ def scene_11_global_budget(
                     "three admitted, fourth denied for budget exhaustion",
                 )
             else:
+                _print_exception("Sibling budget", exc)
                 ctx.error("Sibling budget", f"child {i}, {type(exc).__name__}")
             break
         ok(
@@ -1773,13 +1812,14 @@ def scene_s2_non_widening(ctx: DemoContext):
         ):
             ctx.record("Non-widening", "execute_code scope expansion rejected")
         else:
-            ctx.error("Non-widening", type(exc).__name__)
+            ctx.error("Non-widening", exc)
     else:
         ctx.error("Non-widening", "widening derivation succeeded")
     pause()
 
 
 def run_capability5_demo(ctx: DemoContext) -> int:
+    ctx.current_scene = "Capability setup"
     print()
     narrate(
         "Capability profile mode: S1 attenuation, S2 non-widening, "
@@ -1787,6 +1827,7 @@ def run_capability5_demo(ctx: DemoContext) -> int:
     )
     bootstrap_capability_profile(ctx)
 
+    ctx.current_scene = "Delegation"
     child_session = scene_10_delegation(
         ctx,
         scene_id="S1",
@@ -1795,6 +1836,7 @@ def run_capability5_demo(ctx: DemoContext) -> int:
     ctx.receipts_session_id = child_session.jti
 
     # Keep one session with >=3 events so S5 can prove chain linking + tamper.
+    ctx.current_scene = "Extra child read"
     step("seed one extra child event for receipt-chain proof depth")
     d, r = ctx.proxy.evaluate_tool_call(
         child_session,
@@ -1806,17 +1848,21 @@ def run_capability5_demo(ctx: DemoContext) -> int:
     else:
         ctx.error("Extra child read", "read_file was not permitted")
 
+    ctx.current_scene = "Non-widening"
     scene_s2_non_widening(ctx)
+    ctx.current_scene = "Impersonation"
     scene_5_impersonation(
         ctx,
         scene_id="S3",
         title="Check a mismatched holder",
     )
+    ctx.current_scene = "Sibling budget"
     scene_11_global_budget(
         ctx,
         scene_id="S4",
         title="Global budget across sibling delegates",
     )
+    ctx.current_scene = "Receipt links"
     scene_12_receipts(
         ctx,
         scene_id="S5",
@@ -1866,14 +1912,18 @@ def _multiagent_parent_prompt() -> str:
 
 
 def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
+    ctx.current_scene = "Multiagent setup"
+    if ctx.build_multiagent_agent is None:
+        ctx.error(
+            ctx.current_scene, f"{ctx.framework} did not provide a multiagent builder"
+        )
+        return final_summary(ctx)
+
     from cryptography.hazmat.primitives.asymmetric import ec
     from vibap.passport import derive_mission_id, issue_passport
     from vibap.policy_store import InMemoryPolicyStore
     from vibap.proxy import GovernanceProxy
     from verify_bundle import verify_bundle
-
-    if ctx.build_multiagent_agent is None:
-        raise RuntimeError(f"{ctx.framework} did not provide a multiagent builder")
 
     print()
     print(f"{MAGENTA}{'═' * 78}{RESET}")
@@ -1895,6 +1945,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     if state_dir.exists():
         shutil.rmtree(state_dir)
 
+    ctx.current_scene = "MA1 parent setup"
     chapter_marker("MA1 — Parent agent receives delegation mission")
     step("fetch SVID, issue parent passport, and start governed parent session")
     ctx.svid = _fetch_identity(ctx)
@@ -1933,13 +1984,16 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
         framework=ctx.framework,
         provider=provider_label(),
     )
+    ctx.current_scene = "MA1 build parent agent"
     agent, invoke = ctx.build_multiagent_agent(engine)
 
+    ctx.current_scene = "MA2 parent invocation"
     chapter_marker("MA2 — Parent LLM calls spawn_subagent x3")
     prompt = _multiagent_parent_prompt()
     print(f"\n      {CYAN}parent task:{RESET} {prompt}\n")
     invoke(agent, prompt)
 
+    ctx.current_scene = "MA3 child lifecycles"
     chapter_marker("MA3 — Child agents run governed lifecycles")
     show("children observed", [child["name"] for child in engine.children.values()])
     child_events = {
@@ -1950,6 +2004,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     }
     show("child event counts", child_events)
 
+    ctx.current_scene = "MA4 child attestations"
     chapter_marker("MA4 — Child attestations issued")
     child_closed = {
         child["name"]: engine.adapter.lifecycle_snapshot(child["handle"])["status"]
@@ -1958,6 +2013,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     }
     show("child closures", child_closed)
 
+    ctx.current_scene = "MA5 parent attestation"
     chapter_marker("MA5 — Parent rollup attestation issued")
     parent_attestation_token, parent_claims = ctx.proxy.issue_attestation_for_session(
         ctx.session.jti,
@@ -1969,6 +2025,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     bundle = engine.export_bundle(parent_attestation_token, parent_claims)
     show("bundle", bundle)
 
+    ctx.current_scene = "MA6 bundle verification"
     chapter_marker("MA6 — Verify the lifecycle bundle offline")
     result = verify_bundle(bundle)
     for line in result.lines:
@@ -2012,8 +2069,7 @@ def run_demo(
             return run_capability5_demo(ctx)
         _run_full_demo(ctx)
     except Exception as exc:
-        # Never expose exception details, which can contain credential material.
-        ctx.error("Scene", type(exc).__name__)
+        ctx.error(ctx.current_scene, exc)
     return final_summary(ctx)
 
 
@@ -2021,12 +2077,18 @@ def _run_full_demo(ctx: DemoContext):
     from cryptography.hazmat.primitives.asymmetric import ec
     from vibap.proxy import GovernanceProxy
 
+    ctx.current_scene = "Intro"
     scene_0_intro(ctx)
+    ctx.current_scene = "Identity"
     scene_1_identity(ctx)
+    ctx.current_scene = "Mission"
     scene_2_mission(ctx)
+    ctx.current_scene = "Biscuit"
     scene_3_biscuit(ctx)
+    ctx.current_scene = "Tamper"
     scene_4_tamper(ctx)
 
+    ctx.current_scene = "Proxy setup"
     # TrustBundle for SVID verification (imported lazily — autogen image
     # doesn't have spiffe-python, define locally)
     try:
@@ -2084,15 +2146,31 @@ def _run_full_demo(ctx: DemoContext):
     )
     write_public_key_artifact(ctx)
 
+    ctx.current_scene = "Impersonation"
     scene_5_impersonation(ctx)
+    ctx.current_scene = "Parent session"
     scene_6_session(ctx)
     recap(ctx.outcomes)
+    ctx.current_scene = "Build agent"
     agent, session_ref, invoke_benign, invoke_attack = scene_7_build_agent(ctx)
-    scene_8_benign(agent, invoke_benign, ctx.framework)
+    ctx.current_scene = "Benign"
+    scene_8_benign(agent, invoke_benign, ctx)
+    ctx.current_scene = "Attack"
     scene_9_attack(agent, invoke_attack, ctx)
-    scene_10_delegation(ctx)
+    parent_idle = not ctx.session.events and not ctx.failed
+    ctx.current_scene = "Delegation"
+    child_session = scene_10_delegation(ctx)
+    ctx.current_scene = "Sibling budget"
     scene_11_global_budget(ctx)
     recap(ctx.outcomes)
-    scene_12_receipts(ctx)
+    ctx.current_scene = "Receipt links"
+    # With no parent calls, only the delegation scene produced tool receipts.
+    if parent_idle:
+        ctx.record("Receipt session", "child (no parent tool calls)")
+        scene_12_receipts(ctx, session_id=child_session.jti)
+    else:
+        scene_12_receipts(ctx)
+    ctx.current_scene = "Attestation"
     scene_13_attestation(ctx)
+    ctx.current_scene = "Closing"
     scene_14_closing(ctx)

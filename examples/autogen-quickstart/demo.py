@@ -143,6 +143,23 @@ def _make_autogen_multiagent_tools(engine):
     ]
 
 
+def _make_invoke():
+    # Reuse one loop across scenarios to avoid crossing asyncio.run boundaries.
+    loop = asyncio.new_event_loop()
+
+    def invoke(agent, prompt):
+        try:
+            loop.run_until_complete(Console(agent.run_stream(task=prompt)))
+        except RuntimeError as exc:
+            # Known AutoGen-ext + httpx cleanup interaction on some
+            # Python 3.13 builds; the tool calls and governance have
+            # already happened by the time this lands.
+            if type(exc) is not RuntimeError or exc.args != ("Event loop is closed",):
+                raise
+
+    return invoke
+
+
 def build_agent(proxy, session, workspace):
     session_ref = [session]
     tools = _make_autogen_governed_tools(proxy, session_ref, workspace)
@@ -170,14 +187,7 @@ def build_agent(proxy, session, workspace):
         reflect_on_tool_use=False,
     )
 
-    # Create a single event loop and reuse it for both scenarios so
-    # AutoGen's httpx/anyio cleanup doesn't trip across asyncio.run
-    # boundaries ("Event loop is closed" on the second call).
-    loop = asyncio.new_event_loop()
-
-    def invoke(agent, prompt):
-        loop.run_until_complete(Console(agent.run_stream(task=prompt)))
-
+    invoke = _make_invoke()
     return agent, session_ref, invoke, invoke
 
 
@@ -203,12 +213,7 @@ def build_multiagent_agent(engine):
         ),
         reflect_on_tool_use=False,
     )
-    loop = asyncio.new_event_loop()
-
-    def invoke(agent, prompt):
-        loop.run_until_complete(Console(agent.run_stream(task=prompt)))
-
-    return agent, invoke
+    return agent, _make_invoke()
 
 
 def main():

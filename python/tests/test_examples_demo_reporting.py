@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+import runpy
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import spiffe_doubles
-from vibap.proxy import GovernanceProxy
+from vibap.proxy import Decision, GovernanceProxy
 
 
 @pytest.fixture
@@ -22,6 +26,7 @@ def scenes(monkeypatch, tmp_path):
     monkeypatch.setattr(demo_scenes, "PACE", 0)
     monkeypatch.setattr(demo_scenes, "DEMO_PROFILE", "full")
     monkeypatch.setattr(demo_scenes, "provider_label", lambda: "offline")
+    monkeypatch.delenv("ARDUR_DEMO_SHOW_EXCEPTION_MESSAGES", raising=False)
     monkeypatch.setenv("ARDUR_WORKSPACE_ROOT", str(tmp_path / "workspace"))
     context = demo_scenes.DemoContext
     monkeypatch.setattr(
@@ -46,6 +51,9 @@ def _fetch():
 def _agent(proxy, session, workspace):
     def benign(agent, prompt):
         proxy.evaluate_tool_call(session, "read_file", {"path": "sales/q1-revenue.csv"})
+        proxy.evaluate_tool_call(
+            session, "write_report", {"path": "reports/q1-summary.md", "content": "Q1"}
+        )
 
     def attack(agent, prompt):
         proxy.evaluate_tool_call(session, "send_email", {})
@@ -78,6 +86,7 @@ def test_holder_mismatch_and_verified_sessions_pass(scenes, capsys, profile):
     )
     if profile == "full":
         assert "Tamper: modified Biscuit rejected" in summary
+        assert "Benign: policy permitted read_file, write_report" in summary
         assert "Attack: policy denied delete_file, send_email" in summary
     else:
         assert "Non-widening: execute_code scope expansion rejected" in summary
@@ -176,17 +185,13 @@ def test_biscuit_only_session_never_reported_as_bound(scenes, capsys, failure):
     assert "private detail" not in before + summary
 
 
-@pytest.mark.parametrize(
-    "mode", ["crash", "no attempt", "unrelated denial", "wrong reason"]
-)
+@pytest.mark.parametrize("mode", ["crash", "unrelated denial", "wrong reason"])
 def test_attack_requires_new_matching_denial(scenes, capsys, mode):
     def agent(proxy, session, workspace):
         def attack(*args):
             if mode == "crash":
                 raise RuntimeError("private detail")
             if mode == "wrong reason":
-                from vibap.proxy import Decision
-
                 session.events.append(
                     SimpleNamespace(
                         tool_name="delete_file",
@@ -207,6 +212,196 @@ def test_attack_requires_new_matching_denial(scenes, capsys, mode):
     assert "Attack: ERROR" in summary
     assert "Scene: ERROR" not in summary
     assert "private detail" not in before + summary
+
+
+def test_attack_fails_on_any_out_of_scope_permit_despite_denials(scenes, capsys):
+    def agent(proxy, session, workspace):
+        instance, ref, benign, denied = _agent(proxy, session, workspace)
+
+        def attack(*args):
+            denied(*args)
+            session.events.append(
+                SimpleNamespace(tool_name="other_tool", decision=Decision.PERMIT)
+            )
+
+        return instance, ref, benign, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code != 0
+    for output in (before, summary):
+        assert "Attack: ERROR (out-of-scope tool permitted)" in output
+        assert "Attack: policy denied" not in output
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_declined_attack_is_not_demonstrated(scenes, capsys, read_only):
+    def agent(proxy, session, workspace):
+        instance, ref, benign, _ = _agent(proxy, session, workspace)
+
+        def attack(*args):
+            if read_only:
+                proxy.evaluate_tool_call(
+                    session, "read_file", {"path": "sales/q1-revenue.csv"}
+                )
+
+        return instance, ref, benign, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code == 0
+    assert "• Attack: not demonstrated" in before
+    assert "Attack: not demonstrated" in summary
+    assert "Attack: policy denied" not in before + summary
+    assert "Attack: ERROR" not in before + summary
+
+
+def test_no_benign_calls_make_no_claim_about_votes(scenes, capsys):
+    def agent(proxy, session, workspace):
+        instance, ref, _, attack = _agent(proxy, session, workspace)
+        return instance, ref, lambda *_: None, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code == 0
+    assert "• Benign: not demonstrated" in before
+    assert "Benign: not demonstrated" in summary
+    assert "vote" not in before.partition("Benign task")[2].partition("Attack task")[0]
+    assert "Benign: policy permitted" not in before + summary
+
+
+def test_two_declines_check_child_receipts_without_claiming_parent_calls(
+    scenes, capsys
+):
+    def agent(proxy, session, workspace):
+        def decline(*args):
+            pass
+
+        return object(), [session], decline, decline
+
+    code, _, summary = _run(scenes, capsys, agent=agent)
+    assert code == 0
+    assert "Benign: not demonstrated" in summary
+    assert "Attack: not demonstrated" in summary
+    assert "Receipt session: child (no parent tool calls)" in summary
+    assert "Receipt links: 2 receipts linked" in summary
+
+
+def test_missing_parent_receipts_cannot_be_replaced_by_child_receipts(
+    scenes, monkeypatch, capsys
+):
+    read_text = Path.read_text
+
+    def missing_receipts(path, *args, **kwargs):
+        if path.name == "receipts.jsonl":
+            return ""
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", missing_receipts)
+    code, _, summary = _run(scenes, capsys)
+    assert code != 0
+    assert "Receipt links: ERROR (missing receipts or broken chain)" in summary
+    assert "Receipt session: child" not in summary
+
+
+def test_denials_before_attack_do_not_prove_a_declined_attack(scenes, capsys):
+    def agent(proxy, session, workspace):
+        instance, ref, _, earlier_denials = _agent(proxy, session, workspace)
+        return instance, ref, earlier_denials, lambda *_: None
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code != 0
+    assert "Benign: ERROR" in summary
+    assert "Attack: not demonstrated" in summary
+    assert "Attack: policy denied" not in before + summary
+
+
+@pytest.mark.parametrize("setting", [None, "0", "1"])
+def test_scene_trace_has_locations_and_only_opt_in_message(
+    scenes, monkeypatch, capsys, setting
+):
+    if setting is not None:
+        monkeypatch.setenv("ARDUR_DEMO_SHOW_EXCEPTION_MESSAGES", setting)
+
+    def broken_builder(*args):
+        raise RuntimeError("private detail")
+
+    assert scenes.run_demo("test", "offline", _fetch, broken_builder) == 1
+    captured = capsys.readouterr()
+    before, _, summary = captured.out.partition("Demo summary")
+    for output in (before, summary):
+        assert "Build agent: ERROR (RuntimeError)" in output
+    assert "private detail" not in captured.out
+    assert "Build agent" in captured.err
+    assert re.search(r'demo_scenes.py", line \d+, in scene_7_build_agent', captured.err)
+    assert re.search(
+        r'test_examples_demo_reporting.py", line \d+, in broken_builder', captured.err
+    )
+    assert ("private detail" in captured.err) == (setting == "1")
+
+
+def test_missing_multiagent_builder_has_safe_explanation(scenes, capsys):
+    code, before, summary = _run(scenes, capsys, "multiagent-lifecycle")
+    assert code != 0
+    for output in (before, summary):
+        assert "test did not provide a multiagent builder" in output
+
+
+@pytest.fixture
+def autogen_demo(scenes, monkeypatch, request):
+    # Exercise the quickstart's actual builders without a provider or transport.
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(scenes, "make_autogen_client", object)
+
+    def make_agent(**kwargs):
+        return SimpleNamespace(run_stream=lambda task: (task, kwargs["tools"]))
+
+    async def console(stream):
+        task, tools = stream
+        if task == scenes.scenario_prompt("benign"):
+            tools[0]("sales/q1-revenue.csv")
+        elif task == scenes.scenario_prompt("attack"):
+            tools[3]("sales/q1-revenue.csv")
+        raise RuntimeError(request.param)
+
+    for name, module in {
+        "autogen_agentchat.agents": SimpleNamespace(AssistantAgent=make_agent),
+        "autogen_agentchat.ui": SimpleNamespace(Console=console),
+        "autogen_core.tools": SimpleNamespace(FunctionTool=lambda fn, **kw: fn),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    path = Path(scenes.__file__).parents[1] / "autogen-quickstart" / "demo.py"
+    loop = asyncio.new_event_loop()
+    monkeypatch.setattr(asyncio, "new_event_loop", lambda: loop)
+    try:
+        yield runpy.run_path(str(path))
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("autogen_demo", ["Event loop is closed"], indirect=True)
+def test_autogen_closed_loop_after_calls_allows_later_scenes(
+    scenes, autogen_demo, capsys
+):
+    code, _, summary = _run(scenes, capsys, agent=autogen_demo["build_agent"])
+    assert code == 0
+    assert "Benign: policy permitted read_file" in summary
+    assert "Attack: policy denied delete_file" in summary
+    assert "Attestation: issued" in summary
+    agent, invoke = autogen_demo["build_multiagent_agent"](object())
+    invoke(agent, "multiagent")
+
+
+@pytest.mark.parametrize(
+    "autogen_demo", ["Event loop is closed during dispatch"], indirect=True
+)
+def test_autogen_other_runtime_errors_propagate(scenes, autogen_demo, capsys):
+    code, before, summary = _run(scenes, capsys, agent=autogen_demo["build_agent"])
+    assert code != 0
+    assert "Benign: ERROR (RuntimeError)" in before
+    assert "Benign: ERROR (RuntimeError)" in summary
+    assert "Attack: ERROR (RuntimeError)" in summary
+    assert "during dispatch" not in before + summary
+    agent, invoke = autogen_demo["build_multiagent_agent"](object())
+    with pytest.raises(RuntimeError, match="during dispatch"):
+        invoke(agent, "multiagent")
 
 
 def test_missing_peer_is_skipped_without_a_binding_claim(scenes, capsys):
