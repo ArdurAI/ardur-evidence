@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import stat
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import jwt
 import pytest
 
+from vibap import claude_code_children
 from vibap.claude_code_hook import (
     handle_post_tool_use,
     handle_post_tool_use_failure,
@@ -722,15 +723,29 @@ def test_stop_before_start_and_duplicate_stop_are_monotonic(tmp_path, monkeypatc
     assert "closed" in _deny_reason(denied).lower()
 
 
+def _pending_expiry(tmp_path: Path) -> float:
+    (binding_file,) = (tmp_path / "home" / "chains").rglob("child-bindings.json")
+    state = json.loads(binding_file.read_text(encoding="utf-8"))
+    (reservation,) = state["reservations"].values()
+    assert reservation["status"] == "pending"
+    return reservation["expires_at"]
+
+
+def _set_binding_time(monkeypatch, now: float) -> None:
+    # Keep passports, receipts and adapter leases on the real clock.
+    monkeypatch.setattr(claude_code_children, "time", SimpleNamespace(time=lambda: now))
+
+
 def test_expired_pending_reservation_does_not_bind_after_restart(tmp_path, monkeypatch):
-    keys, workspace = _configure_runtime(tmp_path, monkeypatch, child_ttl_s=1)
+    keys, workspace = _configure_runtime(tmp_path, monkeypatch)
     assert (
         handle_pre_tool_use(_agent_pre(tool_use_id="agent-expiring"), keys_dir=keys)[
             "continue"
         ]
         is True
     )
-    time.sleep(1.1)
+    expires_at = _pending_expiry(tmp_path)
+    _set_binding_time(monkeypatch, expires_at + 1)
 
     start_output = handle_subagent_start(
         _start(agent_id="expired-child"), keys_dir=keys
@@ -751,15 +766,21 @@ def test_expired_pending_reservation_does_not_bind_after_restart(tmp_path, monke
 def test_bound_child_without_stop_expires_fail_closed_after_restart(
     tmp_path, monkeypatch
 ):
-    keys, workspace = _configure_runtime(tmp_path, monkeypatch, child_ttl_s=1)
+    keys, workspace = _configure_runtime(tmp_path, monkeypatch)
     assert (
         handle_pre_tool_use(
             _agent_pre(tool_use_id="agent-bound-timeout"), keys_dir=keys
         )["continue"]
         is True
     )
-    handle_subagent_start(_start(agent_id="bound-timeout-child"), keys_dir=keys)
-    time.sleep(1.1)
+    expires_at = _pending_expiry(tmp_path)
+    _set_binding_time(monkeypatch, expires_at - 1)
+    start_output = handle_subagent_start(
+        _start(agent_id="bound-timeout-child"), keys_dir=keys
+    )
+    context = start_output["hookSpecificOutput"]["additionalContext"]
+    assert context.startswith("Ardur child authority bound: ")
+    _set_binding_time(monkeypatch, expires_at + 1)
 
     denied = handle_pre_tool_use(
         _child_pre(
