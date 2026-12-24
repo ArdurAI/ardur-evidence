@@ -43,8 +43,9 @@ evidence path is the no-key JSON bundle, not these archival casts.
 {{< /proof-status >}}
 
 {{< proof-status state="hold" label="Not a packaged production release" source="STATUS.md" >}}
-PyPI/Homebrew/OCI distribution, broader cluster deployment material, and
-rerunnable public proof media are still being hardened.
+The Python package is available on PyPI. Homebrew and OCI packaging,
+broader cluster deployment material, and rerunnable public proof media
+are still being hardened.
 {{< /proof-status >}}
 
 {{< proof-status state="hold" label="Linux enforcement is a gated development surface" source="docs/coverage-map.md" >}}

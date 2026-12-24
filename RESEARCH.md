@@ -63,7 +63,7 @@ The repo includes:
 - the Hugo public evidence-site source
 - selected archival recordings
 
-The remaining work is a tagged packaged distribution, end-to-end proof paths
+The remaining work includes Homebrew and OCI packaging, end-to-end proof paths
 that retire the archival-only media caveat, live-provider OpenAI Agents SDK and
 Google ADK wrapper evidence beyond the current no-key fixtures, and broader
 deployment validation.
