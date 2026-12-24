@@ -894,6 +894,7 @@ def test_cli_refuses_stale_receipts_until_explicit_override(
     report = json.loads(captured.out)
     assert report["anchored"] == 2
     assert report["refused"] == report["pending"] == 0
+    assert len(report["results"]) == report["anchored"]
     assert all(r["submitted_past_limit"] for r in report["results"])
     assert "Default verification will reject" in report["warning"]
     if json_mode:

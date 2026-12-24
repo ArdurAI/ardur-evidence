@@ -62,11 +62,13 @@ class _FakePsutilProcess:
         class _CT:
             user = self._cpu[0]
             system = self._cpu[1]
+
         return _CT()
 
     def memory_info(self):
         class _MI:
             rss = self._rss
+
         return _MI()
 
 
@@ -148,16 +150,18 @@ class TestChildResourceAttribution:
                 launch_wall_clock=time.time(),
                 exit_code=0,
             )
-            children = result.get("children", [])
-            if children:
-                for entry in children:
-                    if "sleep" in " ".join(entry.get("command", [])):
-                        # The sleep child should have resource fields
-                        assert "cpu_user_s" in entry, (
-                            f"Missing cpu_user_s in child entry: {sorted(entry)}"
-                        )
-                        assert "cpu_system_s" in entry
-                        assert "rss_bytes" in entry
+            sleepers = [
+                entry
+                for entry in result.get("children", [])
+                if "sleep" in " ".join(entry.get("command", []))
+            ]
+            assert any(entry["pid"] == child.pid for entry in sleepers)
+            for entry in sleepers:
+                assert "cpu_user_s" in entry, (
+                    f"Missing cpu_user_s in child entry: {sorted(entry)}"
+                )
+                assert "cpu_system_s" in entry
+                assert "rss_bytes" in entry
         finally:
             child.wait()
 
@@ -176,13 +180,15 @@ class TestChildResourceAttribution:
                 launch_wall_clock=time.time(),
                 exit_code=0,
             )
-            children = result.get("children", [])
-            if children:
-                for entry in children:
-                    if "sleep" in " ".join(entry.get("command", [])):
-                        # Resource fields should survive redaction
-                        assert "cpu_user_s" in entry
-                        assert "rss_bytes" in entry
-                        assert isinstance(entry["rss_bytes"], int)
+            sleepers = [
+                entry
+                for entry in result.get("children", [])
+                if "sleep" in " ".join(entry.get("command", []))
+            ]
+            assert any(entry["pid"] == child.pid for entry in sleepers)
+            for entry in sleepers:
+                assert "cpu_user_s" in entry
+                assert "rss_bytes" in entry
+                assert isinstance(entry["rss_bytes"], int)
         finally:
             child.wait()

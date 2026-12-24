@@ -65,7 +65,9 @@ class TestRedactPathsDeepForSetupUninstall:
         }
         redacted = _redact_paths_deep(response)
         assert _TEMP not in redacted["home"], f"Leaked temp root: {redacted['home']}"
-        assert _TEMP not in redacted["config"], f"Leaked temp root: {redacted['config']}"
+        assert _TEMP not in redacted["config"], (
+            f"Leaked temp root: {redacted['config']}"
+        )
         assert _HOME not in redacted["launch_agent"], (
             f"Leaked home root: {redacted['launch_agent']}"
         )
@@ -255,12 +257,11 @@ class TestSetupUninstallRedactE2E:
         output = json.loads(captured.out)
         # The home path should be in would_remove when --remove-data and not redacting
         assert output["ok"] is True
-        # The would_remove list should contain the local path (proving inverse)
-        if output.get("would_remove"):
-            raw_paths = json.dumps(output)
-            assert str(tmp_path) in raw_paths or "<tmp>" in raw_paths, (
-                "Expected local path in unredacted output"
-            )
+        assert str(home) in output["would_remove"]
+        raw_paths = json.dumps(output)
+        assert str(tmp_path) in raw_paths or "<tmp>" in raw_paths, (
+            "Expected local path in unredacted output"
+        )
 
     def test_count_path_fields_redacted_in_setup_like_response(self):
         """Verify that a setup-shaped response has ALL path fields redacted."""
@@ -277,6 +278,7 @@ class TestSetupUninstallRedactE2E:
             ],
         }
         redacted = _redact_paths_deep(response)
+
         # Every string in the response must be free of local roots
         def check(o):
             if isinstance(o, str):
@@ -292,4 +294,6 @@ class TestSetupUninstallRedactE2E:
         check(redacted)
         # Placeholders must be present
         all_text = json.dumps(redacted)
-        assert "<home>" in all_text or "<tmp>" in all_text or "<var-folders>" in all_text
+        assert (
+            "<home>" in all_text or "<tmp>" in all_text or "<var-folders>" in all_text
+        )
