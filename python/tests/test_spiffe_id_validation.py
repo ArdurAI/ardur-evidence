@@ -1,0 +1,239 @@
+"""SPIFFE ID checks must hold independently of the library's parser."""
+
+from __future__ import annotations
+
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import jwt
+import pytest
+
+from spiffe_doubles import (
+    _mock_materials,
+    make_mock_svid_bundle,
+    make_mock_trust_bundle,
+)
+from spiffe.bundle.jwt_bundle.errors import AuthorityNotFoundError
+from spiffe.svid.errors import InvalidClaimError
+from vibap import spiffe_identity
+from vibap._spiffe import spiffe
+from vibap.passport import DEFAULT_IAT_PAST_SKEW_S
+
+_ID = "spiffe://example.org/workload-test"
+_AUDIENCE = "vibap://spiffe-mock"
+_SCHEME_VARIANTS = [
+    _ID.replace("spiffe:", scheme) for scheme in ("SPIFFE:", "Spiffe:", "sPiffe:")
+]
+_INVALID_IDS = [
+    pytest.param(_ID + "\n", id="trailing-lf"),
+    pytest.param(_ID + "\r", id="trailing-cr"),
+    pytest.param(_ID + "\t", id="trailing-tab"),
+    pytest.param(_ID + " ", id="trailing-space"),
+    pytest.param(" " + _ID, id="leading-space"),
+    pytest.param(_ID + "\nchild", id="embedded-lf"),
+    pytest.param(_ID + "\x00", id="nul"),
+    pytest.param(_ID + "\x7f", id="del"),
+    pytest.param(_ID + "\u00a0child", id="nonbreaking-space"),
+    pytest.param("", id="empty"),
+    pytest.param("https://example.org/workload-test", id="wrong-scheme"),
+    pytest.param("SPIFFE://example.org/workload-test\n", id="uppercase-with-lf"),
+]
+
+
+def _signed_svid(subject: str | int | None, now: int, *, kid: str | None = None) -> str:
+    # Derive the signing material from a valid ID independently of the subject.
+    materials = _mock_materials(_ID)
+    claims = {"aud": [_AUDIENCE], "iat": now, "exp": now + 600}
+    if subject is not None:
+        claims["sub"] = subject
+    return jwt.encode(
+        claims,
+        materials["jwt_private_key"],
+        algorithm="ES256",
+        headers={
+            "kid": materials["jwt_jwk"]["kid"] if kid is None else kid,
+            "typ": "JWT",
+        },
+    )
+
+
+def test_wrong_audience_preserves_smoke_diagnostic_and_cause() -> None:
+    token = _signed_svid(_ID, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.verify_jwt_svid(token, trust, "wrong-audience")
+    assert isinstance(error.value.__cause__, InvalidClaimError)
+    assert str(error.value) == (
+        "JWT-SVID audience/shape validation failed: "
+        "Invalid claim value: audience does not match expected value"
+    )
+
+
+def test_parser_diagnostic_escapes_subject_controls() -> None:
+    token = _signed_svid(_ID + "\x00\t\n\x7f\u00a0", int(time.time()))
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.verify_jwt_svid(token, make_mock_trust_bundle(_ID), _AUDIENCE)
+    message = str(error.value)
+    assert _ID + r"\x00\t\n\x7f\xa0" in message
+    assert message.isprintable()
+
+
+@pytest.mark.parametrize(
+    ("kid", "expected"),
+    [("unknown", "unknown"), ("k\n\x00\x1b[31mid", r"k\n\x00\x1b[31mid")],
+)
+def test_unknown_kid_diagnostic_before_signature_verification(
+    kid: str, expected: str
+) -> None:
+    token = _signed_svid(_ID, int(time.time()), kid=kid)
+    unsigned = token.rsplit(".", 1)[0] + "."
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.verify_jwt_svid(
+            unsigned, make_mock_trust_bundle(_ID), _AUDIENCE
+        )
+    assert isinstance(error.value.__cause__, AuthorityNotFoundError)
+    message = str(error.value)
+    assert (
+        message
+        == f"JWT-SVID validation failed: Authority not found for key ID: {expected}"
+    )
+    assert message.isprintable()
+
+
+def test_iat_window_preserves_diagnostic_and_cause() -> None:
+    now = int(time.time())
+    iat = now - DEFAULT_IAT_PAST_SKEW_S - 1
+    token = make_mock_svid_bundle(_ID, iat=iat, exp=now + 600).jwt_svid_token
+    assert token
+    with (
+        patch("vibap.passport.time.time", return_value=now),
+        pytest.raises(ValueError) as error,
+    ):
+        spiffe_identity.verify_jwt_svid(token, make_mock_trust_bundle(_ID), _AUDIENCE)
+    assert isinstance(error.value.__cause__, jwt.InvalidTokenError)
+    assert str(error.value) == (
+        f"JWT-SVID iat lies more than {DEFAULT_IAT_PAST_SKEW_S}s in the past "
+        f"(iat={iat}, now={now})"
+    )
+
+
+def test_iat_diagnostic_escapes_controls_and_preserves_cause() -> None:
+    token = _signed_svid(_ID, int(time.time()))
+    cause = jwt.InvalidTokenError("iat\n\x00")
+    with (
+        patch("vibap.passport.assert_iat_in_window", side_effect=cause),
+        pytest.raises(ValueError) as error,
+    ):
+        spiffe_identity.verify_jwt_svid(token, make_mock_trust_bundle(_ID), _AUDIENCE)
+    assert error.value.__cause__ is cause
+    assert str(error.value) == r"iat\n\x00"
+
+
+@pytest.mark.parametrize(
+    ("domain", "expected"),
+    [("other.org", "other.org"), ("other.org\n\x1b", r"other.org\n\x1b")],
+)
+def test_missing_bundle_diagnostic(domain: str, expected: str) -> None:
+    trust = make_mock_trust_bundle(_ID)
+    parsed = SimpleNamespace(trust_domain=SimpleNamespace(name=domain))
+    with (
+        patch.object(spiffe, "SpiffeId", return_value=parsed),
+        pytest.raises(ValueError) as error,
+    ):
+        spiffe_identity._jwks_for_spiffe_id(trust, _ID)
+    assert error.value.__cause__ is None
+    assert (
+        str(error.value) == f"No trust bundle available for trust domain '{expected}'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"), [(_ID, _ID), (_ID + "\t\x00", _ID + r"\t\x00")]
+)
+def test_ambiguous_key_diagnostic(subject: str, expected: str) -> None:
+    jwks = {"keys": [{"spiffe_id": subject}, {"spiffe_id": subject}]}
+    with pytest.raises(ValueError) as error:
+        spiffe_identity._select_jwk(jwks, subject)
+    assert error.value.__cause__ is None
+    assert (
+        str(error.value)
+        == f"Trust bundle contains multiple keys for SPIFFE ID '{expected}'"
+    )
+
+
+@pytest.mark.parametrize(
+    "subject", [None, 42, _ID + "\n", "https://example.org/workload-test"]
+)
+def test_raw_subject_checked_before_lookup(subject: str | int | None) -> None:
+    token = _signed_svid(subject, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    parsed = SimpleNamespace(spiffe_id=_ID)
+    with (
+        patch.object(spiffe.JwtSvid, "parse_insecure", return_value=parsed),
+        patch.object(spiffe_identity, "_jwks_for_spiffe_id") as lookup,
+        pytest.raises(ValueError, match="SPIFFE ID"),
+    ):
+        spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("subject", _INVALID_IDS)
+def test_signed_malformed_subject_is_rejected(subject: str) -> None:
+    token = _signed_svid(subject, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+    assert str(error.value).isprintable()
+
+
+@pytest.mark.parametrize("subject", [_ID, *_SCHEME_VARIANTS])
+def test_verified_claims_use_normalized_scheme(subject: str) -> None:
+    now = int(time.time())
+    token = _signed_svid(subject, now)
+    trust = make_mock_trust_bundle(_ID)
+    claims = spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+    assert claims == spiffe_identity.SvidClaims(_ID, [_AUDIENCE], now, now + 600)
+
+
+@pytest.mark.parametrize("subject", _SCHEME_VARIANTS)
+def test_caller_scheme_case_is_preserved_for_exact_key_selection(subject: str) -> None:
+    now = int(time.time())
+    claims = spiffe_identity.SvidClaims(subject, [_AUDIENCE], now, now + 600)
+    bundle = spiffe_identity.SvidBundle(subject, b"", b"", b"")
+    assert claims.spiffe_id == bundle.spiffe_id == subject
+
+    trust = make_mock_trust_bundle(subject)
+    key = spiffe_identity.get_public_key_from_trust_bundle(trust, subject)
+    expected = _mock_materials(subject)["biscuit_jwk"]["x"]
+    assert bytes(key.to_bytes()) == jwt.utils.base64url_decode(expected)
+
+
+@pytest.mark.parametrize("subject", _INVALID_IDS)
+def test_malformed_id_never_reaches_bundle_selection(subject: str) -> None:
+    token = _signed_svid(subject, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    with patch.object(spiffe_identity, "_jwks_for_spiffe_id") as lookup:
+        with pytest.raises(ValueError):
+            spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+        with pytest.raises(ValueError, match="SPIFFE ID"):
+            spiffe_identity.get_public_key_from_trust_bundle(trust, subject)
+        lookup.assert_not_called()
+
+
+def test_fetch_rejects_malformed_workload_id_before_using_it() -> None:
+    with patch.object(spiffe, "WorkloadApiClient") as factory:
+        client = factory.return_value.__enter__.return_value
+        client.fetch_x509_svid.return_value.spiffe_id = _ID + "\n"
+        with pytest.raises(ValueError, match="SPIFFE ID"):
+            spiffe_identity.fetch_svid()
+        client.fetch_jwt_svid.assert_not_called()
+        client.fetch_x509_bundles.assert_not_called()
+
+
+def test_direct_construction_rejects_malformed_ids() -> None:
+    now = int(time.time())
+    with pytest.raises(ValueError, match="SPIFFE ID"):
+        spiffe_identity.SvidClaims(_ID + "\n", [_AUDIENCE], now, now + 600)
+    with pytest.raises(ValueError, match="SPIFFE ID"):
+        spiffe_identity.SvidBundle(_ID + "\n", b"", b"", b"")

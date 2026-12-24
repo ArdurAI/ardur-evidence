@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "cef9737daf913d3455cb7c097d04ef3e41994186084d35efdd1a6f22fb88018f"
+source_sha256: "a98d7758bfddc923ad7dbe2545165c9dace9d33b3e727607a34d0aa374ec7646"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -22,6 +22,10 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Ardur rejects SPIFFE IDs containing whitespace or control characters
+  across supported Python `spiffe` versions. The `spiffe://` scheme remains
+  case-insensitive. JWT-SVID verification returns the library's normalized
+  SPIFFE ID and escapes non-printable characters in validation errors.
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
@@ -30,6 +34,7 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- The allowed Python `spiffe` range now includes 0.4.x (`>=0.2,<0.5`).
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call

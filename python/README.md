@@ -210,7 +210,10 @@ python/
 └── tests/                  # Curated runtime, adapter, security, and release tests
 ```
 
-A couple of runtime dependencies worth flagging: `biscuit-python==0.4.0` (the Biscuit token format used for delegated capabilities) and `spiffe>=0.2,<0.4` (workload identity). They are ordinary project dependencies, not dev-only extras, because shipped modules import them and the proxy/Hub can use them at runtime. The constraints are deliberate: both libraries have had breaking minor releases, so we hold them until we explicitly retest.
+The proxy and Hub use `biscuit-python==0.4.0` for delegated capabilities and
+`spiffe>=0.2,<0.5` for workload identity. Both are runtime dependencies included
+in a plain install. Both libraries have shipped breaking changes in minor
+releases, so we test each new range before widening it.
 
 ## Typed dangerous-action budgets
 
