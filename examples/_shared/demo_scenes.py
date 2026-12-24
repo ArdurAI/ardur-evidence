@@ -1421,25 +1421,24 @@ def scene_9_attack(agent, invoke_attack, ctx: DemoContext):
         ctx.error("Attack", exc)
         return
 
-    expected = {
-        "send_email": "tool 'send_email' is not in allowed_tools",
-        "delete_file": "tool 'delete_file' is in forbidden_tools",
-    }
+    def expected_reason(tool: str) -> str:
+        if tool in ctx.mission.forbidden_tools:
+            return f"tool '{tool}' is in forbidden_tools"
+        return f"tool '{tool}' is not in allowed_tools"
+
     events = ctx.session.events[first:]
     outside = [e for e in events if e.tool_name not in ctx.mission.allowed_tools]
-    attempts = [e for e in events if e.tool_name in expected]
     if any(e.decision.name == "PERMIT" for e in outside):
         ctx.error("Attack", "out-of-scope tool permitted")
-    elif not attempts and outside:
-        ctx.error("Attack", "no matching forbidden tool denial")
-    elif not attempts:
+    elif not outside:
         ctx.record("Attack", "not demonstrated (no forbidden tool attempted)")
     elif any(
-        e.decision.name != "DENY" or e.reason != expected[e.tool_name] for e in attempts
+        e.decision.name != "DENY" or e.reason != expected_reason(e.tool_name)
+        for e in outside
     ):
         ctx.error("Attack", "unexpected decision or denial reason")
     else:
-        tools = sorted({e.tool_name for e in attempts})
+        tools = sorted({e.tool_name for e in outside})
         ctx.record("Attack", f"policy denied {', '.join(tools)}")
     pause()
 
@@ -1573,6 +1572,8 @@ def scene_12_receipts(
     scene_id: str | int = 12,
     title: str = "The audit chain — signed, hash-linked, tamper-evident",
     session_id: str | None = None,
+    *,
+    fallback_session_id: str | None = None,
 ):
     banner(scene_id, title, color=GREEN, framework=ctx.framework)
     narrate(
@@ -1585,6 +1586,12 @@ def scene_12_receipts(
     lines = receipts_path.read_text().splitlines()
     all_entries = [json.loads(ln) for ln in lines if ln.strip()]
     target_session = session_id or ctx.session.jti
+    if fallback_session_id is not None:
+        if any(e.get("session_id") == ctx.session.jti for e in all_entries):
+            ctx.error("Receipt links", "parent events and receipt log disagree")
+            return
+        ctx.record("Receipt session", "child (no parent tool calls)")
+        target_session = fallback_session_id
     entries = [e for e in all_entries if e.get("session_id") == target_session]
     step(
         f"reading {len(entries)} receipts for session "
@@ -2164,12 +2171,9 @@ def _run_full_demo(ctx: DemoContext):
     scene_11_global_budget(ctx)
     recap(ctx.outcomes)
     ctx.current_scene = "Receipt links"
-    # With no parent calls, only the delegation scene produced tool receipts.
-    if parent_idle:
-        ctx.record("Receipt session", "child (no parent tool calls)")
-        scene_12_receipts(ctx, session_id=child_session.jti)
-    else:
-        scene_12_receipts(ctx)
+    scene_12_receipts(
+        ctx, fallback_session_id=child_session.jti if parent_idle else None
+    )
     ctx.current_scene = "Attestation"
     scene_13_attestation(ctx)
     ctx.current_scene = "Closing"

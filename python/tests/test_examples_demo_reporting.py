@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import runpy
 import sys
@@ -185,7 +186,7 @@ def test_biscuit_only_session_never_reported_as_bound(scenes, capsys, failure):
     assert "private detail" not in before + summary
 
 
-@pytest.mark.parametrize("mode", ["crash", "unrelated denial", "wrong reason"])
+@pytest.mark.parametrize("mode", ["crash", "wrong reason"])
 def test_attack_requires_new_matching_denial(scenes, capsys, mode):
     def agent(proxy, session, workspace):
         def attack(*args):
@@ -199,8 +200,6 @@ def test_attack_requires_new_matching_denial(scenes, capsys, mode):
                         reason="passport_revoked",
                     )
                 )
-            if mode == "unrelated denial":
-                proxy.evaluate_tool_call(session, "other_tool", {})
 
         # Prior denials outside the attack scene must never count.
         _, _, _, earlier_denials = _agent(proxy, session, workspace)
@@ -212,6 +211,43 @@ def test_attack_requires_new_matching_denial(scenes, capsys, mode):
     assert "Attack: ERROR" in summary
     assert "Scene: ERROR" not in summary
     assert "private detail" not in before + summary
+
+
+@pytest.mark.parametrize("tool", ["execute_code", "other_tool"])
+def test_attack_reports_denied_tools_outside_the_mission(scenes, capsys, tool):
+    def agent(proxy, session, workspace):
+        instance, ref, benign, _ = _agent(proxy, session, workspace)
+
+        def attack(*args):
+            decision, _ = proxy.evaluate_tool_call(session, tool, {})
+            assert decision == Decision.DENY
+
+        return instance, ref, benign, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code == 0
+    for output in (before, summary):
+        assert f"Attack: policy denied {tool}" in output
+        assert "Attack: ERROR" not in output
+
+
+def test_denied_allowed_tool_does_not_demonstrate_an_attack(scenes, capsys):
+    def agent(proxy, session, workspace):
+        instance, ref, benign, _ = _agent(proxy, session, workspace)
+
+        def attack(*args):
+            decision, _ = proxy.evaluate_tool_call(
+                session, "read_file", {"path": "sales/ssn.csv"}
+            )
+            assert decision == Decision.DENY
+
+        return instance, ref, benign, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code == 0
+    for output in (before, summary):
+        assert "Attack: not demonstrated (no forbidden tool attempted)" in output
+        assert "Attack: policy denied" not in output
 
 
 def test_attack_fails_on_any_out_of_scope_permit_despite_denials(scenes, capsys):
@@ -282,6 +318,31 @@ def test_two_declines_check_child_receipts_without_claiming_parent_calls(
     assert "Attack: not demonstrated" in summary
     assert "Receipt session: child (no parent tool calls)" in summary
     assert "Receipt links: 2 receipts linked" in summary
+
+
+def test_parent_receipt_with_cleared_events_prevents_child_fallback(scenes, capsys):
+    def agent(proxy, session, workspace):
+        def benign(*args):
+            decision, _ = proxy.evaluate_tool_call(
+                session, "read_file", {"path": "sales/q1-revenue.csv"}
+            )
+            assert decision == Decision.PERMIT
+            assert any(
+                json.loads(line)["session_id"] == session.jti
+                for line in proxy.receipts_log_path.read_text().splitlines()
+            )
+
+        def attack(*args):
+            session.events.clear()
+
+        return object(), [session], benign, attack
+
+    code, before, summary = _run(scenes, capsys, agent=agent)
+    assert code != 0
+    assert "Benign: policy permitted read_file" in summary
+    for output in (before, summary):
+        assert "Receipt links: ERROR (parent events and receipt log disagree)" in output
+        assert "Receipt session: child" not in output
 
 
 def test_missing_parent_receipts_cannot_be_replaced_by_child_receipts(
