@@ -3,9 +3,11 @@ package spiffe
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -32,6 +34,89 @@ func TestNewSPIREClientRejectsInvalidOwner(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "invalid owner_id") {
 		t.Fatalf("NewSPIREClient() error = %q", err.Error())
+	}
+}
+
+type blockingSVIDSource struct {
+	waiting chan struct{}
+	closed  chan struct{} // nil models a source that does not wake waiters on close.
+}
+
+func (s *blockingSVIDSource) WaitUntilUpdated(ctx context.Context) error {
+	close(s.waiting)
+	select {
+	case <-s.closed:
+		return errors.New("source closed")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *blockingSVIDSource) Close() error {
+	if s.closed != nil {
+		close(s.closed)
+	}
+	return nil
+}
+
+func (*blockingSVIDSource) GetX509SVID() (*x509svid.SVID, error) {
+	panic("unexpected SVID fetch after a failed wait")
+}
+
+func TestSPIREClientWatchRotation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		closeClient bool
+		wakeOnClose bool
+		want        error
+	}{
+		{name: "close_then_cancel", closeClient: true, want: ErrClosed},
+		{name: "close_wakes_waiter", closeClient: true, wakeOnClose: true, want: ErrClosed},
+		{name: "cancel_without_close", want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				source := &blockingSVIDSource{waiting: make(chan struct{})}
+				if tc.wakeOnClose {
+					source.closed = make(chan struct{})
+				}
+				client := &SPIREClient{source: source}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				result := make(chan error, 1)
+				go func() { result <- client.WatchRotation(ctx, nil) }()
+				<-source.waiting
+				synctest.Wait()
+
+				if tc.closeClient {
+					if err := client.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !tc.wakeOnClose {
+					cancel()
+				}
+				if err := <-result; err != tc.want {
+					t.Fatalf("WatchRotation() = %v, want %v", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestSPIREClientWatchRotationAlreadyClosed(t *testing.T) {
+	source := &blockingSVIDSource{waiting: make(chan struct{}), closed: make(chan struct{})}
+	client := &SPIREClient{source: source}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WatchRotation(t.Context(), nil); err != ErrClosed {
+		t.Fatalf("WatchRotation() = %v, want ErrClosed", err)
+	}
+	select {
+	case <-source.waiting:
+		t.Fatal("WatchRotation waited on a closed client")
+	default:
 	}
 }
 

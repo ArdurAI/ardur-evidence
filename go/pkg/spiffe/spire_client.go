@@ -17,11 +17,17 @@ var (
 	ErrNoOwnerID     = errors.New("owner_id is required as self-asserted attribution")
 )
 
+type svidSource interface {
+	GetX509SVID() (*x509svid.SVID, error)
+	WaitUntilUpdated(context.Context) error
+	Close() error
+}
+
 // SPIREClient implements IdentityProvider using the SPIRE Workload API.
 // It connects to a SPIRE agent via Unix socket and fetches X.509-SVIDs
 // with automatic rotation support.
 type SPIREClient struct {
-	source *workloadapi.X509Source
+	source svidSource
 	mu     sync.RWMutex
 	closed bool
 
@@ -97,7 +103,8 @@ func (c *SPIREClient) FetchIdentity(ctx context.Context) (*AgentIdentity, error)
 }
 
 // WatchRotation starts watching for SVID rotation events.
-// Blocks until the context is canceled or the client is closed.
+// If the client is closed when a wait ends, WatchRotation returns ErrClosed.
+// Some sources require context cancellation to wake a pending wait after Close.
 func (c *SPIREClient) WatchRotation(ctx context.Context, callback RotationCallback) error {
 	for {
 		c.mu.RLock()
@@ -108,14 +115,14 @@ func (c *SPIREClient) WatchRotation(ctx context.Context, callback RotationCallba
 		}
 
 		err := c.source.WaitUntilUpdated(ctx)
-		if err != nil {
-			return err
-		}
 
 		c.mu.RLock()
 		if c.closed {
+			err = ErrClosed
+		}
+		if err != nil {
 			c.mu.RUnlock()
-			return ErrClosed
+			return err
 		}
 		svid, err := c.source.GetX509SVID()
 		c.mu.RUnlock()
