@@ -17,10 +17,19 @@ DEFAULT_SPIFFE_ENDPOINT_SOCKET = "unix:///run/spire/sockets/agent.sock"
 
 def _validate_spiffe_id(spiffe_id: object) -> None:
     """Reject unsafe input without normalizing it or replacing the SPIFFE parser."""
-    if not isinstance(spiffe_id, str) or not spiffe_id.startswith("spiffe://"):
+    scheme = "spiffe://"
+    if not isinstance(spiffe_id, str) or spiffe_id[: len(scheme)].lower() != scheme:
         raise ValueError("SPIFFE ID must start with spiffe://")
     if any(char.isspace() or not char.isprintable() for char in spiffe_id):
         raise ValueError("SPIFFE ID cannot contain whitespace or control characters")
+
+
+def _error_detail(value: object) -> str:
+    """Escape non-printable characters in diagnostics without quoting ordinary text."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in str(value)
+    )
 
 
 @dataclass(slots=True)
@@ -144,15 +153,8 @@ def verify_jwt_svid(
         # before key selection. Only parse_and_validate establishes identity.
         subject = jwt.decode(token, options={"verify_signature": False}).get("sub")
     except Exception as exc:
-        # The parser may echo an untrusted subject in its diagnostic.
-        detail = "".join(
-            char
-            if char == " " or (char.isprintable() and not char.isspace())
-            else char.encode("unicode_escape").decode("ascii")
-            for char in str(exc)
-        )
         raise ValueError(
-            f"JWT-SVID audience/shape validation failed: {detail}"
+            f"JWT-SVID audience/shape validation failed: {_error_detail(exc)}"
         ) from exc
 
     _validate_spiffe_id(subject)
@@ -166,7 +168,7 @@ def verify_jwt_svid(
             token, jwt_bundle, {audience}
         )
     except Exception as exc:
-        raise ValueError(f"JWT-SVID validation failed: {exc}") from exc
+        raise ValueError(f"JWT-SVID validation failed: {_error_detail(exc)}") from exc
 
     claims = getattr(validated_svid, "_claims", None)
     if not isinstance(claims, dict):
@@ -193,7 +195,7 @@ def verify_jwt_svid(
     try:
         assert_iat_in_window(iat, field_name="JWT-SVID iat")
     except Exception as exc:  # noqa: BLE001 - re-raise as ValueError for caller contract
-        raise ValueError(str(exc)) from exc
+        raise ValueError(_error_detail(exc)) from exc
 
     return SvidClaims(
         spiffe_id=str(validated_svid.spiffe_id),
@@ -311,7 +313,9 @@ def _jwks_for_spiffe_id(trust_bundle: TrustBundle, spiffe_id: str) -> dict:
         return trust_bundle.jwks
     if trust_domain in trust_bundle.federated_bundles:
         return trust_bundle.federated_bundles[trust_domain]
-    raise ValueError(f"No trust bundle available for trust domain '{trust_domain}'")
+    raise ValueError(
+        f"No trust bundle available for trust domain '{_error_detail(trust_domain)}'"
+    )
 
 
 def _jwt_svid_jwks(jwks: dict) -> dict:
@@ -347,7 +351,7 @@ def _select_jwk(jwks: dict, spiffe_id: str) -> dict:
         return exact_matches[0]
     if len(exact_matches) > 1:
         raise ValueError(
-            f"Trust bundle contains multiple keys for SPIFFE ID '{spiffe_id}'"
+            f"Trust bundle contains multiple keys for SPIFFE ID '{_error_detail(spiffe_id)}'"
         )
     if len(keys) == 1 and isinstance(keys[0], dict):
         return keys[0]
