@@ -28,6 +28,15 @@ _BASE = [
 ]
 
 
+def test_anchor_rejects_negative_registration_delay_before_opening_log(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main([*_BASE, "--max-registration-delay-s", "-1", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == "registration_delay_invalid"
+    assert result["message"] == "--max-registration-delay-s must be zero or greater."
+
+
 @pytest.mark.parametrize(
     ("option", "value", "arg_flag"),
     [

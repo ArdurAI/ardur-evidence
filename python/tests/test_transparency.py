@@ -9,6 +9,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock
 
 import jwt
 import pytest
@@ -16,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from jsonschema import Draft202012Validator
 
-from vibap.canonical_json import canonical_json_bytes
+from vibap.canonical_json import RFC8785JSONEncoder, canonical_json_bytes
 from vibap.cli import main as cli_main
 from vibap.proxy import Decision, PolicyEvent
 from vibap.receipt import assert_receipt_shaped, build_receipt, sign_receipt
@@ -406,6 +407,199 @@ def test_drain_keeps_network_failures_pending_and_moves_successes(
     assert succeeded[0].path.exists()
 
 
+def _recording_backend(tmp_path: Path, now: int) -> Mock:
+    return Mock(
+        wraps=LocalSignedLogBackend(
+            tmp_path / "log.jsonl",
+            ed25519.Ed25519PrivateKey.generate(),
+            origin="operator.example/log",
+            clock=lambda: now,
+        )
+    )
+
+
+def test_drain_refuses_only_stale_receipts_and_keeps_them_pending(
+    tmp_path: Path,
+) -> None:
+    now = 1_800_000_000
+    log = tmp_path / "receipts.jsonl"
+    store = anchor_store_for_receipt_log(log)
+    backend = _recording_backend(tmp_path, now)
+    tokens = [_signed_receipt(now=now - age)[0] for age in (1, 60, 61)]
+    paths = [queue_receipt_anchor(token, log) for token in tokens]
+    stale_bytes = paths[2].read_bytes()
+    clock = Mock(return_value=now)
+    results = drain_anchor_store(
+        store, backend, max_registration_delay_s=60, clock=clock
+    )
+
+    assert clock.call_count == 3
+    assert backend.submit.call_count == 2
+    submitted = [c.args[0] for c in backend.submit.call_args_list]
+    assert {b["anchor_id"] for b in submitted} == {
+        f"anchor:{p.stem}" for p in paths[:2]
+    }
+    assert all(b["receipt_jwt"] in tokens[:2] for b in submitted)
+    by_age = {r.receipt_age_s: r for r in results}
+    assert by_age[1].status == by_age[60].status == "anchored"
+    assert by_age[61].status == "refused"
+    assert by_age[61].reason == "registration_delay_exceeded"
+    assert by_age[61].path == paths[2]
+    assert all(r.age_source == "unverified_receipt" for r in results)
+    assert not any(r.submitted_past_limit for r in results)
+    assert list((store / "pending").glob("*.json")) == [paths[2]]
+    assert paths[2].read_bytes() == stale_bytes
+
+    backend.submit.reset_mock()
+    (retry,) = drain_anchor_store(
+        store,
+        backend,
+        max_registration_delay_s=60,
+        clock=clock,
+        allow_stale_receipts=True,
+    )
+    backend.submit.assert_called_once()
+    assert backend.submit.call_args.args[0]["receipt_jwt"] == tokens[2]
+    assert retry.status == "anchored"
+    assert retry.submitted_past_limit is True
+    assert not paths[2].exists()
+
+
+@pytest.mark.parametrize("allow_stale", [False, True])
+@pytest.mark.parametrize("iat", [None, "1700000000", True, -1, 0.5])
+def test_drain_holds_unevaluable_receipts_even_with_override(
+    tmp_path: Path, iat: object, allow_stale: bool
+) -> None:
+    token, key = _signed_receipt()
+    claims = assert_receipt_shaped(token)
+    if iat is None:
+        del claims["iat"]
+    else:
+        claims["iat"] = iat
+    invalid = jwt.encode(
+        claims,
+        key,
+        algorithm="ES256",
+        headers=jwt.get_unverified_header(token),
+        json_encoder=RFC8785JSONEncoder,
+    )
+    log = tmp_path / "receipts.jsonl"
+    pending = queue_receipt_anchor(invalid, log)
+    backend = _recording_backend(tmp_path, 1_800_000_000)
+    (result,) = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=60,
+        clock=lambda: 1_800_000_000,
+        allow_stale_receipts=allow_stale,
+    )
+    backend.submit.assert_not_called()
+    assert result.status == "held"
+    assert result.reason == "receipt_age_unavailable"
+    assert result.receipt_age_s is None
+    assert not result.submitted_past_limit
+    assert load_anchor_bundle(pending)["status"] == "pending"
+
+
+def test_drain_age_uses_existing_receipt_key_and_never_overrides_bad_signature(
+    tmp_path: Path,
+) -> None:
+    token, key = _signed_receipt()
+    other, _ = _signed_receipt()
+    log = tmp_path / "receipts.jsonl"
+    queue_receipt_anchor(token, log)
+    bad = queue_receipt_anchor(other, log)
+    backend = LocalSignedLogBackend(
+        tmp_path / "log.jsonl",
+        ed25519.Ed25519PrivateKey.generate(),
+        origin="operator.example/log",
+        receipt_public_key=key.public_key(),
+        clock=lambda: 1_800_000_001,
+    )
+    results = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=0,
+        clock=lambda: 1_800_000_001,
+        allow_stale_receipts=True,
+    )
+    by_status = {r.status: r for r in results}
+    assert by_status["anchored"].age_source == "signature_verified_receipt"
+    assert by_status["anchored"].submitted_past_limit is True
+    assert by_status["held"].path == bad
+    assert bad.exists()
+
+
+def test_drain_rechecks_age_between_submissions(tmp_path: Path) -> None:
+    log = tmp_path / "receipts.jsonl"
+    for _ in range(2):
+        queue_receipt_anchor(_signed_receipt()[0], log)
+    backend = _recording_backend(tmp_path, 1_800_000_000)
+    results = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=0,
+        clock=Mock(side_effect=[1_800_000_000, 1_800_000_001]),
+    )
+    backend.submit.assert_called_once()
+    assert [r.status for r in results] == ["anchored", "refused"]
+    assert results[1].path.exists()
+
+
+def test_drain_fresh_transport_failure_remains_pending(tmp_path: Path) -> None:
+    log = tmp_path / "receipts.jsonl"
+    token, _ = _signed_receipt()
+    pending = queue_receipt_anchor(token, log)
+    backend = Mock()
+    backend.submit.side_effect = TransparencyError("log unavailable")
+    (result,) = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=0,
+        clock=lambda: 1_800_000_000,
+    )
+    backend.submit.assert_called_once()
+    assert result.status == "pending"
+    assert result.error == "TransparencyError"
+    assert result.receipt_age_s == 0
+    assert pending.exists()
+
+
+def test_stale_submission_is_reported_even_if_saving_the_proof_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "receipts.jsonl"
+    pending = queue_receipt_anchor(_signed_receipt()[0], log)
+    backend = _recording_backend(tmp_path, 1_800_000_001)
+    monkeypatch.setattr(
+        "vibap.transparency._atomic_write_json", Mock(side_effect=OSError)
+    )
+    (result,) = drain_anchor_store(
+        anchor_store_for_receipt_log(log),
+        backend,
+        max_registration_delay_s=0,
+        clock=lambda: 1_800_000_001,
+        allow_stale_receipts=True,
+    )
+    backend.submit.assert_called_once()
+    assert result.status == "pending"
+    assert result.error == "OSError"
+    assert result.submitted_past_limit is True
+    assert pending.exists()
+
+
+def test_drain_without_age_policy_still_submits_old_receipt(tmp_path: Path) -> None:
+    log = tmp_path / "receipts.jsonl"
+    token, _ = _signed_receipt(now=1_700_000_000)
+    pending = queue_receipt_anchor(token, log)
+    backend = _recording_backend(tmp_path, 1_800_000_000)
+    (result,) = drain_anchor_store(anchor_store_for_receipt_log(log), backend)
+    backend.submit.assert_called_once()
+    assert result.status == "anchored"
+    assert result.receipt_age_s is None
+    assert not pending.exists()
+
+
 def test_local_log_public_key_round_trips_as_standard_pem() -> None:
     private_key = ed25519.Ed25519PrivateKey.generate()
     public_pem = private_key.public_key().public_bytes(
@@ -503,6 +697,96 @@ def test_rekor_cli_rejects_loose_existing_private_key_before_transport(
     assert output["error"] == "anchor_submission_failed"
     assert "mode 0600" in output["message"]
     assert private_path.read_bytes() == private_bytes
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_cli_refuses_stale_receipts_until_explicit_override(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    json_mode: bool,
+) -> None:
+    now = 1_800_000_000
+    log = tmp_path / "receipts.jsonl"
+    tokens = [_signed_receipt(now=now - age)[0] for age in (0, 86_401, 90_000)]
+    log.write_text("\n".join(tokens) + "\n", encoding="utf-8")
+    paths = [queue_receipt_anchor(token, log) for token in tokens]
+    log_key = ed25519.Ed25519PrivateKey.generate()
+    key_path = tmp_path / "log-private.pem"
+    key_path.write_bytes(
+        log_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    key_path.chmod(0o600)
+    monkeypatch.setattr("vibap.transparency.time.time", lambda: now)
+    args = [
+        "anchor",
+        "--receipt-log",
+        str(log),
+        "--backend",
+        BACKEND_LOCAL_SIGNED,
+        "--local-log",
+        str(tmp_path / "log.jsonl"),
+        "--log-private-key",
+        str(key_path),
+        "--origin",
+        "operator.example/ardur",
+    ]
+    if json_mode:
+        args.append("--json")
+    assert cli_main(args) == 1
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["ok"] is False
+    assert report["anchored"] == 1
+    assert report["refused"] == report["pending"] == 2
+    assert report["oldest_age_s"] == 90_000
+    assert report["max_registration_delay_s"] == 86_400
+    assert report["override_flag"] == "--allow-stale-receipts"
+    assert all(r["age_source"] == "unverified_receipt" for r in report["results"])
+    assert sorted(
+        r["receipt_age_s"] for r in report["results"] if r["status"] == "refused"
+    ) == [86_401, 90_000]
+    assert [path.exists() for path in paths] == [False, True, True]
+    if json_mode:
+        assert captured.err == ""
+    else:
+        for text in (
+            "Refused 2",
+            "90000s",
+            "86400s",
+            "--allow-stale-receipts",
+            "unverified receipt",
+        ):
+            assert text in captured.err
+
+    assert cli_main([*args, "--allow-stale-receipts"]) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["anchored"] == 2
+    assert report["refused"] == report["pending"] == 0
+    assert all(r["submitted_past_limit"] for r in report["results"])
+    assert "Default verification will reject" in report["warning"]
+    if json_mode:
+        assert captured.err == ""
+    else:
+        assert report["warning"] in captured.err
+
+    bad = queue_receipt_anchor("aaa.bbb.ccc", log)
+    assert (
+        cli_main([*args, "--max-registration-delay-s", "0", "--allow-stale-receipts"])
+        == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["max_registration_delay_s"] == 0
+    assert report["held"] == report["pending"] == 1
+    assert report["refused"] == 0
+    assert report["oldest_age_s"] is None
+    assert report["results"][0]["reason"] == "receipt_age_unavailable"
+    assert bad.exists()
 
 
 def test_cli_drains_and_verifies_local_anchor_without_network(
@@ -757,6 +1041,4 @@ def test_assert_receipt_shaped_does_not_claim_to_check_signatures() -> None:
     # A corrupted payload IS caught, because the canonical-payload check
     # recomputes the encoding rather than trusting it.
     with pytest.raises(jwt.PyJWTError):
-        assert_receipt_shaped(
-            ".".join((header, payload[:-4] + "AAAA", signature))
-        )
+        assert_receipt_shaped(".".join((header, payload[:-4] + "AAAA", signature)))

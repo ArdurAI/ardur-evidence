@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "815285a10ae1dcd9a121bfb1050dcab11b9f0676397e8835043b79f798eecf5f"
+source_sha256: "4bae984599b902fec11988e5fd4f8b99fff0eb363bc42c3e44f944698aaac808"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,12 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Fixed
+- `ardur anchor` now leaves receipts older than `--max-registration-delay-s`
+  (default 86,400 seconds) pending and continues with eligible receipts.
+  `--allow-stale-receipts` explicitly overrides the age limit. Receipts whose
+  age cannot be evaluated remain pending even with the override. (#429)
 
 ### Changed
 - CI: the informational real-model showcase job now runs only on a manual
