@@ -2,7 +2,7 @@
 title: "Ardur — Python Reference Implementation"
 description: "The public Python runtime for Ardur lives here: a runtime governance and evidence layer for AI agents that issues signed mission passports, enforces them at execution time, and rec"
 source_path: "python/README.md"
-source_sha256: "8aad200d712215de9e0537af9cea83cb07efe12403af3ec8d29c76ec6759a4d4"
+source_sha256: "4b2400f49c7f2a67f75e0843b50890b501a7bb2d35c1c70f36037b9cc4c6f9d8"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["runtime-boundary"]
@@ -26,8 +26,7 @@ everything user-facing speaks `ardur`.
 
 ## Install
 
-Public-index availability is tracked in the repository's root `STATUS.md`.
-After it is marked public, install a release on Python 3.10 or newer with:
+This command installs the released version from PyPI on Python 3.10 or newer.
 
 ```bash
 python -m pip install ardur

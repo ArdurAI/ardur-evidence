@@ -2,7 +2,7 @@
 title: "Ardur Evidence"
 description: "Ardur Evidence checks an agent's tool calls against your rules before they run through a configured adapter, and keeps a signed record of each decision that anyone can verify offli"
 source_path: "README.md"
-source_sha256: "40fd3810927befd5e5330403278dd6440aa585e525bee2ff027dd810c1e8ace3"
+source_sha256: "46be6751a365a13652f10fe2156af1eecb580c4818c6c323a5d9690cadab721a"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["orientation", "runtime-boundary"]
@@ -21,13 +21,13 @@ Ardur Evidence checks an agent's tool calls against your rules before they run t
 
 ## Install
 
-Requires Python 3.10 or newer. After this release is published to PyPI:
+Requires Python 3.10 or newer. This command installs the released version from PyPI.
 
 ```sh
 pip install ardur
 ```
 
-Until then, from a source checkout: `pip install ./python`.
+For unreleased code, run `pip install ./python` from a source checkout.
 
 ## Quick start: plugin
 
