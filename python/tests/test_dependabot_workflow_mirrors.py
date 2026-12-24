@@ -20,7 +20,7 @@ REQUIRED_WORKFLOWS = {
     "tests.yml",
     "validate-formats.yml",
 }
-CHECKOUT_SHA = "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
+CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 
 
 def _sync_condition_applies(
@@ -55,11 +55,14 @@ def _contains_secret_reference(value: object, *, key: str | None = None) -> bool
     if isinstance(value, str):
         if key == "secrets" and value == "inherit":
             return True
-        return re.search(
-            r"\$\{\{[^}]*\bsecrets(?:\s*\.|\s*\[|\s*\)|\s*\}\})",
-            value,
-            flags=re.IGNORECASE,
-        ) is not None
+        return (
+            re.search(
+                r"\$\{\{[^}]*\bsecrets(?:\s*\.|\s*\[|\s*\)|\s*\}\})",
+                value,
+                flags=re.IGNORECASE,
+            )
+            is not None
+        )
     if isinstance(value, dict):
         if key == "secrets" and value:
             return True
@@ -89,8 +92,7 @@ def _e2e_showcase_applies(
 ) -> bool:
     normalized = " ".join(condition.split())
     assert normalized == (
-        "github.event_name == 'workflow_dispatch' && "
-        "inputs.recheck_mode == 'full'"
+        "github.event_name == 'workflow_dispatch' && inputs.recheck_mode == 'full'"
     )
     return event_name == "workflow_dispatch" and recheck_mode == "full"
 
@@ -110,7 +112,10 @@ def test_mirror_sync_workflow_is_bot_only_and_least_privilege() -> None:
     condition = " ".join(job["if"].split())
     assert "github.event.pull_request.user.login == 'dependabot[bot]'" in condition
     assert "github.actor" not in condition
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
+    assert (
+        "github.event.pull_request.head.repo.full_name == github.repository"
+        in condition
+    )
     assert (
         "startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')"
         in condition
@@ -142,7 +147,7 @@ def test_mirror_sync_workflow_is_bot_only_and_least_privilege() -> None:
         '${expected_sha}"' in dispatch["run"]
     )
     assert 'git push origin "$expected_sha:refs/tags/$CHECK_REF"' in dispatch["run"]
-    assert 'trap cleanup_check_ref EXIT' in dispatch["run"]
+    assert "trap cleanup_check_ref EXIT" in dispatch["run"]
     assert 'gh workflow run "$workflow" --ref "$CHECK_REF"' in dispatch["run"]
     assert 'gh workflow run "$workflow" --ref "$HEAD_REF"' not in dispatch["run"]
     assert "gh run list" in dispatch["run"]
@@ -150,7 +155,7 @@ def test_mirror_sync_workflow_is_bot_only_and_least_privilege() -> None:
     assert '--branch "$CHECK_REF"' in dispatch["run"]
     assert '--commit "$expected_sha"' in dispatch["run"]
     assert 'if [ -z "$run_id" ]; then' in dispatch["run"]
-    assert 'trap - EXIT' in dispatch["run"]
+    assert "trap - EXIT" in dispatch["run"]
     assert 'git push origin ":refs/tags/$CHECK_REF"' in dispatch["run"]
 
 
@@ -197,9 +202,9 @@ def test_every_dispatched_workflow_is_credential_safe() -> None:
         with workflow_path.open(encoding="utf-8") as handle:
             dispatched_workflow = yaml.load(handle, Loader=yaml.BaseLoader)
 
-        assert not _contains_secret_reference(
-            dispatched_workflow.get("env", {})
-        ), workflow_name
+        assert not _contains_secret_reference(dispatched_workflow.get("env", {})), (
+            workflow_name
+        )
         workflow_permissions = dispatched_workflow.get("permissions", {})
         assert isinstance(workflow_permissions, dict), workflow_name
         assert not _permissions_grant_oidc(workflow_permissions), workflow_name
@@ -217,9 +222,7 @@ def test_every_dispatched_workflow_is_credential_safe() -> None:
         encoding="utf-8"
     ) as handle:
         hugo_workflow = yaml.load(handle, Loader=yaml.BaseLoader)
-    assert hugo_workflow["jobs"]["deploy"]["if"] == (
-        "github.ref == 'refs/heads/main'"
-    )
+    assert hugo_workflow["jobs"]["deploy"]["if"] == ("github.ref == 'refs/heads/main'")
 
     condition = tests_workflow["jobs"]["e2e-showcase"]["if"]
     assert not _e2e_showcase_applies(
