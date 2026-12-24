@@ -1376,4 +1376,5 @@ class TestAATAdapterEndToEnd:
             [e["jwt"] for e in entries],
             proxy.receipt_public_key,
         )
+        assert len(claims_list) == len(entries)
         assert all(c["verdict"] in ("compliant", "violation") for c in claims_list)
