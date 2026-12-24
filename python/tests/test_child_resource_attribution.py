@@ -138,7 +138,7 @@ class TestChildResourceAttribution:
     def test_lifecycle_children_include_resource_fields(self) -> None:
         """Full lifecycle evidence children entries include resource fields."""
         child = subprocess.Popen(
-            ["sleep", "0.5"],
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -163,12 +163,13 @@ class TestChildResourceAttribution:
                 assert "cpu_system_s" in entry
                 assert "rss_bytes" in entry
         finally:
+            child.terminate()
             child.wait()
 
     def test_redact_paths_preserves_resource_fields(self) -> None:
         """--redact-paths does not strip numeric resource fields from children."""
         child = subprocess.Popen(
-            ["sleep", "0.5"],
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -191,4 +192,5 @@ class TestChildResourceAttribution:
                 assert "rss_bytes" in entry
                 assert isinstance(entry["rss_bytes"], int)
         finally:
+            child.terminate()
             child.wait()

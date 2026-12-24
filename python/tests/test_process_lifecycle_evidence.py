@@ -1134,7 +1134,7 @@ class TestChildrenInLifecycleEvidence:
         import subprocess
 
         child = subprocess.Popen(
-            ["sleep", "0.5"],
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1158,6 +1158,7 @@ class TestChildrenInLifecycleEvidence:
                 assert isinstance(child_entry["pid"], int)
                 assert isinstance(child_entry["command"], list)
         finally:
+            child.terminate()
             child.wait()
 
 
