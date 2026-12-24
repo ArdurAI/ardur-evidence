@@ -353,7 +353,7 @@ def fetch_svid_via_cli():
         "x509_not_after": None,
         "jwt_token": jwt_token,
         "jwks": jwks,
-        "client_path": "official spire-agent CLI (from ghcr.io/spiffe/spire-agent:1.14.2)",
+        "client_path": "official spire-agent CLI (image pinned in the AutoGen Dockerfile)",
     }
 
 
