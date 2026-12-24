@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "167a065e765d5e8d0c4c8886112f490306fe8f71ecd66c303a1535c7072b928a"
+source_sha256: "06bf1e0c5d679181e3c8dd5e2beaa32e4e8814719cb5206a59a47d70aa29fbf6"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,13 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Fixed
+- `ardur anchor` reports receipts older than `--max-registration-delay-s`
+  (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
+  Receipts with unknown age or issued more than 300 seconds ahead are `held`
+  even with the override. JSON `pending` counts all bundles left in the queue,
+  including both new result statuses. (#429)
 
 ### Changed
 - Reduced per-call receipt verification cost in both host adapters. With

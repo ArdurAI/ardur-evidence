@@ -154,6 +154,7 @@ from .tool_preflight import (
     scan_tool_server_config,
 )
 from .tls import tls_disabled_by_environment
+from .transparency import DEFAULT_MAX_REGISTRATION_DELAY_S
 
 
 _ATTEST_SESSION_ID_RE = re.compile(
@@ -3283,6 +3284,15 @@ def cmd_anchor(args: argparse.Namespace) -> int:
     if path_failure is not None:
         _print_json(path_failure)
         return 1
+    if args.max_registration_delay_s < 0:
+        _print_json(
+            {
+                "ok": False,
+                "error": "registration_delay_invalid",
+                "message": "--max-registration-delay-s must be zero or greater.",
+            }
+        )
+        return 1
     receipt_log_path = Path(args.receipt_log).expanduser()
     if not receipt_log_path.is_file():
         _print_json(
@@ -3351,6 +3361,8 @@ def cmd_anchor(args: argparse.Namespace) -> int:
             store,
             backend,
             receipt_private_key=receipt_private_key,
+            max_registration_delay_s=args.max_registration_delay_s,
+            allow_stale_receipts=args.allow_stale_receipts,
         )
     except (
         TransparencyError,
@@ -3368,22 +3380,67 @@ def cmd_anchor(args: argparse.Namespace) -> int:
             }
         )
         return 1
+    refused = sum(result.status == "refused" for result in results)
+    held = sum(result.status == "held" for result in results)
+    oldest = max(
+        (r.receipt_age_s for r in results if r.receipt_age_s is not None),
+        default=None,
+    )
+    late = [r for r in results if r.submitted_past_limit]
     output = {
         "ok": all(result.status == "anchored" for result in results),
         "store": str(store),
         "processed": len(results),
         "anchored": sum(result.status == "anchored" for result in results),
-        "pending": sum(result.status == "pending" for result in results),
+        "pending": sum(result.status != "anchored" for result in results),
+        "refused": refused,
+        "held": held,
+        "oldest_age_s": oldest,
+        "max_registration_delay_s": args.max_registration_delay_s,
+        "override_flag": "--allow-stale-receipts",
         "results": [
             {
                 "anchor_id": result.anchor_id,
                 "status": result.status,
                 "path": str(result.path),
                 **({"error": result.error} if result.error else {}),
+                **({"reason": result.reason} if result.reason else {}),
+                "receipt_age_s": result.receipt_age_s,
+                "age_source": result.age_source,
+                "submitted_past_limit": result.submitted_past_limit,
             }
             for result in results
         ],
     }
+    if late:
+        output["warning"] = (
+            f"Submitted {len(late)} past the limit. Default verification will reject "
+            f"anchors integrated more than {DEFAULT_MAX_REGISTRATION_DELAY_S:,} seconds after receipt issuance."
+        )
+    if not args.json and (refused or held or late):
+        age_text = f"{oldest}s" if oldest is not None else "unknown"
+        print(
+            f"Refused {refused}, held {held}. Oldest receipt age: {age_text}. "
+            f"Limit: {args.max_registration_delay_s}s.",
+            file=sys.stderr,
+        )
+        if any(r.age_source == "unverified_receipt" for r in results):
+            print("Age read from an unverified receipt.", file=sys.stderr)
+        if refused:
+            print(
+                "Use --allow-stale-receipts to override the age limit.", file=sys.stderr
+            )
+        if held:
+            if any(r.reason == "receipt_age_unavailable" for r in results):
+                print("Cannot evaluate receipt age.", file=sys.stderr)
+            if any(r.reason == "receipt_issued_in_future" for r in results):
+                print(
+                    "Receipt is too far in the future. Check clock skew.",
+                    file=sys.stderr,
+                )
+            print("Held bundles cannot be overridden.", file=sys.stderr)
+        if late:
+            print(f"Warning: {output['warning']}", file=sys.stderr)
     return _handle_output_and_redact(
         args, output, command="anchor", exit_code=0 if output["ok"] else 1
     )
@@ -7125,7 +7182,9 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         child_policy_path = child_policy_input.resolve()
     # Protect intentionally provisions a project even on first use.
     home = (
-        Path(args.home).expanduser().resolve() if args.home else _default_home_dir(project=True)
+        Path(args.home).expanduser().resolve()
+        if args.home
+        else _default_home_dir(project=True)
     )
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     plugin_dir = Path(args.plugin_dir).expanduser().resolve()
@@ -8166,10 +8225,21 @@ def build_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     anchor.add_argument(
+        "--max-registration-delay-s",
+        type=int,
+        default=DEFAULT_MAX_REGISTRATION_DELAY_S,
+        help="maximum receipt age in seconds before submission (default: %(default)s)",
+    )
+    anchor.add_argument(
+        "--allow-stale-receipts",
+        action="store_true",
+        help="submit receipts past the age limit without overriding holds",
+    )
+    anchor.add_argument(
         "--json",
         action="store_true",
-        help="explicitly request JSON output (output is always JSON; "
-        "this flag is accepted for consistency with other commands)",
+        help="suppress the stderr summary when bundles are refused, held, or "
+        "submitted past the limit (for consistency, stdout is always JSON)",
     )
     anchor.add_argument(
         "--output",

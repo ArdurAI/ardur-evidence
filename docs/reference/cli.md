@@ -669,11 +669,13 @@ Drain pending receipt sidecars outside the governance decision path.
 ```text
 ardur anchor --receipt-log FILE --backend c2sp-local-v1
              --local-log FILE --log-private-key FILE --origin NAME
-             [--output FILE] [--redact-paths]
+             [--keys-dir DIR] [--max-registration-delay-s SECONDS]
+             [--allow-stale-receipts] [--json] [--output FILE] [--redact-paths]
 
 ardur anchor --receipt-log FILE --backend rekor-v1
              --keys-dir DIR [--rekor-url HTTPS_URL]
-             [--output FILE] [--redact-paths]
+             [--max-registration-delay-s SECONDS] [--allow-stale-receipts]
+             [--json] [--output FILE] [--redact-paths]
 ```
 
 Receipt sinks persist an idempotent pending sidecar next to each receipt log.
@@ -681,6 +683,37 @@ This command submits those sidecars and atomically moves successful proofs into
 the sibling `anchored/` directory. Backend failures leave the source bundle in
 `pending/`, return a non-zero exit code, and report a bounded error string for
 retry. They never alter the already-recorded PERMIT/DENY receipt.
+
+Before each submission, `anchor` compares the current time with the receipt's
+`iat`. The queue timestamp does not count. `--max-registration-delay-s` takes
+a non-negative integer and defaults to 86,400 seconds, as in `verify`. An age
+equal to the limit is allowed. The log integrates the entry later, so passing
+this check does not guarantee verification.
+
+- An older receipt stays pending with status `refused` and reason
+  `registration_delay_exceeded`. Other eligible receipts still proceed.
+- If `iat` is more than 300 seconds ahead of the local clock, the bundle stays
+  pending with status `held` and reason `receipt_issued_in_future`, even with
+  `--allow-stale-receipts`. Exactly 300 seconds ahead is within the verifier's
+  default clock skew. Check the clocks before retrying.
+- If the age cannot be evaluated, including a missing or invalid `iat`, the
+  bundle stays pending with status `held` and reason `receipt_age_unavailable`.
+  Even `--allow-stale-receipts` cannot submit it.
+- Use `--allow-stale-receipts` only to deliberately submit older receipts to
+  the append-only log. The report marks each such submission with
+  `submitted_past_limit: true`. Default verification rejects anchors integrated
+  more than 86,400 seconds after issuance, regardless of this override.
+
+The command exits non-zero if any bundle remains pending. JSON reports
+`refused` and `held` as subsets of `pending`, the oldest evaluable age
+(`oldest_age_s`, or `null`), `max_registration_delay_s` and `override_flag`.
+If all evaluable receipts are future-dated, `oldest_age_s` is negative.
+Each evaluated age has an `age_source`. Local anchoring without `--keys-dir`
+checks receipt structure only and reports `unverified_receipt`. With the
+receipt key, a successful signature check yields `signature_verified_receipt`.
+Standard output remains JSON. A summary appears on stderr only if at least
+one bundle is refused, held, or submitted past the limit. Use `--json` to
+suppress the summary and its warnings.
 
 If `--receipt-log` points to a directory, a dangling symlink, or a nonexistent
 path, the command returns `ok: false` with stable
