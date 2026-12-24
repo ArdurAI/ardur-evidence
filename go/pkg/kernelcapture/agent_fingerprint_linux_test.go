@@ -49,7 +49,12 @@ func TestLinuxAgentFingerprintResolverUsesPidfdAndProcExe(t *testing.T) {
 
 func TestLinuxAgentFingerprintResolverLabelsDeletedExecutable(t *testing.T) {
 	const helperEnv = "ARDUR_TEST_DELETED_EXE_HELPER"
-	if os.Getenv(helperEnv) == "1" {
+	const helperName = "native-agent"
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv(helperEnv) == "1" && filepath.Base(executable) == helperName {
 		fmt.Println("ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
@@ -62,17 +67,21 @@ func TestLinuxAgentFingerprintResolverLabelsDeletedExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	path := filepath.Join(t.TempDir(), "native-agent")
+	path := filepath.Join(t.TempDir(), helperName)
 	destination, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(destination, source); err != nil {
+	size, err := io.Copy(destination, source)
+	if err != nil {
 		_ = destination.Close()
 		t.Fatal(err)
 	}
 	if err := destination.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if size > DefaultAgentFingerprintMaxFileBytes {
+		t.Fatalf("test helper %s is %d bytes, exceeds DefaultAgentFingerprintMaxFileBytes limit of %d bytes", helperName, size, DefaultAgentFingerprintMaxFileBytes)
 	}
 	expected := hashFileForLinuxFingerprintTest(t, path)
 
