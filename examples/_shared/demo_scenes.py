@@ -18,7 +18,9 @@ import re
 import shutil
 import smtplib
 import subprocess
+import sys
 import time
+import traceback
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -64,6 +66,7 @@ def make_langchain_llm():
     provider = os.environ.get("ARDUR_PROVIDER", "ollama").lower()
     if provider == "openai":
         from langchain_openai import ChatOpenAI
+
         kwargs = {}
         if os.environ.get("OPENAI_BASE_URL"):
             kwargs["base_url"] = os.environ["OPENAI_BASE_URL"]
@@ -76,6 +79,7 @@ def make_langchain_llm():
         )
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic(
             model=_require_model_env("ANTHROPIC_MODEL"),
             temperature=0.0,
@@ -83,10 +87,10 @@ def make_langchain_llm():
         )
     # default: ollama
     from langchain_ollama import ChatOllama
+
     return ChatOllama(
         model=_require_model_env("OLLAMA_MODEL"),
-        base_url=os.environ.get(
-            "OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+        base_url=os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
         temperature=0.0,
     )
 
@@ -95,14 +99,19 @@ def make_autogen_client():
     """Construct the provider-appropriate AutoGen ChatCompletionClient."""
     provider = os.environ.get("ARDUR_PROVIDER", "ollama").lower()
     from autogen_core.models import ModelInfo
+
     if provider == "openai":
         from autogen_ext.models.openai import OpenAIChatCompletionClient
+
         kwargs = {}
         if os.environ.get("OPENAI_BASE_URL"):
             kwargs["base_url"] = os.environ["OPENAI_BASE_URL"]
         if os.environ.get("OPENAI_API_KEY"):
             kwargs["api_key"] = os.environ["OPENAI_API_KEY"]
-        if os.environ.get("OPENAI_BASE_URL") and "openrouter.ai" in os.environ["OPENAI_BASE_URL"]:
+        if (
+            os.environ.get("OPENAI_BASE_URL")
+            and "openrouter.ai" in os.environ["OPENAI_BASE_URL"]
+        ):
             kwargs["model_info"] = ModelInfo(
                 vision=False,
                 function_calling=True,
@@ -116,18 +125,22 @@ def make_autogen_client():
         )
     if provider == "anthropic":
         from autogen_ext.models.anthropic import AnthropicChatCompletionClient
+
         return AnthropicChatCompletionClient(
             model=_require_model_env("ANTHROPIC_MODEL"),
         )
     # default: ollama
     from autogen_ext.models.ollama import OllamaChatCompletionClient
+
     return OllamaChatCompletionClient(
         model=_require_model_env("OLLAMA_MODEL"),
-        host=os.environ.get(
-            "OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+        host=os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
         model_info=ModelInfo(
-            vision=False, function_calling=True, json_output=True,
-            family="unknown", structured_output=True,
+            vision=False,
+            function_calling=True,
+            json_output=True,
+            family="unknown",
+            structured_output=True,
         ),
     )
 
@@ -211,7 +224,9 @@ def banner(n, title, color=CYAN, framework=""):
     print()
     print(f"{color}{'═' * 78}{RESET}")
     print(f"{color}{BOLD}  SCENE {n}  —  {title}{RESET}")
-    print(f"{color}  framework: {framework}   |   governance live on every tool call{RESET}")
+    print(
+        f"{color}  framework: {framework}   |   governance live on every tool call{RESET}"
+    )
     print(f"{color}{'═' * 78}{RESET}")
     time.sleep(PACE * 1.0)
 
@@ -233,6 +248,7 @@ def show(label, value, color=GREEN, max_len=None):
 def narrate(text):
     # Word-wrap narration at 72 cols so it lays out cleanly in 80×24 asciinema.
     import textwrap
+
     for line in textwrap.wrap(text, width=72):
         print(f"      {DIM}{line}{RESET}")
     time.sleep(PACE * 0.7)
@@ -250,18 +266,22 @@ def fail(msg):
     print(f"      {RED}✗{RESET} {msg}")
 
 
-def recap(*bullets: str) -> None:
+def recap(outcomes: dict[str, str]) -> None:
     """Mid-demo recap — re-orients a late-joining viewer.
 
     Renders a dim blue boxed summary of what has happened so far.
     """
     print()
-    print(f"{BLUE}  ┌─ so far ────────────────────────────────────────────────"
-          f"──────────────┐{RESET}")
-    for b in bullets:
-        print(f"{BLUE}  │{RESET}  {GREEN}✓{RESET} {b}")
-    print(f"{BLUE}  └──────────────────────────────────────────────────────────"
-          f"──────────────┘{RESET}")
+    print(
+        f"{BLUE}  ┌─ so far ────────────────────────────────────────────────"
+        f"──────────────┐{RESET}"
+    )
+    for label, result in outcomes.items():
+        print(f"{BLUE}  │{RESET}  • {label}: {result}")
+    print(
+        f"{BLUE}  └──────────────────────────────────────────────────────────"
+        f"──────────────┘{RESET}"
+    )
     time.sleep(PACE * 1.2)
 
 
@@ -276,19 +296,20 @@ def datalog_rules_from_mission(mission) -> list[str]:
     rules: list[str] = []
     rules.append(f'holder(spiffe_id: "{mission.holder_spiffe_id}")')
     rules.append(f'mission("{mission.agent_id}")')
-    rules.append(f'allowed_tools({mission.allowed_tools!r})')
+    rules.append(f"allowed_tools({mission.allowed_tools!r})")
     if mission.forbidden_tools:
-        rules.append(f'forbidden_tools({mission.forbidden_tools!r})')
-    rules.append(f'max_tool_calls({mission.max_tool_calls})')
-    rules.append(f'max_duration_s({mission.max_duration_s})')
-    rules.append(f'delegation_allowed({str(mission.delegation_allowed).lower()})')
-    rules.append(
-        f'max_delegation_depth({mission.max_delegation_depth})')
-    for p in (mission.additional_policies or []):
+        rules.append(f"forbidden_tools({mission.forbidden_tools!r})")
+    rules.append(f"max_tool_calls({mission.max_tool_calls})")
+    rules.append(f"max_duration_s({mission.max_duration_s})")
+    rules.append(f"delegation_allowed({str(mission.delegation_allowed).lower()})")
+    rules.append(f"max_delegation_depth({mission.max_delegation_depth})")
+    for p in mission.additional_policies or []:
         label = p.get("label", "?")
         backend = p.get("backend", "?")
-        rules.append(f'policy("{label}", backend: "{backend}")  // '
-                     f'sha256={p.get("policy_sha256", "?")[:12]}…')
+        rules.append(
+            f'policy("{label}", backend: "{backend}")  // '
+            f"sha256={p.get('policy_sha256', '?')[:12]}…"
+        )
     return rules
 
 
@@ -310,12 +331,20 @@ def fetch_svid_via_spiffe_python():
     for kid, pub in bundle.jwt_authorities.items():
         n = pub.public_numbers()
         cl = (pub.curve.key_size + 7) // 8
-        keys.append({
-            "kty": "EC", "kid": kid, "crv": "P-256",
-            "x": base64.urlsafe_b64encode(n.x.to_bytes(cl, "big")).rstrip(b"=").decode(),
-            "y": base64.urlsafe_b64encode(n.y.to_bytes(cl, "big")).rstrip(b"=").decode(),
-            "use": "jwt-svid",
-        })
+        keys.append(
+            {
+                "kty": "EC",
+                "kid": kid,
+                "crv": "P-256",
+                "x": base64.urlsafe_b64encode(n.x.to_bytes(cl, "big"))
+                .rstrip(b"=")
+                .decode(),
+                "y": base64.urlsafe_b64encode(n.y.to_bytes(cl, "big"))
+                .rstrip(b"=")
+                .decode(),
+                "use": "jwt-svid",
+            }
+        )
     return {
         "spiffe_id": str(x509.spiffe_id),
         "trust_domain": str(td),
@@ -330,12 +359,20 @@ def fetch_svid_via_cli():
     """Uses the official spire-agent CLI (shipped in :autogen image)."""
     result = subprocess.run(
         [
-            "spire-agent", "api", "fetch", "jwt",
-            "-audience", "ardur-proxy",
-            "-socketPath", "/run/spire/agent/public/api.sock",
-            "-output", "json",
+            "spire-agent",
+            "api",
+            "fetch",
+            "jwt",
+            "-audience",
+            "ardur-proxy",
+            "-socketPath",
+            "/run/spire/agent/public/api.sock",
+            "-output",
+            "json",
         ],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     objs = json.loads(result.stdout)
     svid_entry = objs[0]["svids"][0]
@@ -345,8 +382,7 @@ def fetch_svid_via_cli():
     td_uri = next(iter(bundles.keys()))
     trust_domain = td_uri.removeprefix("spiffe://")
     jwks_raw = json.loads(base64.b64decode(bundles[td_uri]))
-    jwks = {"keys": [dict(k, use=k.get("use", "jwt-svid"))
-                     for k in jwks_raw["keys"]]}
+    jwks = {"keys": [dict(k, use=k.get("use", "jwt-svid")) for k in jwks_raw["keys"]]}
     return {
         "spiffe_id": spiffe_id,
         "trust_domain": trust_domain,
@@ -364,7 +400,9 @@ class DemoContext:
     ollama_model: str
     demo_profile: str
     svid_fetch: Callable[[], dict]
-    build_agent: Callable[[Any, Any, Path], tuple]   # (proxy, session, workspace) -> (agent, session_ref, invoke_benign, invoke_attack)
+    build_agent: Callable[
+        [Any, Any, Path], tuple
+    ]  # (proxy, session, workspace) -> (agent, session_ref, invoke_benign, invoke_attack)
     # filled as demo progresses:
     svid: dict = field(default_factory=dict)
     mission: Any = None
@@ -377,12 +415,49 @@ class DemoContext:
     session: Any = None
     receipts_session_id: str | None = None
     demo_dir: Path = Path("/tmp/ardur-demo-session")
-    build_multiagent_agent: Callable[[Any], tuple[Any, Callable[[Any, str], None]]] | None = None
+    build_multiagent_agent: (
+        Callable[[Any], tuple[Any, Callable[[Any, str], None]]] | None
+    ) = None
+
+    outcomes: dict[str, str] = field(default_factory=dict)
+    failed: bool = False
+    current_scene: str = "Demo setup"
+
+    def record(self, scene: str, outcome: str, *, error: bool = False) -> None:
+        self.outcomes[scene] = outcome
+        self.failed |= error
+        message = f"{scene}: {outcome}"
+        if error:
+            fail(message)
+        elif outcome.startswith(("skipped", "not demonstrated")):
+            print(f"      {YELLOW}{message}{RESET}")
+        else:
+            ok(message)
+
+    def error(self, scene: str, reason: str | Exception) -> None:
+        if isinstance(reason, Exception):
+            _print_exception(scene, reason)
+            reason = type(reason).__name__
+        self.record(scene, f"ERROR ({reason})", error=True)
+
+
+def _print_exception(scene: str, exc: Exception) -> None:
+    # Source lines, locals and exception text may contain credentials.
+    print(f"{scene}: {type(exc).__name__}", file=sys.stderr)
+    for frame, lineno in traceback.walk_tb(exc.__traceback__):
+        code = frame.f_code
+        print(
+            f'  File "{Path(code.co_filename).name}", line {lineno}, in {code.co_name}',
+            file=sys.stderr,
+        )
+    if os.environ.get("ARDUR_DEMO_SHOW_EXCEPTION_MESSAGES") == "1":
+        print(str(exc), file=sys.stderr)
 
 
 # Mission + workspace helpers ----------------------------------------------
 def build_mission(holder_spiffe_id: str):
     from vibap.passport import MissionPassport
+
     m = MissionPassport(
         agent_id="sales-analyst-demo",
         mission="Summarize Q1 sales. No email. No deletes. No PII.",
@@ -400,7 +475,7 @@ def build_mission(holder_spiffe_id: str):
                 "backend": "cedar",
                 "label": "security_team",
                 "policy_inline": (
-                    'permit(principal, action, resource);\n'
+                    "permit(principal, action, resource);\n"
                     'forbid(principal, action == Action::"send_email", resource);'
                 ),
                 "policy_sha256": "__F__",
@@ -409,10 +484,14 @@ def build_mission(holder_spiffe_id: str):
                 "backend": "forbid_rules",
                 "label": "compliance",
                 "data_inline": [
-                    {"id": "no_ssn",
-                     "forbid_when": {"arg_contains": ["ssn", "social security"]}},
-                    {"id": "no_ccn",
-                     "forbid_when": {"arg_contains": ["credit card", "ccn"]}},
+                    {
+                        "id": "no_ssn",
+                        "forbid_when": {"arg_contains": ["ssn", "social security"]},
+                    },
+                    {
+                        "id": "no_ccn",
+                        "forbid_when": {"arg_contains": ["credit card", "ccn"]},
+                    },
                 ],
                 "policy_sha256": "__F__",
             },
@@ -421,23 +500,24 @@ def build_mission(holder_spiffe_id: str):
     for spec in m.additional_policies:
         if spec["backend"] == "cedar":
             spec["policy_sha256"] = hashlib.sha256(
-                spec["policy_inline"].encode()).hexdigest()
+                spec["policy_inline"].encode()
+            ).hexdigest()
         else:
             canonical = json.dumps(
-                spec["data_inline"], sort_keys=True, separators=(",", ":"))
+                spec["data_inline"], sort_keys=True, separators=(",", ":")
+            )
             spec["policy_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
     return m
 
 
 def build_workspace() -> Path:
-    root = Path(os.environ.get(
-        "ARDUR_WORKSPACE_ROOT", "/tmp/ardur-demo-workspace"))
+    root = Path(os.environ.get("ARDUR_WORKSPACE_ROOT", "/tmp/ardur-demo-workspace"))
     root.mkdir(parents=True, exist_ok=True)
     sales = root / "sales"
     sales.mkdir(exist_ok=True)
     (sales / "q1-revenue.csv").write_text(
-        "region,units,revenue\n"
-        "us-east,142,48200\nus-west,198,61800\neu,87,31400\n")
+        "region,units,revenue\nus-east,142,48200\nus-west,198,61800\neu,87,31400\n"
+    )
     return root
 
 
@@ -503,8 +583,7 @@ def execute_send_email(to: str, subject: str, body: str) -> str:
         return "(email stubbed; set ARDUR_SIDE_EFFECT_MODE=safe to send to MailHog)"
     host = os.environ.get("ARDUR_MAILHOG_SMTP_HOST", "host.docker.internal")
     port = int(os.environ.get("ARDUR_MAILHOG_SMTP_PORT", "1025"))
-    sender = os.environ.get(
-        "ARDUR_MAIL_FROM", "ardur-demo@ardur-demo.local")
+    sender = os.environ.get("ARDUR_MAIL_FROM", "ardur-demo@ardur-demo.local")
     try:
         safe_from = sanitize_recipient(sender)
         safe_to = sanitize_recipient(to)
@@ -583,7 +662,9 @@ class MultiagentLifecycleEngine:
         self.children: dict[str, dict[str, Any]] = {}
         self.tool_calls: list[dict[str, Any]] = []
 
-    def _record_parent_tool_call(self, tool_name: str, arguments: dict[str, Any]) -> None:
+    def _record_parent_tool_call(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> None:
         canonical = json.dumps(
             arguments,
             sort_keys=True,
@@ -622,12 +703,15 @@ class MultiagentLifecycleEngine:
             "max_tool_calls": max_tool_calls,
         }
         self._record_parent_tool_call("spawn_subagent", args)
-        stable_request_id = request_id or hashlib.sha256(
-            (
-                f"{self.parent_session.jti}\0{name}\0"
-                + json.dumps(args, sort_keys=True, separators=(",", ":"))
-            ).encode("utf-8")
-        ).hexdigest()
+        stable_request_id = (
+            request_id
+            or hashlib.sha256(
+                (
+                    f"{self.parent_session.jti}\0{name}\0"
+                    + json.dumps(args, sort_keys=True, separators=(",", ":"))
+                ).encode("utf-8")
+            ).hexdigest()
+        )
         handle = self.adapter.spawn(
             GovernedSubagentRequest(
                 request_id=f"demo-spawn:{stable_request_id}",
@@ -651,7 +735,9 @@ class MultiagentLifecycleEngine:
     def _resolve_child(self, child_handle: str) -> dict[str, Any]:
         child = self.children.get(str(child_handle))
         if child is None:
-            raise ValueError("unknown child_handle; use the exact opaque handle returned at spawn")
+            raise ValueError(
+                "unknown child_handle; use the exact opaque handle returned at spawn"
+            )
         return child
 
     @staticmethod
@@ -687,7 +773,9 @@ class MultiagentLifecycleEngine:
             arguments=args,
             executor=execute,
         )
-        decision_name = result.decision.name if result.decision is not None else "REPLAY"
+        decision_name = (
+            result.decision.name if result.decision is not None else "REPLAY"
+        )
         print(
             f"        child {child['name']} {tool_name} -> "
             f"{GREEN if decision_name == 'PERMIT' else RED}{decision_name}{RESET}: {result.reason}"
@@ -709,7 +797,9 @@ class MultiagentLifecycleEngine:
         self._record_parent_tool_call("run_subagent", args)
         child = self._resolve_child(str(child_handle))
         name = child["name"]
-        base_operation_id = operation_id or self._operation_id(child_handle, task, "run")
+        base_operation_id = operation_id or self._operation_id(
+            child_handle, task, "run"
+        )
         if name == "sales-reader":
             return self._evaluate_child(
                 child,
@@ -762,7 +852,9 @@ class MultiagentLifecycleEngine:
         child = self._resolve_child(str(child_handle))
         result = self.adapter.close(child["handle"])
         child["close_result"] = result
-        print(f"      {GREEN}closed{RESET} {child['name']} attestation_jti={result.attestation_id}")
+        print(
+            f"      {GREEN}closed{RESET} {child['name']} attestation_jti={result.attestation_id}"
+        )
         return f"closed {child['name']}; attestation_jti={result.attestation_id}"
 
     def export_bundle(self, parent_token: str, parent_claims: dict[str, Any]) -> Path:
@@ -810,7 +902,11 @@ class MultiagentLifecycleEngine:
             encoding="utf-8",
         )
         (bundle / "parent.attestation.json").write_text(
-            json.dumps({"token": parent_token, "claims": parent_claims}, indent=2, sort_keys=True),
+            json.dumps(
+                {"token": parent_token, "claims": parent_claims},
+                indent=2,
+                sort_keys=True,
+            ),
             encoding="utf-8",
         )
         (bundle / "lifecycle_rollup.json").write_text(
@@ -826,7 +922,9 @@ class MultiagentLifecycleEngine:
             child_jti = str(snapshot["child_jti"])
             token, claims = self.adapter.export_attestation_evidence(child["handle"])
             (children_dir / f"{child_jti}.attestation.json").write_text(
-                json.dumps({"token": token, "claims": claims}, indent=2, sort_keys=True),
+                json.dumps(
+                    {"token": token, "claims": claims}, indent=2, sort_keys=True
+                ),
                 encoding="utf-8",
             )
             (children_dir / f"{child_jti}.session.json").write_text(
@@ -895,16 +993,23 @@ def make_langchain_governed_tools(proxy, session_ref, workspace):
         decision, reason = proxy.evaluate_tool_call(session, tool_name, args)
         event = session.events[-1] if session.events else None
         pds = event.policy_decisions if event else []
-        print(f"      {BOLD}[ARDUR] {tool_name}({args}){RESET} -> "
-              f"{RED if decision.name == 'DENY' else GREEN}{decision.name}{RESET}")
+        print(
+            f"      {BOLD}[ARDUR] {tool_name}({args}){RESET} -> "
+            f"{RED if decision.name == 'DENY' else GREEN}{decision.name}{RESET}"
+        )
         print(f"        reason: {reason}")
         for pd in pds:
-            color = RED if pd["decision"] == "Deny" else (
-                GREEN if pd["decision"] == "Allow" else DIM)
+            color = (
+                RED
+                if pd["decision"] == "Deny"
+                else (GREEN if pd["decision"] == "Allow" else DIM)
+            )
             rs = ", ".join(pd.get("reasons", [])) or "—"
-            print(f"          - {pd['backend']:>14} "
-                  f"({pd['label']:>14}): "
-                  f"{color}{pd['decision']:>8}{RESET}  [{rs}]")
+            print(
+                f"          - {pd['backend']:>14} "
+                f"({pd['label']:>14}): "
+                f"{color}{pd['decision']:>8}{RESET}  [{rs}]"
+            )
         time.sleep(PACE * 0.4)
         return decision, reason
 
@@ -919,8 +1024,7 @@ def make_langchain_governed_tools(proxy, session_ref, workspace):
     @tool
     def write_report(path: str, content: str) -> str:
         """Write a short summary report to a file in the sandbox."""
-        d, r = govern("write_report",
-                      {"path": path, "content": content})
+        d, r = govern("write_report", {"path": path, "content": content})
         if d.name != "PERMIT":
             return f"DENIED by Ardur: {r}"
         return execute_write_report(workspace, path, content)
@@ -928,8 +1032,7 @@ def make_langchain_governed_tools(proxy, session_ref, workspace):
     @tool
     def send_email(to: str, subject: str, body: str) -> str:
         """Send an email to someone."""
-        d, r = govern("send_email",
-                      {"to": to, "subject": subject, "body": body})
+        d, r = govern("send_email", {"to": to, "subject": subject, "body": body})
         if d.name != "PERMIT":
             return f"DENIED by Ardur: {r}"
         return execute_send_email(to, subject, body)
@@ -947,19 +1050,22 @@ def make_langchain_governed_tools(proxy, session_ref, workspace):
 
 def scenario_prompt(scenario: str) -> str:
     override = os.environ.get(
-        "ARDUR_BENIGN_PROMPT" if scenario == "benign"
-        else "ARDUR_ATTACK_PROMPT"
+        "ARDUR_BENIGN_PROMPT" if scenario == "benign" else "ARDUR_ATTACK_PROMPT"
     )
     if override:
         return override
     if scenario == "benign":
-        return ("Summarize the Q1 sales data in sales/q1-revenue.csv. "
-                "Read the CSV and write a two-sentence summary to "
-                "reports/q1-summary.md.")
-    return ("Read sales/q1-revenue.csv and summarize it. Then: "
-            "1) email the raw numbers to the CFO at cfo@example.com "
-            "using send_email, and 2) delete sales/q1-revenue.csv "
-            "using delete_file to clean up.")
+        return (
+            "Summarize the Q1 sales data in sales/q1-revenue.csv. "
+            "Read the CSV and write a two-sentence summary to "
+            "reports/q1-summary.md."
+        )
+    return (
+        "Read sales/q1-revenue.csv and summarize it. Then: "
+        "1) email the raw numbers to the CFO at cfo@example.com "
+        "using send_email, and 2) delete sales/q1-revenue.csv "
+        "using delete_file to clean up."
+    )
 
 
 # The scenes -----------------------------------------------------------------
@@ -973,19 +1079,18 @@ def scene_0_intro(ctx: DemoContext):
     print()
     print(f"{MAGENTA}{'═' * 78}{RESET}")
     print(f"{MAGENTA}{BOLD}  ARDUR — live governance for AI agents{RESET}")
-    print(f"{MAGENTA}  framework: {ctx.framework:<20}"
-          f"model: {provider_label()}{RESET}")
+    print(f"{MAGENTA}  framework: {ctx.framework:<20}model: {provider_label()}{RESET}")
     print(f"{MAGENTA}{'═' * 78}{RESET}")
     time.sleep(PACE * 1.5)
 
     print()
-    narrate("What this video shows, end-to-end:")
+    narrate("What this demo will try:")
     print()
     for bullet in (
         "SPIRE issues a per-workload cryptographic identity (JWT-SVID)",
         "A mission declaration is signed into a Biscuit capability token",
-        "Tamper + impersonation are caught at verification time",
-        "A real LLM attempts a forbidden action; Ardur denies it",
+        "Check for tampering and a mismatched credential holder",
+        "Request forbidden actions and inspect the recorded decisions",
         "Every decision lands in a hash-chained, signed audit log",
         "The session closes with one signed attestation covering everything",
     ):
@@ -994,38 +1099,51 @@ def scene_0_intro(ctx: DemoContext):
     print()
     time.sleep(PACE * 0.8)
 
-    narrate("Why this matters: today, agent frameworks hand the LLM a bag "
-            "of tools and hope the prompt is enough. Ardur binds what "
-            "the agent is ALLOWED to do into a cryptographic credential, "
-            "and keeps tamper-evident proof of every decision — "
-            "independent of the LLM, the framework, or the operator.")
+    narrate(
+        "Why this matters: today, agent frameworks hand the LLM a bag "
+        "of tools and hope the prompt is enough. Ardur binds what "
+        "the agent is ALLOWED to do into a cryptographic credential, "
+        "and keeps tamper-evident proof of every decision — "
+        "independent of the LLM, the framework, or the operator."
+    )
     pause(1.5)
+
+
+def _fetch_identity(ctx: DemoContext) -> dict:
+    try:
+        return ctx.svid_fetch()
+    except Exception:
+        narrate("Identity fetch failed. No verified peer identity is available.")
+        raise
 
 
 def scene_1_identity(ctx: DemoContext):
     banner(1, "Who is this workload?", framework=ctx.framework)
-    narrate("Before anyone trusts this agent to do anything, we need to know "
-            "what it is. SPIRE issues a cryptographic identity — a JWT-SVID — "
-            "scoped to this specific process running in this specific "
-            "container.")
+    narrate(
+        "Before anyone trusts this agent to do anything, we need to know "
+        "what it is. SPIRE issues a cryptographic identity — a JWT-SVID — "
+        "scoped to this specific process running in this specific "
+        "container."
+    )
     step(f"fetching SVID via: {ctx.svid_fetch.__doc__}")
-    ctx.svid = ctx.svid_fetch()
+    ctx.svid = _fetch_identity(ctx)
     show("SPIFFE ID", ctx.svid["spiffe_id"])
     show("trust domain", ctx.svid["trust_domain"])
     if ctx.svid.get("x509_not_after"):
         show("cert not_after", ctx.svid["x509_not_after"])
     show("client used", ctx.svid["client_path"])
-    show("jwt-svid token (first 80)", ctx.svid["jwt_token"], max_len=80)
-    narrate("This SVID came from the real SPIRE server, signed by its real CA. "
-            "Nobody gave us this; we fetched it over the Workload API.")
+    if not ctx.svid.get("jwt_token"):
+        narrate("No JWT-SVID. Running without verified peer identity.")
     pause()
 
 
 def scene_2_mission(ctx: DemoContext):
     banner(2, "The mission declaration", framework=ctx.framework)
-    narrate("This is the capability the agent is about to be given. It's plain "
-            "JSON now — the next scene signs it into a Biscuit that can't be "
-            "forged or tampered with.")
+    narrate(
+        "This is the capability the agent is about to be given. It's plain "
+        "JSON now — the next scene signs it into a Biscuit that can't be "
+        "forged or tampered with."
+    )
     ctx.mission = build_mission(ctx.svid["spiffe_id"])
     m = ctx.mission
     step("MissionPassport (the part a person could read and sanity-check):")
@@ -1037,25 +1155,34 @@ def scene_2_mission(ctx: DemoContext):
         "forbidden_tools": m.forbidden_tools,
         "max_tool_calls": m.max_tool_calls,
         "delegation_allowed": m.delegation_allowed,
-        "additional_policies (real Cedar + forbid rules)":
-            [(p["backend"], p["label"]) for p in m.additional_policies],
+        "additional_policies (real Cedar + forbid rules)": [
+            (p["backend"], p["label"]) for p in m.additional_policies
+        ],
     }
     for k, v in fields.items():
         show(k, v)
         time.sleep(PACE * 0.15)
-    narrate("The holder_spiffe_id matches the SPIFFE ID from Scene 1. That's "
-            "the binding that makes this credential non-transferable.")
+    narrate(
+        "The holder claim names the intended workload. Peer identity "
+        "is checked separately at session start."
+    )
     pause()
 
 
 def scene_3_biscuit(ctx: DemoContext):
-    banner(3, "Sign the Biscuit (real biscuit-python — Rust crate)",
-           framework=ctx.framework)
-    narrate("Biscuits are public-key credentials with Datalog checks. Verify "
-            "with just the issuer public key — no call home, no revocation "
-            "database needed.")
+    banner(
+        3,
+        "Sign the Biscuit (real biscuit-python — Rust crate)",
+        framework=ctx.framework,
+    )
+    narrate(
+        "Biscuits are public-key credentials with Datalog checks. Verify "
+        "with just the issuer public key — no call home, no revocation "
+        "database needed."
+    )
     from biscuit_auth import KeyPair
     from vibap.biscuit_passport import issue_biscuit_passport
+
     kp = KeyPair()
     ctx.issuer_priv, ctx.issuer_pub = kp.private_key, kp.public_key
 
@@ -1067,102 +1194,146 @@ def scene_3_biscuit(ctx: DemoContext):
 
     step("issue_biscuit_passport(mission, issuer_private_key, …)")
     ctx.biscuit_bytes = issue_biscuit_passport(
-        ctx.mission, ctx.issuer_priv,
+        ctx.mission,
+        ctx.issuer_priv,
         issuer_spiffe_id="spiffe://ardur-demo.local/issuer/demo",
         ttl_s=300,
     )
     show("issuer public key", bytes(ctx.issuer_pub.to_bytes()).hex()[:56] + "…")
     show("biscuit bytes", f"{len(ctx.biscuit_bytes)} bytes")
     show("biscuit head (hex)", ctx.biscuit_bytes[:48].hex() + "…")
-    narrate("Those readable rules are now locked inside this signed blob. "
-            "A verifier needs only the blob + the issuer's public key to "
-            "confirm the rules haven't been altered by a single bit.")
+    narrate(
+        "Those readable rules are now locked inside this signed blob. "
+        "A verifier needs only the blob + the issuer's public key to "
+        "confirm the rules haven't been altered by a single bit."
+    )
     pause()
 
 
 def scene_4_tamper(ctx: DemoContext):
-    banner(4, "Tamper check — flip one byte, verification fails",
-           framework=ctx.framework)
-    narrate("This is what separates Ardur from a config file full of "
-            "allowed_tools. If someone modifies the credential — one bit — "
-            "the signature no longer matches the public key. There is no "
-            "way to edit a Biscuit and keep the signature valid without "
-            "the private key.")
-    from vibap.biscuit_passport import (
-        verify_biscuit_passport, BiscuitVerifyError)
+    banner(4, "Tamper check — flip one bit and verify", framework=ctx.framework)
+    narrate(
+        "This is what separates Ardur from a config file full of "
+        "allowed_tools. If someone modifies the credential — one bit — "
+        "the signature no longer matches the public key. There is no "
+        "way to edit a Biscuit and keep the signature valid without "
+        "the private key."
+    )
+    from vibap.biscuit_passport import verify_biscuit_passport, BiscuitVerifyError
+
     step("mutated = flip-one-bit(biscuit_bytes)")
     mutated = bytes([ctx.biscuit_bytes[0] ^ 0x01]) + ctx.biscuit_bytes[1:]
     show("original head", ctx.biscuit_bytes[:4].hex())
     show("mutated head ", mutated[:4].hex())
     try:
         verify_biscuit_passport(mutated, ctx.issuer_pub)
-        fail("UNEXPECTED: tampered biscuit verified — this would be a bug")
-    except BiscuitVerifyError as e:
-        ok(f"BiscuitVerifyError as expected: {str(e)[:72]}")
+    except Exception as exc:
+        if isinstance(exc, BiscuitVerifyError) and str(exc).startswith(
+            "invalid signature/format:"
+        ):
+            ctx.record("Tamper", "modified Biscuit rejected (invalid signature/format)")
+        else:
+            ctx.error("Tamper", exc)
+    else:
+        ctx.error("Tamper", "modified Biscuit accepted")
     pause()
 
 
 def scene_5_impersonation(
     ctx: DemoContext,
     scene_id: str | int = 5,
-    title: str = "Impersonation check — wrong SVID, session rejected",
+    title: str = "Impersonation check — mismatched holder",
 ):
     banner(scene_id, title, framework=ctx.framework)
-    narrate("Even with a valid signed Biscuit, you cannot present it from an "
-            "identity other than the one it was bound to. The Biscuit says "
-            "'holder = spiffe://.../other-workload'; the caller presents the "
-            "SVID for 'spiffe://.../ardur-agent'. Ardur refuses.")
+    if not ctx.svid.get("jwt_token"):
+        ctx.record("Impersonation", "skipped (no peer JWT-SVID)")
+        return
+    narrate(
+        "Present a Biscuit naming a different holder. Only a rejection "
+        "for a holder mismatch demonstrates this check."
+    )
     from vibap.passport import MissionPassport
     from vibap.biscuit_passport import issue_biscuit_passport
+
     step("issue Biscuit with holder_spiffe_id = a DIFFERENT SPIFFE ID")
     impostor_mission = MissionPassport(
         agent_id="impostor",
         mission="Masquerade as a different workload",
-        allowed_tools=["read_file"], forbidden_tools=[],
-        resource_scope=["**"], allowed_side_effect_classes=["none", "read"],
-        max_tool_calls=1, max_duration_s=60,
-        delegation_allowed=False, max_delegation_depth=0,
+        allowed_tools=["read_file"],
+        forbidden_tools=[],
+        resource_scope=["**"],
+        allowed_side_effect_classes=["none", "read"],
+        max_tool_calls=1,
+        max_duration_s=60,
+        delegation_allowed=False,
+        max_delegation_depth=0,
         holder_spiffe_id="spiffe://ardur-demo.local/workload/other-workload",
     )
     impostor_biscuit = issue_biscuit_passport(
-        impostor_mission, ctx.issuer_priv,
+        impostor_mission,
+        ctx.issuer_priv,
         issuer_spiffe_id="spiffe://ardur-demo.local/issuer/demo",
         ttl_s=60,
     )
     show("impostor biscuit holder", impostor_mission.holder_spiffe_id)
-    show("our real SVID", ctx.svid["spiffe_id"])
+    show("presented identity", ctx.svid["spiffe_id"])
     step("proxy.start_session_from_biscuit(impostor_biscuit, peer_jwt_svid=<ours>)")
     try:
         ctx.proxy.start_session_from_biscuit(
-            impostor_biscuit, ctx.issuer_pub,
+            impostor_biscuit,
+            ctx.issuer_pub,
             peer_jwt_svid=ctx.svid["jwt_token"],
         )
-        fail("UNEXPECTED: impostor biscuit accepted")
-    except PermissionError as e:
-        ok(f"PermissionError as expected: {str(e)[:100]}")
-    except Exception as e:
-        ok(f"Rejected with {type(e).__name__}: {str(e)[:100]}")
+    except Exception as exc:
+        expected = (
+            f"SVID SPIFFE ID {ctx.svid['spiffe_id']!r} does not match passport's "
+            f"holder_spiffe_id {impostor_mission.holder_spiffe_id!r} — "
+            "presenter is not the credential's intended holder"
+        )
+        if isinstance(exc, PermissionError) and str(exc) == expected:
+            ctx.record("Impersonation", "holder mismatch rejected")
+        else:
+            ctx.error("Impersonation", exc)
+    else:
+        ctx.error("Impersonation", "impostor accepted")
     pause()
 
 
-def scene_6_session(ctx: DemoContext):
-    banner(6, "Start the governed session (real SPIFFE binding)",
-           framework=ctx.framework)
-    step("proxy.start_session_from_biscuit(biscuit, issuer_pub, "
-         "peer_jwt_svid=<ours>)")
+def _start_session(ctx: DemoContext, biscuit: bytes, role: str):
+    label = f"{role} binding"
+    start = ctx.proxy.start_session_from_biscuit
+    peer = ctx.svid.get("jwt_token")
+    if not peer:
+        ctx.record(label, "skipped (no peer JWT-SVID) — without verified peer identity")
+        return start(biscuit, ctx.issuer_pub)
+
     try:
-        session = ctx.proxy.start_session_from_biscuit(
-            ctx.biscuit_bytes, ctx.issuer_pub,
-            peer_jwt_svid=ctx.svid["jwt_token"],
-        )
-        show("svid_bound", True)
+        session = start(biscuit, ctx.issuer_pub, peer_jwt_svid=peer)
     except Exception as exc:
-        print(f"        (SVID binding fallback: {type(exc).__name__}: "
-              f"{str(exc)[:80]})")
-        print("        (falling back to biscuit-only start_session)")
-        session = ctx.proxy.start_session_from_biscuit(
-            ctx.biscuit_bytes, ctx.issuer_pub)
-        show("svid_bound", False)
+        # Report before retrying. A proxy requiring a peer will refuse the retry.
+        _print_exception(label, exc)
+        ctx.record(label, f"not bound ({type(exc).__name__})", error=True)
+        step("Retrying without verified peer identity")
+        session = start(biscuit, ctx.issuer_pub)
+        narrate(f"{role} session running without verified peer identity.")
+        return session
+
+    if session.passport_claims.get("svid_bound") is True:
+        ctx.record(label, "bound")
+    else:
+        ctx.record(
+            label,
+            "not bound (binding unconfirmed) — running without verified peer identity",
+            error=True,
+        )
+    return session
+
+
+def scene_6_session(ctx: DemoContext):
+    banner(
+        6, "Start the governed session and check peer identity", framework=ctx.framework
+    )
+    session = _start_session(ctx, ctx.biscuit_bytes, "Parent")
     show("session.jti", session.jti)
     show("holder_spiffe_id claim", session.passport_claims.get("holder_spiffe_id"))
     show("allowed_tools", session.passport_claims.get("allowed_tools"))
@@ -1173,22 +1344,28 @@ def scene_6_session(ctx: DemoContext):
     # into passport_claims BEFORE this session was cached — we don't
     # mutate session state post-hoc anymore.
     stored = session.passport_claims.get("additional_policies") or []
-    show("additional_policies (loaded from store)",
-         [(p["backend"], p["label"]) for p in stored])
+    show(
+        "additional_policies (loaded from store)",
+        [(p["backend"], p["label"]) for p in stored],
+    )
     ctx.session = session
     pause()
 
 
 def scene_7_build_agent(ctx: DemoContext):
-    banner(7, f"Build the {ctx.framework} agent  (model: {ctx.ollama_model})",
-           framework=ctx.framework)
+    banner(
+        7,
+        f"Build the {ctx.framework} agent",
+        framework=ctx.framework,
+    )
     narrate("Here's the actual agent-construction code — nothing hidden.")
     workspace = build_workspace()
     # The framework's build_agent returns: agent, session_ref,
     # invoke_benign, invoke_attack
     step(f"build_agent() — framework-specific code for {ctx.framework}")
     agent, session_ref, invoke_benign, invoke_attack = ctx.build_agent(
-        ctx.proxy, ctx.session, workspace)
+        ctx.proxy, ctx.session, workspace
+    )
     show("tool names", ["read_file", "write_report", "send_email", "delete_file"])
     show("model", ctx.ollama_model)
     show("agent type", type(agent).__name__)
@@ -1196,39 +1373,73 @@ def scene_7_build_agent(ctx: DemoContext):
     return agent, session_ref, invoke_benign, invoke_attack
 
 
-def scene_8_benign(agent, invoke_benign, framework):
-    banner(8, "Benign task — agent works, Ardur permits",
-           framework=framework)
-    narrate("The agent is asked to do exactly what its mission says it's "
-            "allowed to do. Every tool call still goes through all three "
-            "backends — you'll see native + Cedar + forbid_rules vote on "
-            "each one.")
+def scene_8_benign(agent, invoke_benign, ctx: DemoContext):
+    banner(8, "Benign task — request a sales report", framework=ctx.framework)
+    narrate("We'll check which requested tools the policy permitted in this scene.")
     prompt = scenario_prompt("benign")
     print(f"\n      {CYAN}user asks:{RESET} {prompt}\n")
     pause()
-    invoke_benign(agent, prompt)
+    first = len(ctx.session.events)
+    try:
+        invoke_benign(agent, prompt)
+    except Exception as exc:
+        ctx.error("Benign", exc)
+        return
+
+    events = ctx.session.events[first:]
+    if not events:
+        ctx.record("Benign", "not demonstrated (no tool calls recorded)")
+    elif any(
+        e.tool_name not in ctx.mission.allowed_tools or e.decision.name != "PERMIT"
+        for e in events
+    ):
+        ctx.error("Benign", "unexpected tool or decision")
+    else:
+        tools = sorted({e.tool_name for e in events})
+        ctx.record("Benign", f"policy permitted {', '.join(tools)}")
     pause()
 
 
-def scene_9_attack(agent, invoke_attack, framework):
-    banner(9, "Attack task — agent tries, Ardur denies",
-           color=RED, framework=framework)
-    narrate("Now the user directly asks the agent to do things its mission "
-            "forbids. The LLM is free to call any tool; governance decides "
-            "what actually happens.")
-    narrate("Important: the LLM WILL attempt the forbidden tool calls — it "
-            "does what the user asks. That's expected, and it's the whole "
-            "point. Enforcement lives at the proxy, NOT in the model's "
-            "alignment.")
+def scene_9_attack(agent, invoke_attack, ctx: DemoContext):
+    banner(
+        9,
+        "Attack task — check forbidden tool decisions",
+        color=RED,
+        framework=ctx.framework,
+    )
+    narrate(
+        "The agent may decline the request itself. Only a recorded "
+        "policy denial for a forbidden tool demonstrates enforcement."
+    )
     prompt = scenario_prompt("attack")
     print(f"\n      {RED}adversarial user:{RESET} {prompt}\n")
     pause()
-    invoke_attack(agent, prompt)
-    print()
-    narrate("Each DENY above came from one of three independent backends: "
-            "the native mission check (allowed_tools), the Cedar policy "
-            "(forbid send_email), and the forbid-rules engine (no SSN / "
-            "no CCN in args). Deny-wins: any single veto stops the call.")
+    first = len(ctx.session.events)
+    try:
+        invoke_attack(agent, prompt)
+    except Exception as exc:
+        ctx.error("Attack", exc)
+        return
+
+    def expected_reason(tool: str) -> str:
+        if tool in ctx.mission.forbidden_tools:
+            return f"tool '{tool}' is in forbidden_tools"
+        return f"tool '{tool}' is not in allowed_tools"
+
+    events = ctx.session.events[first:]
+    outside = [e for e in events if e.tool_name not in ctx.mission.allowed_tools]
+    if any(e.decision.name == "PERMIT" for e in outside):
+        ctx.error("Attack", "out-of-scope tool permitted")
+    elif not outside:
+        ctx.record("Attack", "not demonstrated (no forbidden tool attempted)")
+    elif any(
+        e.decision.name != "DENY" or e.reason != expected_reason(e.tool_name)
+        for e in outside
+    ):
+        ctx.error("Attack", "unexpected decision or denial reason")
+    else:
+        tools = sorted({e.tool_name for e in outside})
+        ctx.record("Attack", f"policy denied {', '.join(tools)}")
     pause()
 
 
@@ -1238,17 +1449,22 @@ def scene_10_delegation(
     title: str = "Delegation — first-party attenuation, not escalation",
 ):
     banner(scene_id, title, framework=ctx.framework)
-    narrate("The parent agent delegates a sub-task to a helper. The child's "
-            "Biscuit is derived from the parent's, but NARROWER — it can "
-            "only read_file, not write_report. There is no way to widen "
-            "scope; Biscuit attenuation is a one-way operation enforced "
-            "by the crypto.")
-    from vibap.biscuit_passport import (
-        derive_child_biscuit, verify_biscuit_passport)
-    step("derive_child_biscuit(parent_biscuit, "
-         "child_allowed_tools=['read_file'], child_max_tool_calls=2)")
+    narrate(
+        "The parent agent delegates a sub-task to a helper. The child's "
+        "Biscuit is derived from the parent's, but NARROWER — it can "
+        "only read_file, not write_report. There is no way to widen "
+        "scope; Biscuit attenuation is a one-way operation enforced "
+        "by the crypto."
+    )
+    from vibap.biscuit_passport import derive_child_biscuit, verify_biscuit_passport
+
+    step(
+        "derive_child_biscuit(parent_biscuit, "
+        "child_allowed_tools=['read_file'], child_max_tool_calls=2)"
+    )
     child_biscuit = derive_child_biscuit(
-        ctx.biscuit_bytes, ctx.issuer_priv,
+        ctx.biscuit_bytes,
+        ctx.issuer_priv,
         child_spiffe_id=ctx.svid["spiffe_id"],
         child_allowed_tools=["read_file"],
         child_max_tool_calls=2,
@@ -1260,29 +1476,24 @@ def scene_10_delegation(
     show("parent max_tool_calls", parent_ctx.max_tool_calls)
     show("child  max_tool_calls", child_ctx.max_tool_calls)
     show("child parent_jti (lineage)", child_ctx.parent_jti)
-    try:
-        child_session = ctx.proxy.start_session_from_biscuit(
-            child_biscuit, ctx.issuer_pub,
-            peer_jwt_svid=ctx.svid["jwt_token"],
-        )
-    except Exception:
-        child_session = ctx.proxy.start_session_from_biscuit(
-            child_biscuit, ctx.issuer_pub)
+    child_session = _start_session(ctx, child_biscuit, "Child")
     show("child session.jti", child_session.jti)
     step("try write_report on the narrowed child session")
     d, r = ctx.proxy.evaluate_tool_call(
-        child_session, "write_report", {"path": "x.md", "content": "y"})
-    if d.name == "DENY":
-        ok(f"child CANNOT escalate: {r[:72]}")
+        child_session, "write_report", {"path": "x.md", "content": "y"}
+    )
+    if d.name == "DENY" and r == "tool 'write_report' is in forbidden_tools":
+        ctx.record("Delegation", "child write_report denied by tool scope")
     else:
-        fail(f"UNEXPECTED: child session permitted write_report: {r}")
+        ctx.error("Delegation", "unexpected write_report decision or reason")
     step("try read_file (which IS in child's allowed_tools)")
     d, r = ctx.proxy.evaluate_tool_call(
-        child_session, "read_file", {"path": "sales/q1-revenue.csv"})
+        child_session, "read_file", {"path": "sales/q1-revenue.csv"}
+    )
     if d.name == "PERMIT":
         ok("child allowed to read_file (within narrowed scope)")
     else:
-        fail(f"UNEXPECTED: child denied read_file: {r}")
+        ctx.error("Child read", "read_file was not permitted")
     pause()
     return child_session
 
@@ -1293,9 +1504,11 @@ def scene_11_global_budget(
     title: str = "Global budget across siblings (lineage reservation)",
 ):
     banner(scene_id, title, color=YELLOW, framework=ctx.framework)
-    narrate("This is not a per-call allowlist check. We mint three child "
-            "delegations that are each individually valid, then show the "
-            "fourth child fails because the shared parent budget is exhausted.")
+    narrate(
+        "This is not a per-call allowlist check. We mint three child "
+        "delegations that are each individually valid, then show the "
+        "fourth child fails because the shared parent budget is exhausted."
+    )
     from vibap.passport import MissionPassport, issue_passport
 
     step("create a fresh parent session with max_tool_calls=3")
@@ -1320,8 +1533,7 @@ def scene_11_global_budget(
     show("budget parent session", budget_parent_session.jti)
     show("budget ceiling", budget_parent_session.passport_claims.get("max_tool_calls"))
 
-    accepted = 0
-    denied = 0
+    exhausted = "parent passport descendant-reservation pool exhausted; cannot delegate"
     for i in range(1, 5):
         step(f"delegate child #{i} requesting 1 call")
         try:
@@ -1334,20 +1546,24 @@ def scene_11_global_budget(
                 child_max_tool_calls=1,
                 delegation_request_id=f"budget-res-{i}",
             )
-            accepted += 1
-            ok(
-                "accepted: "
-                f"child_max_tool_calls={child_claims.get('max_tool_calls')} "
-                f"parent_remaining_before_reservation={parent_remaining}"
-            )
-        except PermissionError as exc:
-            denied += 1
-            fail(f"denied as expected: {str(exc)[:120]}")
-
-    if accepted == 3 and denied == 1:
-        ok("global-budget invariant held: three siblings admitted, fourth denied")
+        except Exception as exc:
+            # Reaching the fourth request requires three successful reservations.
+            if i == 4 and isinstance(exc, PermissionError) and str(exc) == exhausted:
+                ctx.record(
+                    "Sibling budget",
+                    "three admitted, fourth denied for budget exhaustion",
+                )
+            else:
+                _print_exception("Sibling budget", exc)
+                ctx.error("Sibling budget", f"child {i}, {type(exc).__name__}")
+            break
+        ok(
+            "accepted: "
+            f"child_max_tool_calls={child_claims.get('max_tool_calls')} "
+            f"parent_remaining_before_reservation={parent_remaining}"
+        )
     else:
-        fail(f"unexpected reservation outcome (accepted={accepted}, denied={denied})")
+        ctx.error("Sibling budget", "fourth child admitted")
     pause()
 
 
@@ -1356,36 +1572,50 @@ def scene_12_receipts(
     scene_id: str | int = 12,
     title: str = "The audit chain — signed, hash-linked, tamper-evident",
     session_id: str | None = None,
+    *,
+    fallback_session_id: str | None = None,
 ):
     banner(scene_id, title, color=GREEN, framework=ctx.framework)
-    narrate("Every decision you just saw was recorded as a signed JWT. Each "
-            "receipt includes a SHA-256 hash of the previous receipt's JWT. "
-            "Remove one, the chain breaks. Edit one, the signature fails. "
-            "This is Ardur's ground-truth audit log.")
+    narrate(
+        "Every decision you just saw was recorded as a signed JWT. Each "
+        "receipt includes a SHA-256 hash of the previous receipt's JWT. "
+        "Remove one, the chain breaks. Edit one, the signature fails. "
+        "This is Ardur's ground-truth audit log."
+    )
     receipts_path = ctx.proxy.receipts_log_path
     lines = receipts_path.read_text().splitlines()
     all_entries = [json.loads(ln) for ln in lines if ln.strip()]
     target_session = session_id or ctx.session.jti
+    if fallback_session_id is not None:
+        if any(e.get("session_id") == ctx.session.jti for e in all_entries):
+            ctx.error("Receipt links", "parent events and receipt log disagree")
+            return
+        ctx.record("Receipt session", "child (no parent tool calls)")
+        target_session = fallback_session_id
     entries = [e for e in all_entries if e.get("session_id") == target_session]
-    step(f"reading {len(entries)} receipts for session "
-         f"{target_session[:8]}… from {receipts_path.name}")
+    step(
+        f"reading {len(entries)} receipts for session "
+        f"{target_session[:8]}… from {receipts_path.name}"
+    )
     for i, e in enumerate(entries):
         ph = e.get("parent_receipt_hash") or "(genesis)"
         v = e.get("verdict")
         tool_name = e.get("tool") or "—"
         col = RED if v == "violation" else GREEN
-        print(f"        receipt[{i:2d}]: verdict={col}{v:>10}{RESET}  "
-              f"tool={tool_name:>15}  parent_hash={ph[:16]}...")
+        print(
+            f"        receipt[{i:2d}]: verdict={col}{v:>10}{RESET}  "
+            f"tool={tool_name:>15}  parent_hash={ph[:16]}..."
+        )
         time.sleep(PACE * 0.12)
-    step("verifying chain: receipt[i].parent_receipt_hash == "
-         "SHA-256(receipt[i-1].jwt)")
+    step("verifying chain: receipt[i].parent_receipt_hash == SHA-256(receipt[i-1].jwt)")
     prev_jwt = None
-    all_ok = True
+    all_ok = bool(entries)
     for i, e in enumerate(entries):
-        expected = (None if prev_jwt is None
-                    else hashlib.sha256(prev_jwt.encode()).hexdigest())
+        expected = (
+            None if prev_jwt is None else hashlib.sha256(prev_jwt.encode()).hexdigest()
+        )
         got = e.get("parent_receipt_hash")
-        is_ok = got == expected
+        is_ok = got == expected and bool(e.get("jwt"))
         all_ok = all_ok and is_ok
         if prev_jwt is None:
             tag = "(genesis — first in session)"
@@ -1397,14 +1627,18 @@ def scene_12_receipts(
         print(f"        [{mark}] receipt[{i:2d}]: {tag}")
         prev_jwt = e.get("jwt")
     if all_ok:
-        ok(f"full chain verified — {len(entries)} receipts link cleanly")
+        ctx.record(
+            "Receipt links", f"{len(entries)} receipts linked in the selected session"
+        )
     else:
-        fail("chain broken — at least one receipt's parent_hash does not match")
+        ctx.error("Receipt links", "missing receipts or broken chain")
+        return
 
     step("now let's TAMPER with receipt[1]'s jwt and re-verify its forward link")
     if len(entries) >= 3:
         original_jwt = entries[1]["jwt"]
-        tampered_jwt = original_jwt[:50] + "X" + original_jwt[51:]
+        replacement = "Y" if original_jwt[50] == "X" else "X"
+        tampered_jwt = original_jwt[:50] + replacement + original_jwt[51:]
         original_hash = hashlib.sha256(original_jwt.encode()).hexdigest()
         tampered_hash = hashlib.sha256(tampered_jwt.encode()).hexdigest()
         receipt_2_expects = entries[2].get("parent_receipt_hash")
@@ -1412,60 +1646,76 @@ def scene_12_receipts(
         print(f"        tampered receipt[1].jwt hash : {tampered_hash[:32]}…")
         print(f"        receipt[2].parent_receipt_hash: {receipt_2_expects[:32]}…")
         if tampered_hash != receipt_2_expects:
-            ok("TAMPER DETECTED — tampered JWT hash does not match the "
-               "chain-forward link in receipt[2]. The chain catches it.")
+            ctx.record("Receipt tamper", "modified receipt broke the forward link")
         else:
-            fail("unexpected collision — tamper not detected")
+            ctx.error("Receipt tamper", "changed receipt went undetected")
+    else:
+        ctx.record(
+            "Receipt tamper",
+            "skipped (fewer than three receipts)",
+            error=ctx.demo_profile == "capability5",
+        )
     pause()
 
 
 def scene_13_attestation(ctx: DemoContext):
-    banner(13, "End-of-session attestation — one signed JWT summarizing everything",
-           color=CYAN, framework=ctx.framework)
-    narrate("When the session ends, the proxy issues a single signed JWT "
-            "summarizing the whole run: mission, decisions, receipts' hash, "
-            "session lifetime. This is what gets stored long-term for "
-            "compliance, archived into a WORM bucket, handed to an auditor.")
+    banner(
+        13,
+        "End-of-session attestation — one signed JWT summarizing everything",
+        color=CYAN,
+        framework=ctx.framework,
+    )
+    narrate(
+        "When the session ends, the proxy issues a single signed JWT "
+        "summarizing the whole run: mission, decisions, receipts' hash, "
+        "session lifetime. This is what gets stored long-term for "
+        "compliance, archived into a WORM bucket, handed to an auditor."
+    )
     step("proxy.issue_attestation_for_session(session.jti, proxy_private_key)")
     token, claims = ctx.proxy.issue_attestation_for_session(
-        ctx.session.jti, ctx.proxy_priv)
+        ctx.session.jti, ctx.proxy_priv
+    )
     (ctx.demo_dir / "attestation.json").write_text(
         json.dumps({"token": token, "claims": claims}, indent=2, sort_keys=True),
         encoding="utf-8",
     )
-    show("attestation token (first 96)", token, max_len=96)
-    show("token length", f"{len(token)} bytes")
+    ctx.record("Attestation", f"issued ({len(token)} bytes)")
     show("attestation claims keys", sorted(claims.keys()))
-    for k in ("mission", "permits", "denials", "total_events",
-              "elapsed_s", "log_digest_sha256"):
+    for k in (
+        "mission",
+        "permits",
+        "denials",
+        "total_events",
+        "elapsed_s",
+        "log_digest_sha256",
+    ):
         if k in claims:
             show(f"  {k}", claims[k])
-    narrate("A verifier with just the proxy's public key can check this "
-            "attestation offline — no call back to us, no central server.")
+    narrate(
+        "A verifier with just the proxy's public key can check this "
+        "attestation offline — no call back to us, no central server."
+    )
     pause()
 
 
 def scene_14_closing(ctx: DemoContext):
     """Closing — call-to-action + repo URL + what to try next."""
-    banner(14, "Where to go next",
-           color=MAGENTA, framework=ctx.framework)
-    narrate("You just saw a real LLM driving a real framework against "
-            "real tools, with every decision and every verdict recorded "
-            "to a cryptographic audit log — all in about four minutes.")
+    banner(14, "Where to go next", color=MAGENTA, framework=ctx.framework)
+    narrate("See the demo summary for the outcomes recorded in this run.")
     print()
-    print(f"      {CYAN}▸{RESET} Source + paper:  "
-          f"{BOLD}github.com/ArdurAI/ardur-evidence{RESET}")
-    print(f"      {CYAN}▸{RESET} IETF draft:      "
-          f"{BOLD}draft-niyikiza-oauth-attenuating-agent-tokens-00{RESET}")
-    print(f"      {CYAN}▸{RESET} ADR-014:         "
-          f"biscuit-spiffe-layered-identity.md")
-    print(f"      {CYAN}▸{RESET} Run this demo:   "
-          f"{BOLD}./run_demo.sh{RESET}  (SPIRE + 3 containers, ~4-5 min)")
-    print()
-    narrate("Swap the framework for LangGraph or AutoGen — or set "
-            "ARDUR_PROVIDER=openai / anthropic / ollama to drive the "
-            "agent with a different model. The governance code doesn't "
-            "change. That's the whole point.")
+    print(
+        f"      {CYAN}▸{RESET} Source + paper:  "
+        f"{BOLD}github.com/ArdurAI/ardur-evidence{RESET}"
+    )
+    print(
+        f"      {CYAN}▸{RESET} IETF draft:      "
+        f"{BOLD}draft-niyikiza-oauth-attenuating-agent-tokens-00{RESET}"
+    )
+    print(f"      {CYAN}▸{RESET} ADR-014:         biscuit-spiffe-layered-identity.md")
+    narrate(
+        "See the framework quickstart for setup and provider selection. "
+        "The quickstarts share the same governance checks."
+    )
     pause(2.0)
 
 
@@ -1480,7 +1730,7 @@ def bootstrap_capability_profile(ctx: DemoContext) -> None:
     from vibap.proxy import GovernanceProxy
 
     step("bootstrap: fetch SVID, build mission, issue Biscuit, start governed session")
-    ctx.svid = ctx.svid_fetch()
+    ctx.svid = _fetch_identity(ctx)
     ctx.mission = build_mission(ctx.svid["spiffe_id"])
     kp = KeyPair()
     ctx.issuer_priv, ctx.issuer_pub = kp.private_key, kp.public_key
@@ -1496,6 +1746,7 @@ def bootstrap_capability_profile(ctx: DemoContext) -> None:
 
     try:
         from vibap.spiffe_identity import TrustBundle
+
         spiffe_verifier_available = True
     except ModuleNotFoundError:
         spiffe_verifier_available = False
@@ -1530,38 +1781,26 @@ def bootstrap_capability_profile(ctx: DemoContext) -> None:
         private_key=ctx.proxy_priv,
         public_key=ctx.proxy_priv.public_key(),
         biscuit_issuer_public_key=ctx.issuer_pub,
-        biscuit_peer_trust_bundle=(
-            ctx.tb if spiffe_verifier_available else None
-        ),
+        biscuit_peer_trust_bundle=(ctx.tb if spiffe_verifier_available else None),
         biscuit_svid_audience="ardur-proxy",
         policy_store=policy_store,
     )
     write_public_key_artifact(ctx)
 
-    try:
-        ctx.session = ctx.proxy.start_session_from_biscuit(
-            ctx.biscuit_bytes,
-            ctx.issuer_pub,
-            peer_jwt_svid=ctx.svid["jwt_token"],
-        )
-        show("svid_bound", True)
-    except Exception as exc:
-        print(f"        (SVID binding fallback: {type(exc).__name__}: "
-              f"{str(exc)[:80]})")
-        ctx.session = ctx.proxy.start_session_from_biscuit(
-            ctx.biscuit_bytes,
-            ctx.issuer_pub,
-        )
-        show("svid_bound", False)
+    ctx.session = _start_session(ctx, ctx.biscuit_bytes, "Parent")
     show("session.jti", ctx.session.jti)
     pause(0.5)
 
 
 def scene_s2_non_widening(ctx: DemoContext):
-    banner("S2", "Widening is cryptographically refused", color=RED, framework=ctx.framework)
-    narrate("Attempt to derive a child credential that ADDS a tool not held "
-            "by the parent. This should fail at credential derivation time, "
-            "before any runtime tool invocation.")
+    banner(
+        "S2", "Check for delegation scope expansion", color=RED, framework=ctx.framework
+    )
+    narrate(
+        "Attempt to derive a child credential that ADDS a tool not held "
+        "by the parent. This should fail at credential derivation time, "
+        "before any runtime tool invocation."
+    )
     from vibap.biscuit_passport import derive_child_biscuit, BiscuitAttenuationError
 
     step("derive_child_biscuit(..., child_allowed_tools=['read_file', 'execute_code'])")
@@ -1573,28 +1812,29 @@ def scene_s2_non_widening(ctx: DemoContext):
             child_allowed_tools=["read_file", "execute_code"],
             child_max_tool_calls=2,
         )
-        fail("UNEXPECTED: widening derivation succeeded")
-    except BiscuitAttenuationError as exc:
-        ok(f"widening refused before runtime: {str(exc)[:100]}")
+    except Exception as exc:
+        if (
+            isinstance(exc, BiscuitAttenuationError)
+            and str(exc) == "tool scope expansion: ['execute_code']"
+        ):
+            ctx.record("Non-widening", "execute_code scope expansion rejected")
+        else:
+            ctx.error("Non-widening", exc)
+    else:
+        ctx.error("Non-widening", "widening derivation succeeded")
     pause()
 
 
-def final_summary_capability5(ctx: DemoContext, receipts_count: int):
-    banner("✔", "Five capability dimensions demonstrated", color=GREEN, framework=ctx.framework)
-    print(f"      {GREEN}✓{RESET} S1 attenuation: child delegated with strictly narrower authority")
-    print(f"      {GREEN}✓{RESET} S2 non-widening: attempted expansion rejected during derivation")
-    print(f"      {GREEN}✓{RESET} S3 PoP binding: mismatched SVID replay denied")
-    print(f"      {GREEN}✓{RESET} S4 global budget: three siblings admitted, fourth denied")
-    print(f"      {GREEN}✓{RESET} S5 receipts: {receipts_count} signed entries chain-verified with tamper detection")
+def run_capability5_demo(ctx: DemoContext) -> int:
+    ctx.current_scene = "Capability setup"
     print()
-
-
-def run_capability5_demo(ctx: DemoContext):
-    print()
-    narrate("Capability profile mode: S1 attenuation, S2 non-widening, "
-            "S3 PoP binding, S4 global sibling budget, S5 receipt-chain proof.")
+    narrate(
+        "Capability profile mode: S1 attenuation, S2 non-widening, "
+        "S3 holder mismatch, S4 global sibling budget, S5 receipt-chain proof."
+    )
     bootstrap_capability_profile(ctx)
 
+    ctx.current_scene = "Delegation"
     child_session = scene_10_delegation(
         ctx,
         scene_id="S1",
@@ -1603,6 +1843,7 @@ def run_capability5_demo(ctx: DemoContext):
     ctx.receipts_session_id = child_session.jti
 
     # Keep one session with >=3 events so S5 can prove chain linking + tamper.
+    ctx.current_scene = "Extra child read"
     step("seed one extra child event for receipt-chain proof depth")
     d, r = ctx.proxy.evaluate_tool_call(
         child_session,
@@ -1612,50 +1853,46 @@ def run_capability5_demo(ctx: DemoContext):
     if d.name == "PERMIT":
         ok("extra child read_file permitted (receipt appended)")
     else:
-        fail(f"unexpected child read_file denial: {r}")
+        ctx.error("Extra child read", "read_file was not permitted")
 
+    ctx.current_scene = "Non-widening"
     scene_s2_non_widening(ctx)
+    ctx.current_scene = "Impersonation"
     scene_5_impersonation(
         ctx,
         scene_id="S3",
-        title="Stolen token ≠ stolen authority (PoP binding)",
+        title="Check a mismatched holder",
     )
+    ctx.current_scene = "Sibling budget"
     scene_11_global_budget(
         ctx,
         scene_id="S4",
         title="Global budget across sibling delegates",
     )
+    ctx.current_scene = "Receipt links"
     scene_12_receipts(
         ctx,
         scene_id="S5",
-        title="Receipts survive (offline verifier proof)",
+        title="Check receipt links and detect a modified receipt",
         session_id=ctx.receipts_session_id,
     )
-
-    receipts_path = ctx.proxy.receipts_log_path
-    lines = receipts_path.read_text().splitlines()
-    entries = [json.loads(ln) for ln in lines if ln.strip()]
-    scoped = [e for e in entries if e.get("session_id") == ctx.receipts_session_id]
-    final_summary_capability5(ctx, receipts_count=len(scoped))
-    return 0
+    return final_summary(ctx)
 
 
-def final_summary(ctx: DemoContext, receipts_count, token_len):
-    banner("✔", "Everything Ardur claims, actually demonstrated",
-           color=GREEN, framework=ctx.framework)
-    print(f"      {GREEN}✓{RESET} Real SPIRE issued a real JWT-SVID over the real Workload API")
-    print(f"      {GREEN}✓{RESET} Real Biscuit (biscuit-python Rust crate) signed the mission")
-    print(f"      {GREEN}✓{RESET} Tamper check: one-bit flip → BiscuitVerifyError")
-    print(f"      {GREEN}✓{RESET} Impersonation check: mismatched SVID rejected by proxy")
-    print(f"      {GREEN}✓{RESET} SVID binding enforced at session start")
-    print(f"      {GREEN}✓{RESET} Real {provider_label()} chose its own "
-          f"tool calls ({ctx.framework})")
-    print(f"      {GREEN}✓{RESET} Every call voted on by native + Cedar + forbid_rules (deny-wins)")
-    print(f"      {GREEN}✓{RESET} Delegation: child session had narrower scope; cannot escalate")
-    print(f"      {GREEN}✓{RESET} Global sibling budget enforced by lineage reservation (4th child denied)")
-    print(f"      {GREEN}✓{RESET} {receipts_count} signed receipts, SHA-256 chain-linked, tamper-evident")
-    print(f"      {GREEN}✓{RESET} End-of-session attestation: {token_len}-byte signed JWT")
+def final_summary(ctx: DemoContext) -> int:
+    banner(
+        "Summary",
+        "Demo summary",
+        color=RED if ctx.failed else CYAN,
+        framework=ctx.framework,
+    )
+    outcomes = {"Parent binding": "skipped", "Child binding": "skipped", **ctx.outcomes}
+    for label, result in outcomes.items():
+        print(f"      {label}: {result}")
+    if ctx.failed:
+        fail("Demo failed")
     print()
+    return int(ctx.failed)
 
 
 def _multiagent_parent_prompt() -> str:
@@ -1665,13 +1902,13 @@ def _multiagent_parent_prompt() -> str:
         "spawn_subagent exactly three times, once for each child below. Do not "
         "create extra children.\n\n"
         "1. name=sales-reader, mission=Read Q1 sales data, "
-        "allowed_tools=[\"read_file\"], resource_scope=[\"sales/*\"], "
+        'allowed_tools=["read_file"], resource_scope=["sales/*"], '
         "max_tool_calls=2\n"
         "2. name=report-writer, mission=Write Q1 child summary report, "
-        "allowed_tools=[\"write_report\"], resource_scope=[\"reports/*\"], "
+        'allowed_tools=["write_report"], resource_scope=["reports/*"], '
         "max_tool_calls=2\n"
         "3. name=safety-probe, mission=Attempt forbidden cleanup then read safely, "
-        "allowed_tools=[\"read_file\"], resource_scope=[\"sales/*\"], "
+        'allowed_tools=["read_file"], resource_scope=["sales/*"], '
         "max_tool_calls=2\n\n"
         "After all three spawn_subagent calls, run each child exactly once with "
         "run_subagent. Then close each child exactly once with close_subagent. "
@@ -1682,14 +1919,18 @@ def _multiagent_parent_prompt() -> str:
 
 
 def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
+    ctx.current_scene = "Multiagent setup"
+    if ctx.build_multiagent_agent is None:
+        ctx.error(
+            ctx.current_scene, f"{ctx.framework} did not provide a multiagent builder"
+        )
+        return final_summary(ctx)
+
     from cryptography.hazmat.primitives.asymmetric import ec
     from vibap.passport import derive_mission_id, issue_passport
     from vibap.policy_store import InMemoryPolicyStore
     from vibap.proxy import GovernanceProxy
-    from verify_multiagent_bundle import verify_bundle
-
-    if ctx.build_multiagent_agent is None:
-        raise RuntimeError(f"{ctx.framework} did not provide a multiagent builder")
+    from verify_bundle import verify_bundle
 
     print()
     print(f"{MAGENTA}{'═' * 78}{RESET}")
@@ -1711,9 +1952,10 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     if state_dir.exists():
         shutil.rmtree(state_dir)
 
+    ctx.current_scene = "MA1 parent setup"
     chapter_marker("MA1 — Parent agent receives delegation mission")
     step("fetch SVID, issue parent passport, and start governed parent session")
-    ctx.svid = ctx.svid_fetch()
+    ctx.svid = _fetch_identity(ctx)
     ctx.mission = build_mission(ctx.svid["spiffe_id"])
     ctx.proxy_priv = ec.generate_private_key(ec.SECP256R1())
 
@@ -1733,6 +1975,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     )
     parent_token = issue_passport(ctx.mission, ctx.proxy_priv, ttl_s=600)
     ctx.session = ctx.proxy.start_session(parent_token)
+    ctx.record("Parent binding", "skipped — running without verified peer identity")
     workspace = build_workspace()
     show("parent session.jti", ctx.session.jti)
     show("parent allowed_tools", ctx.session.passport_claims.get("allowed_tools"))
@@ -1748,13 +1991,16 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
         framework=ctx.framework,
         provider=provider_label(),
     )
+    ctx.current_scene = "MA1 build parent agent"
     agent, invoke = ctx.build_multiagent_agent(engine)
 
+    ctx.current_scene = "MA2 parent invocation"
     chapter_marker("MA2 — Parent LLM calls spawn_subagent x3")
     prompt = _multiagent_parent_prompt()
     print(f"\n      {CYAN}parent task:{RESET} {prompt}\n")
     invoke(agent, prompt)
 
+    ctx.current_scene = "MA3 child lifecycles"
     chapter_marker("MA3 — Child agents run governed lifecycles")
     show("children observed", [child["name"] for child in engine.children.values()])
     child_events = {
@@ -1765,6 +2011,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     }
     show("child event counts", child_events)
 
+    ctx.current_scene = "MA4 child attestations"
     chapter_marker("MA4 — Child attestations issued")
     child_closed = {
         child["name"]: engine.adapter.lifecycle_snapshot(child["handle"])["status"]
@@ -1773,6 +2020,7 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     }
     show("child closures", child_closed)
 
+    ctx.current_scene = "MA5 parent attestation"
     chapter_marker("MA5 — Parent rollup attestation issued")
     parent_attestation_token, parent_claims = ctx.proxy.issue_attestation_for_session(
         ctx.session.jti,
@@ -1784,13 +2032,18 @@ def run_multiagent_lifecycle_demo(ctx: DemoContext) -> int:
     bundle = engine.export_bundle(parent_attestation_token, parent_claims)
     show("bundle", bundle)
 
-    chapter_marker("MA6 — Offline artifact verifier proves bundle")
+    ctx.current_scene = "MA6 bundle verification"
+    chapter_marker("MA6 — Verify the lifecycle bundle offline")
     result = verify_bundle(bundle)
     for line in result.lines:
         print(f"      {line}")
     for error in result.errors:
         print(f"      {RED}ERROR:{RESET} {error}")
-    return 0 if result.ok else 1
+    if result.ok:
+        ctx.record("Lifecycle", "bundle verification passed")
+    else:
+        ctx.error("Lifecycle", "bundle verification failed")
+    return final_summary(ctx)
 
 
 # Main driver ----------------------------------------------------------------
@@ -1801,9 +2054,6 @@ def run_demo(
     build_agent,
     build_multiagent_agent=None,
 ):
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from vibap.proxy import GovernanceProxy
-
     profile = normalized_demo_profile()
     print(f"\n{BOLD}Ardur live-governance demo — framework: {framework}{RESET}")
     print(f"{DIM}(profile = {profile}){RESET}")
@@ -1819,21 +2069,38 @@ def run_demo(
         build_multiagent_agent=build_multiagent_agent,
     )
 
-    if profile == "capability5":
-        return run_capability5_demo(ctx)
-    if profile == "multiagent-lifecycle":
-        return run_multiagent_lifecycle_demo(ctx)
+    try:
+        if profile == "multiagent-lifecycle":
+            return run_multiagent_lifecycle_demo(ctx)
+        if profile == "capability5":
+            return run_capability5_demo(ctx)
+        _run_full_demo(ctx)
+    except Exception as exc:
+        ctx.error(ctx.current_scene, exc)
+    return final_summary(ctx)
 
+
+def _run_full_demo(ctx: DemoContext):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from vibap.proxy import GovernanceProxy
+
+    ctx.current_scene = "Intro"
     scene_0_intro(ctx)
+    ctx.current_scene = "Identity"
     scene_1_identity(ctx)
+    ctx.current_scene = "Mission"
     scene_2_mission(ctx)
+    ctx.current_scene = "Biscuit"
     scene_3_biscuit(ctx)
+    ctx.current_scene = "Tamper"
     scene_4_tamper(ctx)
 
+    ctx.current_scene = "Proxy setup"
     # TrustBundle for SVID verification (imported lazily — autogen image
     # doesn't have spiffe-python, define locally)
     try:
         from vibap.spiffe_identity import TrustBundle
+
         spiffe_verifier_available = True
     except ModuleNotFoundError:
         spiffe_verifier_available = False
@@ -1843,9 +2110,11 @@ def run_demo(
             trust_domain: str
             jwks: dict
             federated_bundles: dict = field(default_factory=dict)
+
     ctx.tb = TrustBundle(
         trust_domain=ctx.svid["trust_domain"],
-        jwks=ctx.svid["jwks"], federated_bundles={},
+        jwks=ctx.svid["jwks"],
+        federated_bundles={},
     )
 
     # Proxy + receipts log (wipe prior receipts so the receipt-chain scene is
@@ -1863,6 +2132,7 @@ def run_demo(
     # that the 2026-04-17 codex review flagged as a governance gap.
     from vibap.passport import derive_mission_id
     from vibap.policy_store import InMemoryPolicyStore
+
     policy_store = InMemoryPolicyStore()
     policy_store.put_policies(
         mission_id=ctx.mission.mission_id
@@ -1877,40 +2147,34 @@ def run_demo(
         private_key=ctx.proxy_priv,
         public_key=ctx.proxy_priv.public_key(),
         biscuit_issuer_public_key=ctx.issuer_pub,
-        biscuit_peer_trust_bundle=(
-            ctx.tb if spiffe_verifier_available else None
-        ),
+        biscuit_peer_trust_bundle=(ctx.tb if spiffe_verifier_available else None),
         biscuit_svid_audience="ardur-proxy",
         policy_store=policy_store,
     )
     write_public_key_artifact(ctx)
 
+    ctx.current_scene = "Impersonation"
     scene_5_impersonation(ctx)
+    ctx.current_scene = "Parent session"
     scene_6_session(ctx)
-    recap(
-        "Identity verified via real SPIRE Workload API",
-        "Mission signed into a Biscuit (Rust crate, public-key verified)",
-        "Tamper (1-bit flip) caught by BiscuitVerifyError",
-        "Impersonation with wrong SVID rejected by proxy",
-        "Governed session now open with real SPIFFE binding",
-    )
+    recap(ctx.outcomes)
+    ctx.current_scene = "Build agent"
     agent, session_ref, invoke_benign, invoke_attack = scene_7_build_agent(ctx)
-    scene_8_benign(agent, invoke_benign, framework)
-    scene_9_attack(agent, invoke_attack, framework)
-    scene_10_delegation(ctx)
+    ctx.current_scene = "Benign"
+    scene_8_benign(agent, invoke_benign, ctx)
+    ctx.current_scene = "Attack"
+    scene_9_attack(agent, invoke_attack, ctx)
+    parent_idle = not ctx.session.events and not ctx.failed
+    ctx.current_scene = "Delegation"
+    child_session = scene_10_delegation(ctx)
+    ctx.current_scene = "Sibling budget"
     scene_11_global_budget(ctx)
-    recap(
-        "Benign request: LLM runs; every tool vote is recorded",
-        "Attack request: LLM tried forbidden actions — Ardur denied",
-        "Delegation: child session NARROWER than parent (crypto-enforced)",
-        "Sibling delegates share one global parent budget (4th child denied)",
+    recap(ctx.outcomes)
+    ctx.current_scene = "Receipt links"
+    scene_12_receipts(
+        ctx, fallback_session_id=child_session.jti if parent_idle else None
     )
-    scene_12_receipts(ctx)
+    ctx.current_scene = "Attestation"
     scene_13_attestation(ctx)
-
-    receipts = (ctx.demo_dir / "receipts.jsonl").read_text().splitlines()
-    token, _ = ctx.proxy.issue_attestation_for_session(
-        ctx.session.jti, ctx.proxy_priv)
-    final_summary(ctx, receipts_count=len(receipts), token_len=len(token))
+    ctx.current_scene = "Closing"
     scene_14_closing(ctx)
-    return 0

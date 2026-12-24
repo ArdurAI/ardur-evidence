@@ -311,13 +311,9 @@ class TestResultDictLifecycle:
         # The binary name (no path) should survive.
         assert cmd[0] == "node"
         # Local paths must be replaced with placeholders.
-        assert home not in cmd[1], (
-            f"Home path leaked in redacted command: {cmd[1]}"
-        )
+        assert home not in cmd[1], f"Home path leaked in redacted command: {cmd[1]}"
         assert "<home>" in cmd[1], f"Expected <home> placeholder, got {cmd[1]}"
-        assert tmp_dir not in cmd[2], (
-            f"Temp path leaked in redacted command: {cmd[2]}"
-        )
+        assert tmp_dir not in cmd[2], f"Temp path leaked in redacted command: {cmd[2]}"
 
     def test_redact_paths_off_preserves_command(self) -> None:
         """Without redact_paths, command is returned verbatim."""
@@ -374,6 +370,7 @@ class TestRunCommandEvidence:
             run_command=["echo", "hi"],
         )
         assert "run_command" not in result
+
     def test_run_command_absent_when_omitted(self) -> None:
         """Backward compat: run_command defaults to None and is not included."""
         result = _build_process_lifecycle_evidence(
@@ -1049,9 +1046,7 @@ class TestRunGovernedLifecycleIntegration:
         pl = d["process_lifecycle"]
         assert "cwd" in pl
         home = os.path.expanduser("~")
-        assert home not in pl["cwd"], (
-            f"Home path leaked in redacted cwd: {pl['cwd']}"
-        )
+        assert home not in pl["cwd"], f"Home path leaked in redacted cwd: {pl['cwd']}"
 
 
 # ── child-process enumeration tests ──────────────────────────────────────────
@@ -1139,7 +1134,7 @@ class TestChildrenInLifecycleEvidence:
         import subprocess
 
         child = subprocess.Popen(
-            ["sleep", "0.5"],
+            ["sleep", "60"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1151,7 +1146,9 @@ class TestChildrenInLifecycleEvidence:
                 launch_wall_clock=time.time(),
                 exit_code=0,
             )
-            for child_entry in result.get("children", []):
+            children = result.get("children", [])
+            assert any(entry["pid"] == child.pid for entry in children)
+            for child_entry in children:
                 assert "pid" in child_entry
                 assert "command" in child_entry
                 assert "started_at" in child_entry
@@ -1161,6 +1158,7 @@ class TestChildrenInLifecycleEvidence:
                 assert isinstance(child_entry["pid"], int)
                 assert isinstance(child_entry["command"], list)
         finally:
+            child.terminate()
             child.wait()
 
 
@@ -1422,40 +1420,33 @@ class TestRecursiveDescendantEnumeration:
             child.wait()
 
     def test_grandchild_has_depth_one(self) -> None:
-        """Grandchildren are captured with depth=1 and correct parent_pid.
-
-        We launch ``sh -c 'sleep 0.5'`` as a child; sh's child (sleep) is
-        our grandchild — depth=1, parent_pid == sh's PID.
-        """
+        """A known grandchild must link to its direct parent at depth zero."""
         import os
         import subprocess
 
         from vibap.run_bridge import _enumerate_child_processes
 
-        # sh -c 'exec sleep 1' will create a direct child (sh) that forks
-        # a grandchild (sleep) — depth=0 for sh, depth=1 for sleep.
-        child = subprocess.Popen(
-            ["sh", "-c", "sleep 0.5"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
+        # Report the grandchild PID after fork. Keep it alive on the input
+        # pipe until the context manager closes stdin and the shell reaps it.
+        with subprocess.Popen(
+            ["sh", "-c", 'exec 3<&0; cat <&3 & echo "$!"; wait'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as child:
+            assert child.stdout is not None
+            grandchild_pid = int(child.stdout.readline())
             result = _enumerate_child_processes(os.getpid())
-            # At minimum, we should see the sh child at depth=0
             assert len(result) >= 1
-            depths = {e["depth"] for e in result}
-            # depth=0 (sh) should always be present
-            assert 0 in depths
-            # If we caught the grandchild (sleep), it should be depth=1.
-            # This is timing-dependent; we verify depth=0 is always correct
-            # and if depth=1 exists, parent_pid links are correct.
-            for entry in result:
-                if entry["depth"] == 1:
-                    # grandchild's parent should be one of the depth=0 entries
-                    parent_pids = {e["pid"] for e in result if e["depth"] == 0}
-                    assert entry["parent_pid"] in parent_pids
-        finally:
-            child.wait()
+            parent_pids = {e["pid"] for e in result if e["depth"] == 0}
+            assert child.pid in parent_pids
+            grandchildren = [e for e in result if e["depth"] == 1]
+            assert any(
+                e["pid"] == grandchild_pid and e["parent_pid"] == child.pid
+                for e in grandchildren
+            )
+            for entry in grandchildren:
+                assert entry["parent_pid"] in parent_pids
 
     def test_depth_count_caps_prevent_runaway(self) -> None:
         """_MAX_DESCENDANT_DEPTH and _MAX_DESCENDANT_COUNT are respected."""

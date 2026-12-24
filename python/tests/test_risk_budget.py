@@ -689,6 +689,7 @@ def test_pruning_terminal_records_preserves_committed_authority(tmp_path: Path) 
     assert result == {"pruned": 2, "quarantined": 0}
     assert snapshot["reservations"] == {}
     assert len(snapshot["tombstones"]) == 2
+    assert snapshot["accounts"]
     assert all(account["spent"] == 2 for account in snapshot["accounts"].values())
     assert all(
         account["archived_spent"] == 2 for account in snapshot["accounts"].values()
@@ -755,6 +756,7 @@ def test_bounded_quarantine_archives_spend_but_retains_pending_outbox(
     tombstone = snapshot["tombstones"][quarantined[0].request_hash]
     assert tombstone["status"] == "quarantined_committed"
     assert tombstone["lifecycle"]["state"] == "pending"
+    assert snapshot["accounts"]
     assert all(account["reserved"] == 0 for account in snapshot["accounts"].values())
     assert all(account["spent"] == 1 for account in snapshot["accounts"].values())
     assert ledger.unresolved_for_session(
