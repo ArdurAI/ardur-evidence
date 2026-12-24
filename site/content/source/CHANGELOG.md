@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "cef9737daf913d3455cb7c097d04ef3e41994186084d35efdd1a6f22fb88018f"
+source_sha256: "7674c31137d861d051121528bc55ccff448b087c84fe64bb35262e6fc540cf64"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -30,6 +30,7 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call
