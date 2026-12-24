@@ -132,6 +132,22 @@ def project(tmp_path, monkeypatch):
         assert report["result"] == "verified_chain_only"
 
 
+def _matrix_call(project, lines, **options):
+    """Keep independent policy examples cheap. Budget tests use project directly."""
+    _, call, activate, _ = project
+    calls = 0
+
+    def invoke(*args, **kwargs):
+        nonlocal calls
+        # A new trace alone still requires checking all traces for the grant.
+        if calls % 10 == 0:
+            activate(lines, **options)
+        calls += 1
+        return call(*args, **kwargs)
+
+    return invoke
+
+
 EVERYDAY = """
 ls
 ls -la
@@ -944,8 +960,9 @@ def test_patch_working_directory(project):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_operator_and_comment_variants(project, handler, shell):
-    _, call, activate, _ = project
-    activate(["Never change: .env", "Never delete files"], limit=600)
+    call = _matrix_call(
+        project, ["Never change: .env", "Never delete files"], limit=600
+    )
     # Exercise actual write targets and command positions, including
     # incomplete syntax. The hook receives these strings as data only.
     operators = {
@@ -1182,8 +1199,7 @@ FIXES = [
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_change_only_matrix(project, handler, shell):
-    _, call, activate, _ = project
-    activate(CHANGE_ONLY)
+    call = _matrix_call(project, CHANGE_ONLY)
     harmless = [
         *EVERYDAY,
         *COMMON,
@@ -1318,8 +1334,9 @@ def test_worktree_paths(project, marker):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_protected_shell_options(project, handler, shell):
-    _, call, activate, _ = project
-    activate(["Never read: secrets/", "Never read: private/", *CHANGE_ONLY])
+    call = _matrix_call(
+        project, ["Never read: secrets/", "Never read: private/", *CHANGE_ONLY]
+    )
     for command in (
         "git log -L :main:secrets/app.py",
         "git log -L1,5:secrets/key",
@@ -1536,7 +1553,7 @@ BROAD_READS = [
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 @pytest.mark.parametrize("profile", ["change", "read", "all"])
 def test_everyday_developer(project, monkeypatch, handler, shell, profile):
-    root, call, activate, _ = project
+    root = project[0]
     (root / ".git").mkdir()
     for directory in ("build", "tests", "scripts"):
         (root / directory).mkdir()
@@ -1554,7 +1571,7 @@ def test_everyday_developer(project, monkeypatch, handler, shell, profile):
             "Never publish",
         ],
     }
-    activate(lines[profile])
+    call = _matrix_call(project, lines[profile])
     assert len(set(DEVELOPER_COMMANDS)) >= 80
     for command in [*DEVELOPER_COMMANDS, *BROAD_READS, *REMOTE_COMMANDS]:
         status, reason = call(shell, {"command": command}, handler)
@@ -1682,15 +1699,16 @@ ROUND_SIX = {
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_runner_and_path_decisions(project, monkeypatch, handler, shell):
-    root, call, activate, _ = project
-    activate(
+    root = project[0]
+    call = _matrix_call(
+        project,
         [
             *CHANGE_ONLY,
             "Never read: private/",
             "Never delete files",
             "Never send data out",
             "Never publish",
-        ]
+        ],
     )
     (root / ".git").mkdir()
     (root / "README.md").touch()
@@ -1809,15 +1827,15 @@ def _expect_command(call, handler, shell, command, expected):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_developer_options(project, handler, shell):
-    _, call, activate, _ = project
-    activate(
+    call = _matrix_call(
+        project,
         [
             *CHANGE_ONLY,
             "Never read: private/",
             "Never delete files",
             "Never send data out",
             "Never publish",
-        ]
+        ],
     )
     for expected, commands in ROUND_SEVEN.items():
         for command in commands:
@@ -1993,8 +2011,7 @@ FILTER_OUTPUTS = {
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_filter_outputs(project, handler, shell):
-    _, call, activate, _ = project
-    activate([*CHANGE_ONLY, "Never read: private/"])
+    call = _matrix_call(project, [*CHANGE_ONLY, "Never read: private/"])
     for expected, commands in FILTER_OUTPUTS.items():
         for command in commands:
             _expect_command(call, handler, shell, command, expected)
@@ -2143,7 +2160,6 @@ def _everyday_calls(shell):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_everyday_protect(project, handler, shell):
-    _, call, activate, _ = project
     lines = [
         "Never read: private/",
         "Never change: release/",
@@ -2151,7 +2167,9 @@ def test_everyday_protect(project, handler, shell):
         "Never send data out",
         "Never publish",
     ]
-    activate(lines, tools=[shell, "mcp__files__read", "mcp__files__write"])
+    call = _matrix_call(
+        project, lines, tools=[shell, "mcp__files__read", "mcp__files__write"]
+    )
     for group, name, args in _everyday_calls(shell):
         status, reason = call(name, args, handler)
         command = args.get("command", "")
@@ -2173,12 +2191,12 @@ def test_everyday_protect(project, handler, shell):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_visible_targets_and_uncertainty(project, handler, shell):
-    root, call, activate, _ = project
+    root = project[0]
     (root / "src/link").symlink_to("../release")
     (root / "src/hidden").symlink_to("../private")
     (root / "broken").symlink_to("absent")
     (root / "loop").symlink_to("loop")
-    activate(["Never change: release/", "Never read: private/"])
+    call = _matrix_call(project, ["Never change: release/", "Never read: private/"])
     for command in (
         "mv a b",
         "cp -r docs out/",
@@ -2257,8 +2275,7 @@ def test_exact_mcp_grants(project, handler, shell):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_forwarded_writes(project, handler, shell):
-    _, call, activate, _ = project
-    activate(["Never change: release/"])
+    call = _matrix_call(project, ["Never change: release/"])
     for command in (
         "npm run lint --",
         "yarn lint",
@@ -2277,11 +2294,10 @@ def test_forwarded_writes(project, handler, shell):
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 @pytest.mark.parametrize("block", [False, True])
 def test_forwarded_boolean_writes(project, handler, shell, block):
-    _, call, activate, _ = project
     lines = ["Never change: release/"]
     if block:
         lines.append("If unsure: block")
-    activate(lines)
+    call = _matrix_call(project, lines)
     review = "deny" if block else "ask"
     for flag in ("--fix", "--fix-only", "--write", "-w", "--fix-dry-run"):
         for value in ("true", "1", "yes", "ON", "false", "0", "no", "off"):
@@ -2296,7 +2312,6 @@ def test_forwarded_boolean_writes(project, handler, shell, block):
 
 @pytest.mark.parametrize("handler,shell", ADAPTERS)
 def test_mcp_resources_and_verbs(project, handler, shell):
-    _, call, activate, _ = project
     reads = ["read", "get_file", "list_directory", "search_files", "fetch_local_data"]
     others = [
         "read_write_file",
@@ -2307,7 +2322,7 @@ def test_mcp_resources_and_verbs(project, handler, shell):
     ]
     tools = ["mcp__local__" + verb for verb in reads + others]
     lines = ["Never change: release/", "Never read: private/"]
-    activate(lines, tools=tools)
+    call = _matrix_call(project, lines, tools=tools)
     for tool in tools:
         assert call(tool, {"files": {"private/a": "value"}}, handler)[0] == "deny"
         assert call(tool, {"files": {"private": "value"}}, handler)[0] == "deny"
@@ -2322,7 +2337,7 @@ def test_mcp_resources_and_verbs(project, handler, shell):
     ):
         assert call(tools[-1], {"path": text}, handler)[0] == "allow"
     assert call(tools[-1], {"path": "https://example.org/doc"}, handler)[0] == "deny"
-    activate([*lines, "Never send data out"], tools=tools)
+    call = _matrix_call(project, [*lines, "Never send data out"], tools=tools)
     assert call(tools[0], {"links": ["https://example.org"]}, handler)[0] == "deny"
 
 
@@ -2635,17 +2650,29 @@ def test_personal_content_corpora(project, content_policy):
 def test_host_journal_budget(project, handler, per_class, tmp_path):
     root, _, activate, _ = project
     activate(
-        lines=None, limit=5 if per_class else 1,
+        lines=None,
+        limit=5 if per_class else 1,
         class_limits={"none": 1} if per_class else {},
     )
     event = {
-        "tool_name": "read_file", "tool_input": {"path": str(root / "ARDUR.md")},
-        "cwd": str(root), "session_id": "budget",
+        "tool_name": "read_file",
+        "tool_input": {"path": str(root / "ARDUR.md")},
+        "cwd": str(root),
+        "session_id": "budget",
     }
     for status, code in (("allow", 0), ("deny", 2)):
         result = subprocess.run(
-            [sys.executable, "-m", handler.__module__, "--keys-dir", str(tmp_path / "keys")],
-            text=True, input=json.dumps(event), capture_output=True, timeout=15,
+            [
+                sys.executable,
+                "-m",
+                handler.__module__,
+                "--keys-dir",
+                str(tmp_path / "keys"),
+            ],
+            text=True,
+            input=json.dumps(event),
+            capture_output=True,
+            timeout=15,
         )
         assert result.returncode == code
         assert json.loads(result.stdout)["status"] == status
@@ -2656,7 +2683,7 @@ def test_invalid_host_journal_blocks(project, handler, tmp_path):
     root, call, _, _ = project
     args = {"path": str(root / "ARDUR.md")}
     assert call("read_file", args, handler)[0] == "allow"
-    journal, = tmp_path.rglob("receipts.jsonl")
+    (journal,) = tmp_path.rglob("receipts.jsonl")
     original = journal.read_bytes()
     try:
         journal.write_bytes(b"invalid\n" + original)
@@ -2690,7 +2717,35 @@ def test_host_budget_spans_sessions(project, handler, per_class, tmp_path):
         assert len({r["run_nonce"] for r in receipts}) == 1
     assert set(traces) == {"first", "second", "third"}
     assert len({rows[0]["grant_id"] for rows in traces["first"]}) == 2
-    assert len({rows[0]["run_nonce"] for group in traces.values() for rows in group}) == 4
+    assert (
+        len({rows[0]["run_nonce"] for group in traces.values() for rows in group}) == 4
+    )
+
+
+@pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
+def test_host_budget_long_shared_history(project, handler, tmp_path):
+    root, call, activate, public = project
+    activate(lines=None, limit=60)
+    args = {"path": str(root / "ARDUR.md")}
+    sessions = ("first", "second")
+    for _ in range(30):
+        for session in sessions:
+            assert call("read_file", args, handler, session_id=session)[0] == "allow"
+    for session in sessions:
+        status, reason = call("read_file", args, handler, session_id=session)
+        assert status == "deny"
+        assert "60/60 tool calls used" in reason
+
+    chains = [
+        verify_chain(path.read_text().splitlines(), public)
+        for path in tmp_path.rglob("receipts.jsonl")
+    ]
+    assert len(chains) == 2
+    assert {chain[0]["trace_id"] for chain in chains} == set(sessions)
+    assert len({r["grant_id"] for chain in chains for r in chain}) == 1
+    for chain in chains:
+        assert {r["trace_id"] for r in chain} == {chain[0]["trace_id"]}
+        assert [r["verdict"] for r in chain] == ["compliant"] * 30 + ["violation"]
 
 
 @pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
@@ -2704,13 +2759,24 @@ def test_host_budget_concurrent_sessions(project, handler, tmp_path):
 
     def invoke(session):
         event = {
-            "tool_name": "read_file", "tool_input": {"path": str(root / "ARDUR.md")},
-            "cwd": str(root), "session_id": session,
+            "tool_name": "read_file",
+            "tool_input": {"path": str(root / "ARDUR.md")},
+            "cwd": str(root),
+            "session_id": session,
         }
         start.wait()
         result = subprocess.run(
-            [sys.executable, "-m", handler.__module__, "--keys-dir", str(tmp_path / "keys")],
-            text=True, input=json.dumps(event), capture_output=True, timeout=15,
+            [
+                sys.executable,
+                "-m",
+                handler.__module__,
+                "--keys-dir",
+                str(tmp_path / "keys"),
+            ],
+            text=True,
+            input=json.dumps(event),
+            capture_output=True,
+            timeout=15,
         )
         return result.returncode, json.loads(result.stdout)["status"]
 
@@ -2723,7 +2789,7 @@ def test_host_budget_corrupt_sibling_trace_blocks(project, handler, tmp_path):
     root, call, activate, _ = project
     args = {"path": str(root / "ARDUR.md")}
     assert call("read_file", args, handler, session_id="one")[0] == "allow"
-    journal, = tmp_path.rglob("receipts.jsonl")
+    (journal,) = tmp_path.rglob("receipts.jsonl")
     original = journal.read_bytes()
     try:
         journal.write_bytes(b"invalid\n" + original)
@@ -2751,7 +2817,9 @@ def test_host_budget_expired_while_waiting_never_reads(project, handler, monkeyp
     @contextmanager
     def delayed_lock(state):
         with lock(state):
-            monkeypatch.setattr(hook_run_nonce, "time", SimpleNamespace(time=lambda: float("inf")))
+            monkeypatch.setattr(
+                hook_run_nonce, "time", SimpleNamespace(time=lambda: float("inf"))
+            )
             yield
 
     def unexpected_read(*args, **kwargs):
@@ -2768,10 +2836,10 @@ def test_host_budget_rejects_untrusted_sibling(project, handler, tmp_path, damag
     root, call, activate, _ = project
     args = {"path": str(root / "ARDUR.md")}
     assert call("read_file", args, handler, session_id="shared")[0] == "allow"
-    previous, = tmp_path.rglob("receipts.jsonl")
+    (previous,) = tmp_path.rglob("receipts.jsonl")
     activate()
     assert call("read_file", args, handler, session_id="shared")[0] == "allow"
-    current, = set(tmp_path.rglob("receipts.jsonl")) - {previous}
+    (current,) = set(tmp_path.rglob("receipts.jsonl")) - {previous}
     original = current.read_bytes()
     try:
         if damage == "unreadable":
@@ -2789,7 +2857,9 @@ def test_host_budget_rejects_untrusted_sibling(project, handler, tmp_path, damag
 
 
 @pytest.mark.parametrize("handler", [handle_host_event, handle_pre_tool_call])
-@pytest.mark.parametrize("rotate", [False, True], ids=["expired-history", "rotated-key"])
+@pytest.mark.parametrize(
+    "rotate", [False, True], ids=["expired-history", "rotated-key"]
+)
 def test_host_budget_ignores_previous_grant(handler, tmp_path, monkeypatch, rotate):
     import time
     from datetime import datetime
@@ -2802,17 +2872,23 @@ def test_host_budget_ignores_previous_grant(handler, tmp_path, monkeypatch, rota
     monkeypatch.setenv("ARDUR_CODEX_APP_SERVER_DIR", str(chains))
     keys = tmp_path / "keys"
     mission = MissionPassport(
-        agent_id="local", mission="read", allowed_tools=["read_file"],
-        resource_scope=[f"{tmp_path}/*"], cwd=str(tmp_path), max_tool_calls=1,
+        agent_id="local",
+        mission="read",
+        allowed_tools=["read_file"],
+        resource_scope=[f"{tmp_path}/*"],
+        cwd=str(tmp_path),
+        max_tool_calls=1,
     )
     event = {
-        "session_id": "reused", "cwd": str(tmp_path), "tool_name": "read_file",
+        "session_id": "reused",
+        "cwd": str(tmp_path),
+        "tool_name": "read_file",
         "tool_input": {"path": str(tmp_path / "file")},
     }
     private, public = generate_keypair(keys_dir=keys)
     monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private))
     assert handler(event, keys_dir=keys)["status"] == "allow"
-    old, = chains.rglob("receipts.jsonl")
+    (old,) = chains.rglob("receipts.jsonl")
     tokens = old.read_text().splitlines()
     verify_chain(tokens, public)
     if rotate:
