@@ -139,8 +139,9 @@ def _issue_aat(
     include_sub: bool = True,
     audience: str | None = "ardur-proxy",
     include_cnf: bool = True,
+    issued_at: int | None = None,
 ) -> str:
-    now = int(time.time())
+    now = int(time.time()) if issued_at is None else issued_at
     claims: dict[str, Any] = {
         "iss": "https://tenuo.example/issuer",
         "iat": now,
@@ -448,6 +449,7 @@ def test_aat_draft_00_root_child_grandchild_narrowing(private_key):
     )
     child_token = _issue_aat(
         private_key,
+        issued_at=root["iat"],
         mission_ref=mission_ref,
         tools=["read"],
         max_tool_calls=2,
@@ -461,6 +463,7 @@ def test_aat_draft_00_root_child_grandchild_narrowing(private_key):
     )
     grandchild_token = _issue_aat(
         private_key,
+        issued_at=child["iat"],
         mission_ref=mission_ref,
         tools=["read"],
         max_tool_calls=1,
@@ -486,7 +489,7 @@ def test_aat_draft_00_root_child_grandchild_narrowing(private_key):
             lambda child, parent: child["authorization_details"][0]["tools"].update(
                 {"write": {}}
             ),
-            "widens parent tools",
+            "widens parent tools: ['write']",
         ),
         (
             lambda child, parent: child["authorization_details"][0].update(
@@ -494,15 +497,21 @@ def test_aat_draft_00_root_child_grandchild_narrowing(private_key):
             ),
             "widens parent budget",
         ),
-        (lambda child, parent: child.update({"del_depth": 2}), "exactly one"),
-        (lambda child, parent: child.update({"del_max_depth": 3}), "depth window"),
+        (
+            lambda child, parent: child.update({"del_depth": 2}),
+            "must increase delegation depth by exactly one",
+        ),
+        (
+            lambda child, parent: child.update({"del_max_depth": 3}),
+            "widens or exhausts an invalid depth window",
+        ),
         (
             lambda child, parent: child.update({"iat": int(parent["iat"]) - 1}),
-            "iat precedes",
+            "iat precedes parent iat",
         ),
         (
             lambda child, parent: child.update({"exp": int(parent["exp"]) + 1}),
-            "exp exceeds",
+            "exp exceeds parent exp",
         ),
         (
             lambda child, parent: child.update(
@@ -528,6 +537,7 @@ def test_aat_child_narrowing_rejects_mutations(private_key, mutation, message):
     child = jwt.decode(
         _issue_aat(
             private_key,
+            issued_at=parent["iat"],
             mission_ref=mission_ref,
             tools=["read"],
             max_tool_calls=2,
@@ -538,8 +548,9 @@ def test_aat_child_narrowing_rejects_mutations(private_key, mutation, message):
     )
     mutation(child, parent)
 
-    with pytest.raises(PermissionError, match=message):
+    with pytest.raises(PermissionError) as exc_info:
         aat_adapter_module._assert_child_grant_narrows_parent(child, parent)
+    assert str(exc_info.value) == f"AAT child grant {message}"
 
 
 def test_aat_requires_exactly_one_supported_authorization_detail(private_key):
@@ -680,14 +691,17 @@ def test_aat_child_tool_widening_fails_closed(
         "mission_id": mission_id,
         "mission_digest": md.payload_digest,
     }
+    issued_at = int(time.time())
     parent = _issue_aat(
         private_key,
+        issued_at=issued_at,
         mission_ref=mission_ref,
         tools=["read"],
         max_tool_calls=2,
     )
     child = _issue_aat(
         private_key,
+        issued_at=issued_at,
         mission_ref=mission_ref,
         tools=["read", "delete_file"],
         max_tool_calls=1,
