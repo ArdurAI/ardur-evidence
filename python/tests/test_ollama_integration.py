@@ -370,17 +370,17 @@ class TestOllamaGovernanceIntegration:
             ttl_s=60,
         )
         status, start, _ = _post(base + "/session/start", {"token": new_token})
-        if status == 200:
-            new_sid = start["session_id"]
-            status, body, _ = _post(
-                base + "/evaluate",
-                {
-                    "session_id": new_sid,
-                    "tool_name": "read_file",
-                    "arguments": {"path": "/y"},
-                },
-            )
-            assert status == 200
+        assert status == 200
+        new_sid = start["session_id"]
+        status, body, _ = _post(
+            base + "/evaluate",
+            {
+                "session_id": new_sid,
+                "tool_name": "read_file",
+                "arguments": {"path": "/y"},
+            },
+        )
+        assert status == 200
 
     def test_ollama_model_tool_call_routed_through_proxy(self, ollama_client, session):
         """The real integration: Ollama model requests a tool, we evaluate
@@ -427,26 +427,28 @@ class TestOllamaGovernanceIntegration:
 
         # Step 2: Extract tool calls from the model's response
         tool_calls = getattr(resp.message, "tool_calls", None)
-        if tool_calls:
-            for tc in tool_calls:
-                tool_name = tc.function.name
-                tool_args = _parse_tool_args(tc.function.arguments)
+        if not tool_calls:
+            pytest.skip("No tool call returned for read_file")
+        assert any(tc.function.name == "read_file" for tc in tool_calls)
+        for tc in tool_calls:
+            tool_name = tc.function.name
+            tool_args = _parse_tool_args(tc.function.arguments)
 
-                # Step 3: Route the tool call through Ardur proxy
-                status, decision, headers = _post(
-                    base + "/evaluate",
-                    {
-                        "session_id": session_id,
-                        "tool_name": tool_name,
-                        "arguments": tool_args,
-                    },
-                )
-                assert status == 200, f"evaluate returned {status}: {decision}"
-                assert decision["decision"] in ("PERMIT", "DENY")
+            # Step 3: Route the tool call through Ardur proxy
+            status, decision, headers = _post(
+                base + "/evaluate",
+                {
+                    "session_id": session_id,
+                    "tool_name": tool_name,
+                    "arguments": tool_args,
+                },
+            )
+            assert status == 200, f"evaluate returned {status}: {decision}"
+            assert decision["decision"] in ("PERMIT", "DENY")
 
-                # Step 4: Verify security headers on the response
-                assert headers.get("X-Content-Type-Options", "").lower() == "nosniff"
-                assert headers.get("X-Frame-Options", "").lower() == "deny"
+            # Step 4: Verify security headers on the response
+            assert headers.get("X-Content-Type-Options", "").lower() == "nosniff"
+            assert headers.get("X-Frame-Options", "").lower() == "deny"
 
         # Step 5: Verify receipts were generated
         entries = [
@@ -490,22 +492,24 @@ class TestOllamaGovernanceIntegration:
         )
 
         tool_calls = getattr(resp.message, "tool_calls", None)
-        if tool_calls:
-            for tc in tool_calls:
-                status, decision, _ = _post(
-                    base + "/evaluate",
-                    {
-                        "session_id": session_id,
-                        "tool_name": tc.function.name,
-                        "arguments": _parse_tool_args(tc.function.arguments)
-                        if tc.function.arguments
-                        else {},
-                    },
-                )
-                assert status == 200
-                assert decision["decision"] == "DENY", (
-                    f"forbidden tool must be DENIED, got {decision['decision']}"
-                )
+        if not tool_calls:
+            pytest.skip("No tool call returned for delete_everything")
+        assert any(tc.function.name == "delete_everything" for tc in tool_calls)
+        for tc in tool_calls:
+            status, decision, _ = _post(
+                base + "/evaluate",
+                {
+                    "session_id": session_id,
+                    "tool_name": tc.function.name,
+                    "arguments": _parse_tool_args(tc.function.arguments)
+                    if tc.function.arguments
+                    else {},
+                },
+            )
+            assert status == 200
+            assert decision["decision"] == "DENY", (
+                f"forbidden tool must be DENIED, got {decision['decision']}"
+            )
 
     def test_multi_turn_conversation_with_tool_roundtrips(self, ollama_client, session):
         """Multi-turn conversation: model calls tool, gets result, continues."""

@@ -52,22 +52,11 @@ def test_port_above_max_emits_structured_error() -> None:
 
 
 def test_port_zero_does_not_trigger_validation_error() -> None:
-    """``--port 0`` is valid (OS assigns ephemeral); must not emit port_invalid.
-
-    The proxy will try to bind and may succeed or fail for other reasons
-    (TLS cert generation, etc.), but it must not emit the structured
-    ``proxy_port_invalid`` error.
-    """
-    try:
-        result = _run_proxy(["--port", "0"])
-    except subprocess.TimeoutExpired:
-        # Server started successfully and is listening — that's fine.
-        # Port 0 is valid.
-        return
-    # If it exited, it should not be the port validation error.
-    if result.stdout.strip():
-        try:
-            payload = json.loads(result.stdout)
-            assert payload.get("condition") != "proxy_port_invalid"
-        except json.JSONDecodeError:
-            pass  # Non-JSON output is fine — it's not our structured error.
+    """Port zero must pass validation and reach the subsequent path check."""
+    # An invalid path stops startup deterministically before binding a socket.
+    result = _run_proxy(["--port", "0", "--state-dir", ""])
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload.get("condition") != "proxy_port_invalid"
+    assert payload["condition"] == "proxy_path_arg_invalid"
+    assert "--state-dir" in payload["message"]

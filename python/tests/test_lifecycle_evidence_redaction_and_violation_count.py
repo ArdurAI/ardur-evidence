@@ -91,7 +91,10 @@ class TestProcessLifecycleRedactionAtSource:
     def test_children_command_redacted(self, monkeypatch):
         """Child process commands must also be redacted."""
         fake_children = [
-            {"pid": 1234, "command": ["/Users/testuser/.nvm/versions/node/bin", "node"]},
+            {
+                "pid": 1234,
+                "command": ["/Users/testuser/.nvm/versions/node/bin", "node"],
+            },
         ]
         monkeypatch.setattr(
             "vibap.run_bridge._enumerate_child_processes",
@@ -99,6 +102,9 @@ class TestProcessLifecycleRedactionAtSource:
         )
         result = self._build()
         assert "children" in result
+        assert [child["pid"] for child in result["children"]] == [
+            fake_children[0]["pid"]
+        ]
         for child in result["children"]:
             assert "/Users/testuser" not in " ".join(child["command"]), (
                 f"Child command not redacted: {child['command']}"
