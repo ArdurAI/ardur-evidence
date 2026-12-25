@@ -454,6 +454,13 @@ to the parent's remaining time, then applies the same ceiling. Earlier
 expiry and mission budgets still apply. Issuing a new passport does not
 change the age checks on historical receipts.
 
+If the AAT grant's remaining lifetime and the Mission Declaration's
+`max_duration_s` both exceed 30 days, the proxy refuses session start
+with the passport lifetime error instead of shortening the lifetime.
+The separate Biscuit issuer has no 30-day ceiling at issuance, but its
+verifier applies the same 30-day window to block issue times by default
+(#528).
+
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 
 The Python proxy accepts a Biscuit peer JWT-SVID only when its verifier has a

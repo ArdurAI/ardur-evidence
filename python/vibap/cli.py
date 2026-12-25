@@ -5584,7 +5584,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     detail,
                     [
                         {
-                            "action": "provide_positive_max_duration_s",
+                            "action": "provide_valid_max_duration_s",
                             "command": "ardur run --mission <mission> --max-duration-s <seconds> -- <command>",
                             "detail": _lifetime_flag_hint("--max-duration-s"),
                         }

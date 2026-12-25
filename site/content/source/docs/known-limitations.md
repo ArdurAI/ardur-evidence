@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "56caa91cba73f52e96b596b9db9c4baeb74d9d82896bad86b2bc03467c7de977"
+source_sha256: "06f29ae980fe5123798a732a5cbb9bb329ab920c895099efd3514f634f087e3d"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -470,6 +470,13 @@ uses `mission.max_duration_s`. Delegation first limits the child lifetime
 to the parent's remaining time, then applies the same ceiling. Earlier
 expiry and mission budgets still apply. Issuing a new passport does not
 change the age checks on historical receipts.
+
+If the AAT grant's remaining lifetime and the Mission Declaration's
+`max_duration_s` both exceed 30 days, the proxy refuses session start
+with the passport lifetime error instead of shortening the lifetime.
+The separate Biscuit issuer has no 30-day ceiling at issuance, but its
+verifier applies the same 30-day window to block issue times by default
+(#528).
 
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 

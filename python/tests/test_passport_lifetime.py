@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from vibap import cli
+from vibap import cli, run_bridge
 from vibap.passport import (
     DEFAULT_IAT_PAST_SKEW_S as LIMIT,
     derive_child_passport,
@@ -168,6 +168,21 @@ def test_start_rejects_long_mission_file_lifetime(
     )
 
 
+def test_run_governed_rejects_long_duration_before_home_creation(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_bridge.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        run_bridge.subprocess, "Popen", lambda *a, **kw: pytest.fail("run started")
+    )
+    with pytest.raises(ValueError) as exc:
+        run_bridge.run_governed(
+            command=["echo"],
+            max_duration_s=LIMIT + 1,
+            enable_kernel_correlation=False,
+        )
+    assert list(tmp_path.iterdir()) == []
+    assert "Passport lifetime from max_duration_s" in str(exc.value)
+
+
 def test_governed_run_rejects_long_duration_before_launch(capsys, monkeypatch):
     monkeypatch.setattr(
         cli, "run_governed_cli", lambda args: pytest.fail("run started")
@@ -181,6 +196,7 @@ def test_governed_run_rejects_long_duration_before_launch(capsys, monkeypatch):
     assert result["error_code"] == result["condition"] == "passport_lifetime_exceeded"
     assert "--max-duration-s" in result["detail"]
     assert result["next_steps"]
+    assert result["next_steps"][0]["action"] == "provide_valid_max_duration_s"
     _assert_lifetime_hint(
         result,
         "ardur run --mission <mission> --max-duration-s <seconds> -- <command>",
