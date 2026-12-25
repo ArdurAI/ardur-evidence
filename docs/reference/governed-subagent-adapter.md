@@ -22,6 +22,11 @@ Spawn accepts an explicit `GovernedSubagentRequest` and returns only a
 - optional spend/risk caps, which fail closed when the active runtime has no
   supported signed cap surface.
 
+The issuer first shortens the requested TTL to fit the parent's remaining
+lifetime. If the resulting child lifetime still exceeds 30 days (2,592,000
+seconds), issuance fails. This can happen with an older parent issued for
+more than 30 days.
+
 Every child tool call must use `run_tool` or `arun_tool` with the exact opaque
 handle. Missing, malformed, forged, wrong-parent, spawning, expired, closed,
 cancelled, quarantined, conflicting, or replayed handles never fall back to the

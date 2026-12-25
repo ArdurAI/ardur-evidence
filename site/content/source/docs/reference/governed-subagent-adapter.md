@@ -2,7 +2,7 @@
 title: "Governed subagent adapter"
 description: "`GovernedSubagentAdapter` is the framework-neutral Python boundary for deriving,"
 source_path: "docs/reference/governed-subagent-adapter.md"
-source_sha256: "d83fecd5c6cce87caa397681172bd5a474a54b526532356935ce6e177aa99333"
+source_sha256: "4baf3dedaa4eb914020f243d1641c89728c2029c27bbb56ed605c012b12fabbb"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -38,6 +38,11 @@ Spawn accepts an explicit `GovernedSubagentRequest` and returns only a
 - a positive tool-call budget and TTL;
 - optional spend/risk caps, which fail closed when the active runtime has no
   supported signed cap surface.
+
+The issuer first shortens the requested TTL to fit the parent's remaining
+lifetime. If the resulting child lifetime still exceeds 30 days (2,592,000
+seconds), issuance fails. This can happen with an older parent issued for
+more than 30 days.
 
 Every child tool call must use `run_tool` or `arun_tool` with the exact opaque
 handle. Missing, malformed, forged, wrong-parent, spawning, expired, closed,

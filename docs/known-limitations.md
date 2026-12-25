@@ -446,6 +446,14 @@ re-verification can pass `future_skew_s=None`/`past_skew_s=None` per
 call. Go uses a tighter 30s default consistent with the SD-JWT-VC
 profile's clock-drift tolerance.
 
+The Python Mission Passport issuer refuses lifetimes over 30 days
+(2,592,000 seconds) because the verifier rejects older passports even
+before expiry. `issue_passport` uses `ttl_s` when supplied and otherwise
+uses `mission.max_duration_s`. Delegation first limits the child lifetime
+to the parent's remaining time, then applies the same ceiling. Earlier
+expiry and mission budgets still apply. Issuing a new passport does not
+change the age checks on historical receipts.
+
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 
 The Python proxy accepts a Biscuit peer JWT-SVID only when its verifier has a

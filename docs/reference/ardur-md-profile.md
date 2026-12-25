@@ -196,6 +196,9 @@ Passport:
 - `max_tool_calls`: integer or `None`.
 - `max_duration_s`: integer seconds. `30s`/`5m`/`2h`/`1d` shorthand is
   decoded against multipliers `{s:1, m:60, h:3600, d:86400}`.
+  The profile's `Duration` sets the default passport lifetime. For a budget
+  longer than 30 days, pass `--ttl-s` with a positive lifetime no greater
+  than 2,592,000 seconds. A longer budget cannot extend passport expiry.
 
 ## Built-In Templates
 

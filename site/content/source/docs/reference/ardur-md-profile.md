@@ -2,7 +2,7 @@
 title: "ARDUR.md` Profile Format"
 description: "The `ARDUR.md` profile is a plain-Markdown guardrail file that compiles into"
 source_path: "docs/reference/ardur-md-profile.md"
-source_sha256: "41b9e99fc30c8fa0d0cf75210282ed825513b8ca8f03651850e91edc0536dddc"
+source_sha256: "c67380f7489a9b4bf9a8be079fdfdcb4b790fc8286107636ad82d5bddf8d8327"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -213,6 +213,9 @@ Passport:
 - `max_tool_calls`: integer or `None`.
 - `max_duration_s`: integer seconds. `30s`/`5m`/`2h`/`1d` shorthand is
   decoded against multipliers `{s:1, m:60, h:3600, d:86400}`.
+  The profile's `Duration` sets the default passport lifetime. For a budget
+  longer than 30 days, pass `--ttl-s` with a positive lifetime no greater
+  than 2,592,000 seconds. A longer budget cannot extend passport expiry.
 
 ## Built-In Templates
 

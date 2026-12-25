@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "d5d18dcd65b202cc570de642ab54b29ca515f4ba6295a32d75d5db31bddca270"
+source_sha256: "56caa91cba73f52e96b596b9db9c4baeb74d9d82896bad86b2bc03467c7de977"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -462,6 +462,14 @@ with cross-node clock drift) in favor of the explicit window. Archival
 re-verification can pass `future_skew_s=None`/`past_skew_s=None` per
 call. Go uses a tighter 30s default consistent with the SD-JWT-VC
 profile's clock-drift tolerance.
+
+The Python Mission Passport issuer refuses lifetimes over 30 days
+(2,592,000 seconds) because the verifier rejects older passports even
+before expiry. `issue_passport` uses `ttl_s` when supplied and otherwise
+uses `mission.max_duration_s`. Delegation first limits the child lifetime
+to the parent's remaining time, then applies the same ceiling. Earlier
+expiry and mission budgets still apply. Issuing a new passport does not
+change the age checks on historical receipts.
 
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 

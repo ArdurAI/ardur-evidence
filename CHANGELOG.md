@@ -13,6 +13,9 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- The Python issuer now refuses Mission Passport lifetimes over 30 days
+  (2,592,000 seconds) at issue time. The verifier never honoured longer
+  lifetimes past day 30. (#528)
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call
