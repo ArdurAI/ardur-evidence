@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "cef9737daf913d3455cb7c097d04ef3e41994186084d35efdd1a6f22fb88018f"
+source_sha256: "5c85eb5a93f92cdc07cc6484584ab6844d5ad830daeef79728658ae53bcd3791"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -30,6 +30,9 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
+- The Python issuer now refuses Mission Passport lifetimes over 30 days
+  (2,592,000 seconds) at issue time. The verifier never honoured longer
+  lifetimes past day 30. (#528)
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call

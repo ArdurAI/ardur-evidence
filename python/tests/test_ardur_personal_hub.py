@@ -24,6 +24,7 @@ import pytest
 from vibap import ardur_personal_native_host as native_host
 from vibap import personal_hub
 from vibap.ardur_personal_native_host import HOST_OBSERVATION_TYPE, handle_native_host_message
+from vibap.passport import DEFAULT_IAT_PAST_SKEW_S, PASSPORT_LIFETIME_LIMIT
 from vibap.personal_hub import _HubRequestHandler, HubError, PersonalHub, run_under_hub, setup_personal
 from vibap.personal_hub import _redact_url_tokens
 from vibap.receipt import verify_receipt
@@ -160,6 +161,24 @@ def test_visible_text_requires_explicit_consent(tmp_path):
 
     with pytest.raises(HubError):
         hub.observe(payload)
+
+
+def test_hub_rejects_excessive_session_lifetime_and_accepts_limit(tmp_path):
+    hub = PersonalHub(tmp_path)
+    payload = {"mission": {"max_duration_s": DEFAULT_IAT_PAST_SKEW_S + 1}}
+    with pytest.raises(HubError) as exc:
+        hub.start_session(payload)
+    assert exc.value.status == 400
+    assert exc.value.code == "bad_request"
+    assert "mission.max_duration_s" in str(exc.value)
+    assert "ttl_s" not in str(exc.value)
+    assert hub.status()["sessions"] == 0
+
+    payload["mission"]["max_duration_s"] = DEFAULT_IAT_PAST_SKEW_S
+    result = hub.start_session(payload)
+    assert result["ok"] is True
+    assert result["existing"] is False
+    assert hub.status()["sessions"] == 1
 
 
 def test_export_includes_session_reviews_and_receipts(tmp_path):
@@ -3132,6 +3151,30 @@ def _post_json(base_url, path, payload, *, token=None):
 
 class TestPersonalHubHTTPIntegration:
     """End-to-end HTTP integration tests against a running Personal Hub server."""
+
+    def test_session_lifetime_error_is_a_bad_request(self, tmp_path, caplog):
+        with _running_hub(tmp_path) as (hub, base_url):
+            path = "/v1/sessions/start"
+            payload = {"mission": {"max_duration_s": DEFAULT_IAT_PAST_SKEW_S + 1}}
+            with pytest.raises(urlerror.HTTPError) as exc:
+                _post_json(base_url, path, payload, token=hub.hub_token)
+            with exc.value as response:
+                assert response.code == 400
+                assert json.load(response) == {
+                    "ok": False,
+                    "error": (
+                        "Passport lifetime from mission.max_duration_s cannot exceed "
+                        f"{PASSPORT_LIFETIME_LIMIT} because the verifier rejects older passports."
+                    ),
+                    "error_code": "bad_request",
+                }
+            assert "Unhandled exception" not in caplog.text
+
+            payload["mission"]["max_duration_s"] = DEFAULT_IAT_PAST_SKEW_S
+            result = _post_json(base_url, path, payload, token=hub.hub_token)
+            assert result["ok"] is True
+            assert result["existing"] is False
+            assert hub.status()["sessions"] == 1
 
     def test_status_endpoint_returns_session_count(self, tmp_path):
         with _running_hub(tmp_path) as (hub, base_url):

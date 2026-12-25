@@ -38,7 +38,9 @@ from .ardur_personal_native_host import (
 )
 from .passport import (
     DEFAULT_HOME,
+    DEFAULT_IAT_PAST_SKEW_S,
     DEFAULT_KEYS_DIR,
+    PASSPORT_LIFETIME_LIMIT,
     KeyDirectoryError,
     MissionPassport,
     PassportKeyError,
@@ -53,6 +55,7 @@ from .passport import (
     load_existing_public_key,
     issue_passport,
     load_mission_file,
+    passport_lifetime_error,
     verify_passport,
 )
 from .attestation import verify_attestation
@@ -136,7 +139,12 @@ from .proxy import (
     TLSConfigurationError,
     serve_proxy,
 )
-from .run_bridge import VALID_VIA_MODES, _redact_local_path, run_governed_cli
+from .run_bridge import (
+    VALID_VIA_MODES,
+    _redact_local_path,
+    _run_governed_budget_failure,
+    run_governed_cli,
+)
 from .shareable_redaction import path_aliases, redact_local_path_text
 from .spiffe_identity import (
     SvidBundle,
@@ -1689,6 +1697,22 @@ def _path_arg_invalid_failure(args: argparse.Namespace) -> dict[str, object] | N
     return None
 
 
+_LIFETIME_ERROR = "passport_lifetime_exceeded"
+
+
+def _lifetime_flag_hint(flag: str) -> str:
+    return f"Pass at most {DEFAULT_IAT_PAST_SKEW_S} seconds for {flag}."
+
+
+def _mission_lifetime_hint(field: str) -> str:
+    if field == "expires_at":
+        return (
+            f"Lower expires_at in the mission file to at most {DEFAULT_IAT_PAST_SKEW_S} seconds "
+            "after issued_at (or the current time if issued_at is absent)."
+        )
+    return f"Lower {field} in the mission file to {DEFAULT_IAT_PAST_SKEW_S} seconds or less."
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -1714,7 +1738,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     ttl_s = None
     if args.mission:
         try:
-            mission, ttl_s, _ = load_mission_file(args.mission)
+            mission, ttl_s, payload = load_mission_file(args.mission)
         except (
             FileNotFoundError,
             PermissionError,
@@ -1728,6 +1752,33 @@ def cmd_start(args: argparse.Namespace) -> int:
             AttributeError,
         ) as exc:
             _print_json(_start_mission_file_failure_response(exc))
+            return 1
+        if ttl_s is None:
+            source = (
+                "max_duration_s"
+                if "max_duration_s" in payload
+                else "budget.max_duration_s"
+            )
+            detail = passport_lifetime_error(
+                mission.max_duration_s, "mission.max_duration_s"
+            )
+        else:
+            source = "ttl_s" if "ttl_s" in payload else "expires_at"
+            detail = passport_lifetime_error(ttl_s, source)
+        if detail:
+            steps = _start_mission_file_failure_next_steps(_LIFETIME_ERROR)
+            steps[0]["detail"] = _mission_lifetime_hint(source)
+            _print_json(
+                {
+                    "ok": False,
+                    "error": _LIFETIME_ERROR,
+                    "error_code": _LIFETIME_ERROR,
+                    "condition": _LIFETIME_ERROR,
+                    "message": "Mission file requests an unsupported passport lifetime.",
+                    "detail": detail,
+                    "next_steps": steps,
+                }
+            )
             return 1
     state_dir_failure = _state_dir_failure_exit_code(args.state_dir)
     if state_dir_failure is not None:
@@ -1920,7 +1971,28 @@ def _issue_budget_failure(args: argparse.Namespace) -> tuple[dict, int] | None:
             "issue_budget_ttl_invalid",
             "--ttl-s must be a positive integer number of seconds.",
         ), 1
+    lifetime_error = _lifetime_flag_error(args.ttl_s, args.max_duration_s)
+    if lifetime_error:
+        detail, flag = lifetime_error
+        response = _issue_budget_failure_response(_LIFETIME_ERROR, detail)
+        response["next_steps"][0].update(
+            command=(
+                "ardur issue --agent-id <agent-id> --mission <mission> "
+                f"{flag} <seconds> --keys-dir <keys-dir>"
+            ),
+            detail=_lifetime_flag_hint(flag),
+        )
+        return response, 1
     return None
+
+
+def _lifetime_flag_error(
+    ttl_s: int | None, duration_s: int, source: str = "--max-duration-s"
+) -> tuple[str, str] | None:
+    if ttl_s is not None:
+        duration_s, source = ttl_s, "--ttl-s"
+    detail = passport_lifetime_error(duration_s, source)
+    return (detail, source) if detail else None
 
 
 def _issue_identity_failure_next_steps(condition: str) -> list[dict[str, str]]:
@@ -5502,6 +5574,22 @@ def cmd_run(args: argparse.Namespace) -> int:
         _print_json(path_failure)
         return 1
     if _run_has_governance_intent(args):
+        duration = getattr(args, "max_duration_s", None)
+        if duration is not None:
+            detail = passport_lifetime_error(duration, "--max-duration-s")
+            if detail:
+                return _run_governed_budget_failure(
+                    _LIFETIME_ERROR,
+                    "Run governance max-duration-s is invalid.",
+                    detail,
+                    [
+                        {
+                            "action": "provide_valid_max_duration_s",
+                            "command": "ardur run --mission <mission> --max-duration-s <seconds> -- <command>",
+                            "detail": _lifetime_flag_hint("--max-duration-s"),
+                        }
+                    ],
+                )
         return run_governed_cli(args)
     # Legacy Hub-streaming path: reject whitespace-only --hub-token before the
     # network call. (The governance path ignores --hub-token entirely, so the
@@ -6901,8 +6989,10 @@ def _protect_claude_code_max_duration_invalid_response() -> dict[str, object]:
     }
 
 
-def _protect_claude_code_ttl_invalid_response() -> dict[str, object]:
-    """Structured response for non-positive ``--ttl-s``.
+def _protect_claude_code_ttl_invalid_response(
+    lifetime_error: tuple[str, str] | None = None,
+) -> dict[str, object]:
+    """Structured response for an invalid passport lifetime.
 
     Mirrors the ``protect_budget_max_tool_calls_invalid`` shape so all
     ``protect claude-code`` fail-closed branches share the same envelope.
@@ -6911,7 +7001,7 @@ def _protect_claude_code_ttl_invalid_response() -> dict[str, object]:
     ``issue_passport`` / artifact write so no Ardur state is created for an
     invalid TTL value.
     """
-    return {
+    response = {
         "ok": False,
         "agent": "claude-code",
         "error": "protect_budget_ttl_invalid",
@@ -6935,6 +7025,28 @@ def _protect_claude_code_ttl_invalid_response() -> dict[str, object]:
             },
         ],
     }
+    if lifetime_error:
+        detail, source = lifetime_error
+        if source == "profile Duration":
+            options = "--profile <profile-file>"
+            hint = f"Lower Duration in the profile to {DEFAULT_IAT_PAST_SKEW_S // 86400}d or less."
+        else:
+            options = f"--scope <your-project> {source} <seconds>"
+            hint = _lifetime_flag_hint(source)
+        response.update(
+            error=_LIFETIME_ERROR,
+            condition=_LIFETIME_ERROR,
+            message="Protection requires a shorter passport lifetime.",
+            detail=detail,
+            next_steps=[
+                {
+                    "action": "pass_valid_ttl",
+                    "command": f"ardur protect {response['agent']} {options}",
+                    "detail": hint,
+                }
+            ],
+        )
+    return response
 
 
 def _protect_claude_code_child_policy_invalid_response(
@@ -7161,6 +7273,15 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     # ``issue_passport()`` after keys are already generated.
     if args.ttl_s is not None and args.ttl_s <= 0:
         return _protect_claude_code_ttl_invalid_response()
+    if profile and profile.max_duration_s is not None:
+        max_duration_s = profile.max_duration_s
+        duration_source = "profile Duration"
+    else:
+        max_duration_s = args.max_duration_s
+        duration_source = "--max-duration-s"
+    lifetime_error = _lifetime_flag_error(args.ttl_s, max_duration_s, duration_source)
+    if lifetime_error:
+        return _protect_claude_code_ttl_invalid_response(lifetime_error)
     raw_child_policy = getattr(args, "child_policy_file", None)
     if isinstance(raw_child_policy, str) and not raw_child_policy.strip():
         return _protect_claude_code_child_policy_invalid_response(
@@ -7221,11 +7342,6 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         if profile and profile.max_tool_calls is not None
         else args.max_tool_calls
     )
-    max_duration_s = (
-        profile.max_duration_s
-        if profile and profile.max_duration_s is not None
-        else args.max_duration_s
-    )
     if child_policies:
         if "Agent" in forbidden_tools:
             return _protect_claude_code_child_policy_invalid_response(
@@ -7269,7 +7385,7 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     token = issue_passport(
         mission,
         private_key,
-        ttl_s=args.ttl_s or max_duration_s,
+        ttl_s=args.ttl_s,
         extra_claims={"hook_protect": profile.protect}
         if profile and profile.protect
         else None,
@@ -7884,8 +8000,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="resource patterns; empty grants none, sole '**' explicitly grants all",
     )
     issue.add_argument("--max-tool-calls", default=50, help="max permitted tool calls")
+    duration_help = (
+        "mission budget in seconds and default passport lifetime "
+        f"(maximum {PASSPORT_LIFETIME_LIMIT} unless --ttl-s is set)"
+    )
     issue.add_argument(
-        "--max-duration-s", default=600, help="max mission duration in seconds"
+        "--max-duration-s",
+        default=600,
+        help=duration_help,
     )
     issue.add_argument(
         "--delegation-allowed", action="store_true", help="allow one-step delegation"
@@ -7893,7 +8015,10 @@ def build_parser() -> argparse.ArgumentParser:
     issue.add_argument(
         "--max-delegation-depth", default=0, help="delegation depth budget"
     )
-    issue.add_argument("--ttl-s", help="override token TTL in seconds")
+    ttl_help = (
+        f"override passport lifetime in seconds, maximum {PASSPORT_LIFETIME_LIMIT}"
+    )
+    issue.add_argument("--ttl-s", help=ttl_help)
     issue.add_argument(
         "--keys-dir", type=str, help="directory containing VIBAP signing keys"
     )
@@ -8871,7 +8996,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-duration-s",
         type=int,
         default=None,
-        help="wall-clock budget for the governed run in seconds",
+        help=f"wall-clock budget and passport lifetime in seconds, maximum {PASSPORT_LIFETIME_LIMIT}",
     )
     run.add_argument(
         "--via",
@@ -9111,9 +9236,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-duration-s",
         type=int,
         default=86400,
-        help="mission duration budget in seconds",
+        help=f"{duration_help}. Profile Duration takes precedence over this flag.",
     )
-    protect_cc.add_argument("--ttl-s", type=int, help="override token TTL in seconds")
+    protect_cc.add_argument("--ttl-s", type=int, help=ttl_help)
     protect_cc.add_argument(
         "--child-policy-file",
         type=str,
