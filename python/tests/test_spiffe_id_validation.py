@@ -22,6 +22,7 @@ from vibap.passport import DEFAULT_IAT_PAST_SKEW_S
 
 _ID = "spiffe://example.org/workload-test"
 _AUDIENCE = "vibap://spiffe-mock"
+_MISSING = object()
 _SCHEME_VARIANTS = [
     _ID.replace("spiffe:", scheme) for scheme in ("SPIFFE:", "Spiffe:", "sPiffe:")
 ]
@@ -41,12 +42,16 @@ _INVALID_IDS = [
 ]
 
 
-def _signed_svid(subject: str | int | None, now: int, *, kid: str | None = None) -> str:
+def _signed_svid(subject: object, now: int, *, kid: str | None = None) -> str:
+    claims: dict[str, object] = {"aud": [_AUDIENCE], "iat": now, "exp": now + 600}
+    if subject is not _MISSING:
+        claims["sub"] = subject
+    return _signed_claims(claims, kid=kid)
+
+
+def _signed_claims(claims: dict[str, object], *, kid: str | None = None) -> str:
     # Derive the signing material from a valid ID independently of the subject.
     materials = _mock_materials(_ID)
-    claims = {"aud": [_AUDIENCE], "iat": now, "exp": now + 600}
-    if subject is not None:
-        claims["sub"] = subject
     return jwt.encode(
         claims,
         materials["jwt_private_key"],
@@ -55,6 +60,50 @@ def _signed_svid(subject: str | int | None, now: int, *, kid: str | None = None)
             "kid": materials["jwt_jwk"]["kid"] if kid is None else kid,
             "typ": "JWT",
         },
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        pytest.param(_MISSING, ("Missing required claim: sub",), id="missing"),
+        pytest.param(None, ("Missing required claim: sub",), id="null"),
+        pytest.param("", ("Missing required claim: sub",), id="empty"),
+        pytest.param([], ("Missing required claim: sub",), id="empty-list"),
+        pytest.param(
+            42,
+            ("'int' object is not subscriptable", "object of type 'int' has no len()"),
+            id="integer",
+        ),
+        pytest.param(
+            [_ID],
+            (f"Invalid SPIFFE ID '{[_ID]}': does not start with 'spiffe://'",),
+            id="list",
+        ),
+    ],
+)
+def test_invalid_subject_preserves_parser_diagnostic_before_lookup(
+    subject: object, expected: tuple[str, ...]
+) -> None:
+    token = _signed_svid(subject, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    with (
+        patch.object(spiffe_identity, "_jwks_for_spiffe_id") as lookup,
+        pytest.raises(ValueError) as error,
+    ):
+        spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+    lookup.assert_not_called()
+    detail = str(error.value.__cause__)
+    assert detail in expected
+    assert str(error.value) == f"JWT-SVID audience/shape validation failed: {detail}"
+
+
+def test_empty_payload_reports_missing_audience_first() -> None:
+    token = _signed_claims({})
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.verify_jwt_svid(token, make_mock_trust_bundle(_ID), _AUDIENCE)
+    assert str(error.value) == (
+        "JWT-SVID audience/shape validation failed: Missing required claim: aud"
     )
 
 
@@ -163,9 +212,10 @@ def test_ambiguous_key_diagnostic(subject: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "subject", [None, 42, _ID + "\n", "https://example.org/workload-test"]
+    "subject",
+    [_MISSING, None, 42, [_ID], "", _ID + "\n", "https://example.org/workload-test"],
 )
-def test_raw_subject_checked_before_lookup(subject: str | int | None) -> None:
+def test_raw_subject_checked_before_lookup(subject: object) -> None:
     token = _signed_svid(subject, int(time.time()))
     trust = make_mock_trust_bundle(_ID)
     parsed = SimpleNamespace(spiffe_id=_ID)
@@ -237,6 +287,22 @@ def test_direct_construction_rejects_malformed_ids() -> None:
         spiffe_identity.SvidClaims(_ID + "\n", [_AUDIENCE], now, now + 600)
     with pytest.raises(ValueError, match="SPIFFE ID"):
         spiffe_identity.SvidBundle(_ID + "\n", b"", b"", b"")
+
+
+def test_oversized_subject_precedes_audience_expiry_and_key_errors() -> None:
+    token = _signed_svid(_ID.ljust(2049, "a"), int(time.time()) - 3600, kid="unknown")
+    trust = make_mock_trust_bundle(_ID)
+    with (
+        patch.object(spiffe.JwtSvid, "parse_insecure") as parse,
+        patch.object(spiffe_identity, "_jwks_for_spiffe_id") as lookup,
+        pytest.raises(ValueError) as error,
+    ):
+        spiffe_identity.verify_jwt_svid(token, trust, "wrong-audience")
+    assert str(error.value) == (
+        "JWT-SVID audience/shape validation failed: SPIFFE ID exceeds 2048 bytes"
+    )
+    parse.assert_not_called()
+    lookup.assert_not_called()
 
 
 def test_signed_subject_at_2048_bytes_verifies_unchanged() -> None:

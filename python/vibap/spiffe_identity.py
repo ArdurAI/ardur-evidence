@@ -177,15 +177,19 @@ def verify_jwt_svid(
     try:
         # Decode without verification only to check the original subject's shape
         # before key selection. Only parse_and_validate establishes identity.
-        subject = jwt.decode(token, options={"verify_signature": False}).get("sub")
-        # Bound parser diagnostics while preserving them for in-range subjects.
-        subject = _check_spiffe_id_bounds(subject)
+        raw_subject = jwt.decode(token, options={"verify_signature": False}).get("sub")
+        # Bound parser diagnostics, but let SPIFFE report missing or invalid claims.
+        subject = None
+        if isinstance(raw_subject, str) and raw_subject:
+            subject = _check_spiffe_id_bounds(raw_subject)
         insecure_svid = spiffe.JwtSvid.parse_insecure(token, {audience})
     except Exception as exc:
         raise ValueError(
             f"JWT-SVID audience/shape validation failed: {_error_detail(exc)}"
         ) from exc
 
+    if subject is None:
+        raise ValueError("SPIFFE ID must be a non-empty string")
     _check_spiffe_id_characters(subject)
     spiffe_id = str(insecure_svid.spiffe_id)
     jwks = _jwt_svid_jwks(_jwks_for_spiffe_id(trust_bundle, spiffe_id))
