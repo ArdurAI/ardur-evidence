@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "cef9737daf913d3455cb7c097d04ef3e41994186084d35efdd1a6f22fb88018f"
+source_sha256: "04d55b5cad95e71b4d8dbfe6d0eba2f8d4d878114a78ba8ed2adecb9819f4597"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -22,6 +22,9 @@ All notable changes to Ardur will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- `POST /session/start` and `POST /sessions` now return HTTP 401 with
+  `invalid_token` for Biscuit verification failures that previously returned
+  HTTP 500, matching JWT passport rejections. (#541)
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.

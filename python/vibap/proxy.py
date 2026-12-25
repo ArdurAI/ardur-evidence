@@ -3696,7 +3696,9 @@ class GovernanceProxy:
                 )
                 raise PermissionError("peer_jwt_svid_verification_failed") from exc
 
-            verified_trust_domain = spiffe.SpiffeId(svid_claims.spiffe_id).trust_domain.name
+            verified_trust_domain = spiffe.SpiffeId(
+                svid_claims.spiffe_id
+            ).trust_domain.name
             if verified_trust_domain != peer_trust_bundle.trust_domain:
                 # Intentional caller-identifier reflection: this is parsed
                 # from the caller-presented SVID, not library exception text.
@@ -7155,6 +7157,14 @@ def serve_proxy(
                 status=str(status),
             )
 
+        def _send_invalid_token(self) -> None:
+            # Verification errors can contain credential fields or library text.
+            self._send_json(
+                401,
+                {"error": "invalid_token"},
+                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+            )
+
         def _check_auth(self) -> bool:
             """Return True if the request is authorized (or auth is disabled / path is public).
 
@@ -7402,7 +7412,10 @@ def serve_proxy(
                                 {"error": "Biscuit issuer public key not configured"},
                             )
                             return
-                        from .biscuit_passport import decode_biscuit_b64
+                        from .biscuit_passport import (
+                            BiscuitVerifyError,
+                            decode_biscuit_b64,
+                        )
 
                         biscuit_bytes = decode_biscuit_b64(token)
                         peer_jwt_svid = payload.get("peer_jwt_svid")
@@ -7419,11 +7432,15 @@ def serve_proxy(
                         if peer_jwt_svid is not None:
                             if not isinstance(peer_jwt_svid, str):
                                 raise ValueError("peer_jwt_svid must be a string")
-                        session = proxy.start_session_from_biscuit(
-                            biscuit_bytes,
-                            proxy._biscuit_issuer_public_key,
-                            peer_jwt_svid=peer_jwt_svid,
-                        )
+                        try:
+                            session = proxy.start_session_from_biscuit(
+                                biscuit_bytes,
+                                proxy._biscuit_issuer_public_key,
+                                peer_jwt_svid=peer_jwt_svid,
+                            )
+                        except BiscuitVerifyError:
+                            self._send_invalid_token()
+                            return
                     else:
                         raise ValueError(f"unsupported token_type: {token_type}")
                     set_active_session_id(session.jti)
@@ -7657,11 +7674,7 @@ def serve_proxy(
             except json.JSONDecodeError as exc:
                 self._send_json(400, {"error": f"invalid JSON: {exc.msg}"})
             except jwt.PyJWTError:
-                self._send_json(
-                    401,
-                    {"error": "invalid_token"},
-                    headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
-                )
+                self._send_invalid_token()
             except PassportStateUnavailableError as exc:
                 self._send_json(503, {"error": exc.error_code})
             except PermissionError as exc:
