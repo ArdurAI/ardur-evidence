@@ -14,6 +14,50 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 DEFAULT_SPIFFE_ENDPOINT_SOCKET = "unix:///run/spire/sockets/agent.sock"
 
+# SPIFFE-ID §2.3 recommends 2048 bytes for interoperability. Ardur enforces it.
+_MAX_SPIFFE_ID_BYTES = 2048
+_MAX_TRUST_DOMAIN_BYTES = 255
+
+
+def _check_spiffe_id_bounds(spiffe_id: object) -> str:
+    """Bound the original URI before parsing it or including it in diagnostics."""
+    scheme = "spiffe://"
+    if not isinstance(spiffe_id, str) or spiffe_id[: len(scheme)].lower() != scheme:
+        raise ValueError("SPIFFE ID must start with spiffe://")
+    # Each code point needs at least one byte. Avoid encoding unbounded input.
+    if len(spiffe_id) > _MAX_SPIFFE_ID_BYTES:
+        raise ValueError(f"SPIFFE ID exceeds {_MAX_SPIFFE_ID_BYTES} bytes")
+    try:
+        raw = spiffe_id.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("SPIFFE ID must be valid UTF-8") from None
+    if len(raw) > _MAX_SPIFFE_ID_BYTES:
+        raise ValueError(f"SPIFFE ID exceeds {_MAX_SPIFFE_ID_BYTES} bytes")
+    domain = raw[len(scheme) :].partition(b"/")[0]
+    if len(domain) > _MAX_TRUST_DOMAIN_BYTES:
+        raise ValueError(
+            f"SPIFFE ID trust domain exceeds {_MAX_TRUST_DOMAIN_BYTES} bytes"
+        )
+    return spiffe_id
+
+
+def _check_spiffe_id_characters(spiffe_id: str) -> None:
+    if any(char.isspace() or not char.isprintable() for char in spiffe_id):
+        raise ValueError("SPIFFE ID cannot contain whitespace or control characters")
+
+
+def _validate_spiffe_id(spiffe_id: object) -> None:
+    """Reject unsafe input without normalizing it or replacing the SPIFFE parser."""
+    _check_spiffe_id_characters(_check_spiffe_id_bounds(spiffe_id))
+
+
+def _error_detail(value: object) -> str:
+    """Escape non-printable characters in diagnostics without quoting ordinary text."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in str(value)
+    )
+
 
 @dataclass(slots=True)
 class SvidBundle:
@@ -25,6 +69,9 @@ class SvidBundle:
     trust_chain_pem: bytes
     jwt_svid_token: Optional[str] = None
 
+    def __post_init__(self) -> None:
+        _validate_spiffe_id(self.spiffe_id)
+
 
 @dataclass(slots=True)
 class SvidClaims:
@@ -34,6 +81,9 @@ class SvidClaims:
     audience: list[str]
     iat: int
     exp: int
+
+    def __post_init__(self) -> None:
+        _validate_spiffe_id(self.spiffe_id)
 
 
 @dataclass(slots=True)
@@ -51,7 +101,7 @@ def fetch_svid(
     """Fetch workload identity material from a real SPIFFE Workload API socket.
 
     This path is only smoke-tested when a live SPIRE agent socket is present.
-    The supported `spiffe>=0.2,<0.4` Workload API requires an audience when it
+    The supported `spiffe>=0.2,<0.5` Workload API requires an audience when it
     mints a JWT-SVID, but this contract does not accept one, so the function
     requests a self-audience JWT-SVID (`aud == <spiffe_id>`) on a best-effort
     basis and leaves `jwt_svid_token` unset if that fetch fails.
@@ -67,11 +117,13 @@ def fetch_svid(
     #   inspect.signature(spiffe.WorkloadApiClient.fetch_jwt_svid) == (self, audience: 'Set[str]', subject: 'Optional[SpiffeId]' = None) -> 'JwtSvid'
     with spiffe.WorkloadApiClient(socket_path=socket_path) as client:
         x509_svid = client.fetch_x509_svid()
+        spiffe_id = str(x509_svid.spiffe_id)
+        _validate_spiffe_id(spiffe_id)
         x509_bundles = client.fetch_x509_bundles()
 
         jwt_svid_token: str | None = None
         try:
-            jwt_svid = client.fetch_jwt_svid({str(x509_svid.spiffe_id)})
+            jwt_svid = client.fetch_jwt_svid({spiffe_id})
             jwt_svid_token = jwt_svid.token
         except (spiffe.utils.errors.PySpiffeError, OSError, ValueError):
             # Best-effort JWT-SVID fetch. The caller who needs a JWT-SVID
@@ -92,7 +144,7 @@ def fetch_svid(
         )
 
     return SvidBundle(
-        spiffe_id=str(x509_svid.spiffe_id),
+        spiffe_id=spiffe_id,
         x509_svid_pem=x509_svid.leaf.public_bytes(serialization.Encoding.PEM),
         private_key_pem=x509_svid.private_key.private_bytes(
             serialization.Encoding.PEM,
@@ -123,10 +175,22 @@ def verify_jwt_svid(
     #   inspect.signature(spiffe.JwtSvid.parse_and_validate) == (token: str, jwt_bundle: spiffe.bundle.jwt_bundle.jwt_bundle.JwtBundle, audience: Set[str]) -> 'JwtSvid'
     #   inspect.signature(spiffe.JwtBundle.parse) == (trust_domain: spiffe.spiffe_id.spiffe_id.TrustDomain, bundle_bytes: bytes) -> 'JwtBundle'
     try:
+        # Decode without verification only to check the original subject's shape
+        # before key selection. Only parse_and_validate establishes identity.
+        raw_subject = jwt.decode(token, options={"verify_signature": False}).get("sub")
+        # Bound parser diagnostics, but let SPIFFE report missing or invalid claims.
+        subject = None
+        if isinstance(raw_subject, str) and raw_subject:
+            subject = _check_spiffe_id_bounds(raw_subject)
         insecure_svid = spiffe.JwtSvid.parse_insecure(token, {audience})
     except Exception as exc:
-        raise ValueError(f"JWT-SVID audience/shape validation failed: {exc}") from exc
+        raise ValueError(
+            f"JWT-SVID audience/shape validation failed: {_error_detail(exc)}"
+        ) from exc
 
+    if subject is None:
+        raise ValueError("SPIFFE ID must be a non-empty string")
+    _check_spiffe_id_characters(subject)
     spiffe_id = str(insecure_svid.spiffe_id)
     jwks = _jwt_svid_jwks(_jwks_for_spiffe_id(trust_bundle, spiffe_id))
 
@@ -137,7 +201,7 @@ def verify_jwt_svid(
             token, jwt_bundle, {audience}
         )
     except Exception as exc:
-        raise ValueError(f"JWT-SVID validation failed: {exc}") from exc
+        raise ValueError(f"JWT-SVID validation failed: {_error_detail(exc)}") from exc
 
     claims = getattr(validated_svid, "_claims", None)
     if not isinstance(claims, dict):
@@ -160,10 +224,11 @@ def verify_jwt_svid(
     # future-dated SVIDs that bind to Biscuit holder identities forever.
     # Local import avoids a circular dep at module load time.
     from .passport import assert_iat_in_window
+
     try:
         assert_iat_in_window(iat, field_name="JWT-SVID iat")
     except Exception as exc:  # noqa: BLE001 - re-raise as ValueError for caller contract
-        raise ValueError(str(exc)) from exc
+        raise ValueError(_error_detail(exc)) from exc
 
     return SvidClaims(
         spiffe_id=str(validated_svid.spiffe_id),
@@ -219,8 +284,7 @@ def load_trust_bundle(
         trust_domain=selected_domain,
         jwks=dict(jwks),
         federated_bundles={
-            str(domain): dict(domain_jwks)
-            for domain, domain_jwks in federated.items()
+            str(domain): dict(domain_jwks) for domain, domain_jwks in federated.items()
         },
     )
 
@@ -262,6 +326,7 @@ def get_public_key_from_trust_bundle(
 ) -> PublicKey:
     """Resolve the Biscuit-compatible public key for a SPIFFE ID."""
 
+    _validate_spiffe_id(spiffe_id)
     jwks = _jwks_for_spiffe_id(trust_bundle, spiffe_id)
     jwk = _select_jwk(jwks, spiffe_id)
     public_key = jwt.PyJWK.from_dict(jwk).key
@@ -281,7 +346,9 @@ def _jwks_for_spiffe_id(trust_bundle: TrustBundle, spiffe_id: str) -> dict:
         return trust_bundle.jwks
     if trust_domain in trust_bundle.federated_bundles:
         return trust_bundle.federated_bundles[trust_domain]
-    raise ValueError(f"No trust bundle available for trust domain '{trust_domain}'")
+    raise ValueError(
+        f"No trust bundle available for trust domain '{_error_detail(trust_domain)}'"
+    )
 
 
 def _jwt_svid_jwks(jwks: dict) -> dict:
@@ -317,7 +384,7 @@ def _select_jwk(jwks: dict, spiffe_id: str) -> dict:
         return exact_matches[0]
     if len(exact_matches) > 1:
         raise ValueError(
-            f"Trust bundle contains multiple keys for SPIFFE ID '{spiffe_id}'"
+            f"Trust bundle contains multiple keys for SPIFFE ID '{_error_detail(spiffe_id)}'"
         )
     if len(keys) == 1 and isinstance(keys[0], dict):
         return keys[0]
