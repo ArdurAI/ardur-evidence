@@ -38,6 +38,7 @@ from .ardur_personal_native_host import (
 )
 from .passport import (
     DEFAULT_HOME,
+    DEFAULT_IAT_PAST_SKEW_S,
     DEFAULT_KEYS_DIR,
     PASSPORT_LIFETIME_LIMIT,
     KeyDirectoryError,
@@ -142,7 +143,6 @@ from .run_bridge import (
     VALID_VIA_MODES,
     _redact_local_path,
     _run_governed_budget_failure,
-    _run_max_duration_invalid_next_steps,
     run_governed_cli,
 )
 from .shareable_redaction import path_aliases, redact_local_path_text
@@ -1700,6 +1700,19 @@ def _path_arg_invalid_failure(args: argparse.Namespace) -> dict[str, object] | N
 _LIFETIME_ERROR = "passport_lifetime_exceeded"
 
 
+def _lifetime_flag_hint(flag: str) -> str:
+    return f"Pass at most {DEFAULT_IAT_PAST_SKEW_S} seconds for {flag}."
+
+
+def _mission_lifetime_hint(field: str) -> str:
+    if field == "expires_at":
+        return (
+            f"Lower expires_at in the mission file to at most {DEFAULT_IAT_PAST_SKEW_S} seconds "
+            "after issued_at (or the current time if issued_at is absent)."
+        )
+    return f"Lower {field} in the mission file to {DEFAULT_IAT_PAST_SKEW_S} seconds or less."
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     path_failure = _path_arg_invalid_failure(args)
     if path_failure is not None:
@@ -1741,6 +1754,11 @@ def cmd_start(args: argparse.Namespace) -> int:
             _print_json(_start_mission_file_failure_response(exc))
             return 1
         if ttl_s is None:
+            source = (
+                "max_duration_s"
+                if "max_duration_s" in payload
+                else "budget.max_duration_s"
+            )
             detail = passport_lifetime_error(
                 mission.max_duration_s, "mission.max_duration_s"
             )
@@ -1748,6 +1766,8 @@ def cmd_start(args: argparse.Namespace) -> int:
             source = "ttl_s" if "ttl_s" in payload else "expires_at"
             detail = passport_lifetime_error(ttl_s, source)
         if detail:
+            steps = _start_mission_file_failure_next_steps(_LIFETIME_ERROR)
+            steps[0]["detail"] = _mission_lifetime_hint(source)
             _print_json(
                 {
                     "ok": False,
@@ -1756,9 +1776,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                     "condition": _LIFETIME_ERROR,
                     "message": "Mission file requests an unsupported passport lifetime.",
                     "detail": detail,
-                    "next_steps": _start_mission_file_failure_next_steps(
-                        _LIFETIME_ERROR
-                    ),
+                    "next_steps": steps,
                 }
             )
             return 1
@@ -1953,18 +1971,28 @@ def _issue_budget_failure(args: argparse.Namespace) -> tuple[dict, int] | None:
             "issue_budget_ttl_invalid",
             "--ttl-s must be a positive integer number of seconds.",
         ), 1
-    detail = _lifetime_flag_error(args.ttl_s, args.max_duration_s)
-    if detail:
-        return _issue_budget_failure_response(_LIFETIME_ERROR, detail), 1
+    lifetime_error = _lifetime_flag_error(args.ttl_s, args.max_duration_s)
+    if lifetime_error:
+        detail, flag = lifetime_error
+        response = _issue_budget_failure_response(_LIFETIME_ERROR, detail)
+        response["next_steps"][0].update(
+            command=(
+                "ardur issue --agent-id <agent-id> --mission <mission> "
+                f"{flag} <seconds> --keys-dir <keys-dir>"
+            ),
+            detail=_lifetime_flag_hint(flag),
+        )
+        return response, 1
     return None
 
 
 def _lifetime_flag_error(
     ttl_s: int | None, duration_s: int, source: str = "--max-duration-s"
-) -> str | None:
+) -> tuple[str, str] | None:
     if ttl_s is not None:
-        return passport_lifetime_error(ttl_s, "--ttl-s")
-    return passport_lifetime_error(duration_s, source)
+        duration_s, source = ttl_s, "--ttl-s"
+    detail = passport_lifetime_error(duration_s, source)
+    return (detail, source) if detail else None
 
 
 def _issue_identity_failure_next_steps(condition: str) -> list[dict[str, str]]:
@@ -5554,7 +5582,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                     _LIFETIME_ERROR,
                     "Run governance max-duration-s is invalid.",
                     detail,
-                    _run_max_duration_invalid_next_steps(_LIFETIME_ERROR),
+                    [
+                        {
+                            "action": "provide_positive_max_duration_s",
+                            "command": "ardur run --mission <mission> --max-duration-s <seconds> -- <command>",
+                            "detail": _lifetime_flag_hint("--max-duration-s"),
+                        }
+                    ],
                 )
         return run_governed_cli(args)
     # Legacy Hub-streaming path: reject whitespace-only --hub-token before the
@@ -6956,7 +6990,7 @@ def _protect_claude_code_max_duration_invalid_response() -> dict[str, object]:
 
 
 def _protect_claude_code_ttl_invalid_response(
-    lifetime_error: str | None = None,
+    lifetime_error: tuple[str, str] | None = None,
 ) -> dict[str, object]:
     """Structured response for an invalid passport lifetime.
 
@@ -6992,12 +7026,25 @@ def _protect_claude_code_ttl_invalid_response(
         ],
     }
     if lifetime_error:
+        detail, source = lifetime_error
+        if source == "profile Duration":
+            options = "--profile <profile-file>"
+            hint = f"Lower Duration in the profile to {DEFAULT_IAT_PAST_SKEW_S // 86400}d or less."
+        else:
+            options = f"--scope <your-project> {source} <seconds>"
+            hint = _lifetime_flag_hint(source)
         response.update(
             error=_LIFETIME_ERROR,
             condition=_LIFETIME_ERROR,
             message="Protection requires a shorter passport lifetime.",
-            detail=lifetime_error,
-            next_steps=response["next_steps"][:1],
+            detail=detail,
+            next_steps=[
+                {
+                    "action": "pass_valid_ttl",
+                    "command": f"ardur protect {response['agent']} {options}",
+                    "detail": hint,
+                }
+            ],
         )
     return response
 
@@ -7232,9 +7279,9 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     else:
         max_duration_s = args.max_duration_s
         duration_source = "--max-duration-s"
-    detail = _lifetime_flag_error(args.ttl_s, max_duration_s, duration_source)
-    if detail:
-        return _protect_claude_code_ttl_invalid_response(detail)
+    lifetime_error = _lifetime_flag_error(args.ttl_s, max_duration_s, duration_source)
+    if lifetime_error:
+        return _protect_claude_code_ttl_invalid_response(lifetime_error)
     raw_child_policy = getattr(args, "child_policy_file", None)
     if isinstance(raw_child_policy, str) and not raw_child_policy.strip():
         return _protect_claude_code_child_policy_invalid_response(
