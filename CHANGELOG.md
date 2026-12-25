@@ -9,6 +9,7 @@ All notable changes to Ardur will be documented in this file.
   across supported Python `spiffe` versions. The `spiffe://` scheme remains
   case-insensitive. JWT-SVID verification returns the library's normalized
   SPIFFE ID and escapes non-printable characters in validation errors.
+  Ardur also rejects IDs over 2048 bytes including `spiffe://`, or trust domains over 255 bytes. (#526)
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.

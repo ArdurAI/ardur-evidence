@@ -237,3 +237,78 @@ def test_direct_construction_rejects_malformed_ids() -> None:
         spiffe_identity.SvidClaims(_ID + "\n", [_AUDIENCE], now, now + 600)
     with pytest.raises(ValueError, match="SPIFFE ID"):
         spiffe_identity.SvidBundle(_ID + "\n", b"", b"", b"")
+
+
+def test_signed_subject_at_2048_bytes_verifies_unchanged() -> None:
+    subject = _ID.ljust(2048, "a")
+    spiffe_identity._validate_spiffe_id(subject)
+    token = _signed_svid(subject, int(time.time()))
+    trust = make_mock_trust_bundle(_ID)
+    assert spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE).spiffe_id == subject
+
+
+@pytest.mark.parametrize("path", ["", "/workload"])
+def test_trust_domain_at_255_bytes_is_accepted(path: str) -> None:
+    spiffe_identity._validate_spiffe_id("spiffe://" + "a" * 255 + path)
+
+
+@pytest.mark.parametrize(
+    ("subject", "message"),
+    [
+        pytest.param(_ID.ljust(2049, "a"), "SPIFFE ID exceeds 2048 bytes", id="uri"),
+        pytest.param(
+            "spiffe://" + "a" * 256 + "/workload",
+            "SPIFFE ID trust domain exceeds 255 bytes",
+            id="domain",
+        ),
+        pytest.param(
+            _ID.ljust(2047, "a") + "é", "SPIFFE ID exceeds 2048 bytes", id="utf8"
+        ),
+        pytest.param(
+            "spiffe://" + "a" * 254 + "é",
+            "SPIFFE ID trust domain exceeds 255 bytes",
+            id="utf8-domain-without-path",
+        ),
+    ],
+)
+def test_oversized_subject_rejected_before_lookup(subject: str, message: str) -> None:
+    now = int(time.time())
+    token = _signed_svid(subject, now)
+    trust = make_mock_trust_bundle(_ID)
+    with patch.object(spiffe_identity, "_jwks_for_spiffe_id") as lookup:
+        with pytest.raises(ValueError) as error:
+            spiffe_identity.verify_jwt_svid(token, trust, _AUDIENCE)
+        assert (
+            str(error.value) == f"JWT-SVID audience/shape validation failed: {message}"
+        )
+        with pytest.raises(ValueError) as error:
+            spiffe_identity.get_public_key_from_trust_bundle(trust, subject)
+        assert str(error.value) == message
+        lookup.assert_not_called()
+
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.SvidBundle(subject, b"", b"", b"")
+    assert str(error.value) == message
+    with pytest.raises(ValueError) as error:
+        spiffe_identity.SvidClaims(subject, [_AUDIENCE], now, now + 600)
+    assert str(error.value) == message
+
+
+def test_unencodable_subject_rejected_without_echoing_it() -> None:
+    with pytest.raises(ValueError) as error:
+        spiffe_identity._validate_spiffe_id(_ID + "\ud800")
+    assert str(error.value) == "SPIFFE ID must be valid UTF-8"
+
+
+def test_megabyte_id_rejected_without_encoding_or_scanning() -> None:
+    class LargeID(str):
+        def encode(self, *args, **kwargs):
+            pytest.fail("encoded the entire oversized ID")
+
+        def __iter__(self):
+            pytest.fail("scanned the oversized ID character by character")
+
+    subject = LargeID(_ID.ljust(1024 * 1024, "a"))
+    with pytest.raises(ValueError) as error:
+        spiffe_identity._validate_spiffe_id(subject)
+    assert str(error.value) == "SPIFFE ID exceeds 2048 bytes"

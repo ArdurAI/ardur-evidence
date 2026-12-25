@@ -14,14 +14,41 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 DEFAULT_SPIFFE_ENDPOINT_SOCKET = "unix:///run/spire/sockets/agent.sock"
 
+# SPIFFE-ID §2.3 recommends 2048 bytes for interoperability. Ardur enforces it.
+_MAX_SPIFFE_ID_BYTES = 2048
+_MAX_TRUST_DOMAIN_BYTES = 255
 
-def _validate_spiffe_id(spiffe_id: object) -> None:
-    """Reject unsafe input without normalizing it or replacing the SPIFFE parser."""
+
+def _check_spiffe_id_bounds(spiffe_id: object) -> str:
+    """Bound the original URI before parsing it or including it in diagnostics."""
     scheme = "spiffe://"
     if not isinstance(spiffe_id, str) or spiffe_id[: len(scheme)].lower() != scheme:
         raise ValueError("SPIFFE ID must start with spiffe://")
+    # Each code point needs at least one byte. Avoid encoding unbounded input.
+    if len(spiffe_id) > _MAX_SPIFFE_ID_BYTES:
+        raise ValueError(f"SPIFFE ID exceeds {_MAX_SPIFFE_ID_BYTES} bytes")
+    try:
+        raw = spiffe_id.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("SPIFFE ID must be valid UTF-8") from None
+    if len(raw) > _MAX_SPIFFE_ID_BYTES:
+        raise ValueError(f"SPIFFE ID exceeds {_MAX_SPIFFE_ID_BYTES} bytes")
+    domain = raw[len(scheme) :].partition(b"/")[0]
+    if len(domain) > _MAX_TRUST_DOMAIN_BYTES:
+        raise ValueError(
+            f"SPIFFE ID trust domain exceeds {_MAX_TRUST_DOMAIN_BYTES} bytes"
+        )
+    return spiffe_id
+
+
+def _check_spiffe_id_characters(spiffe_id: str) -> None:
     if any(char.isspace() or not char.isprintable() for char in spiffe_id):
         raise ValueError("SPIFFE ID cannot contain whitespace or control characters")
+
+
+def _validate_spiffe_id(spiffe_id: object) -> None:
+    """Reject unsafe input without normalizing it or replacing the SPIFFE parser."""
+    _check_spiffe_id_characters(_check_spiffe_id_bounds(spiffe_id))
 
 
 def _error_detail(value: object) -> str:
@@ -148,16 +175,18 @@ def verify_jwt_svid(
     #   inspect.signature(spiffe.JwtSvid.parse_and_validate) == (token: str, jwt_bundle: spiffe.bundle.jwt_bundle.jwt_bundle.JwtBundle, audience: Set[str]) -> 'JwtSvid'
     #   inspect.signature(spiffe.JwtBundle.parse) == (trust_domain: spiffe.spiffe_id.spiffe_id.TrustDomain, bundle_bytes: bytes) -> 'JwtBundle'
     try:
-        insecure_svid = spiffe.JwtSvid.parse_insecure(token, {audience})
         # Decode without verification only to check the original subject's shape
         # before key selection. Only parse_and_validate establishes identity.
         subject = jwt.decode(token, options={"verify_signature": False}).get("sub")
+        # Bound parser diagnostics while preserving them for in-range subjects.
+        subject = _check_spiffe_id_bounds(subject)
+        insecure_svid = spiffe.JwtSvid.parse_insecure(token, {audience})
     except Exception as exc:
         raise ValueError(
             f"JWT-SVID audience/shape validation failed: {_error_detail(exc)}"
         ) from exc
 
-    _validate_spiffe_id(subject)
+    _check_spiffe_id_characters(subject)
     spiffe_id = str(insecure_svid.spiffe_id)
     jwks = _jwt_svid_jwks(_jwks_for_spiffe_id(trust_bundle, spiffe_id))
 
