@@ -4,7 +4,9 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
-### Fixed
+## [0.3.1] — 2026-12-26
+
+### Security
 - `ARDUR.md` used to silently ignore section content below an unrecognized
   `#` line. This included rules activated as the old `safe-coding` template
   instructed. A note above the bullets in Allow or Block could leave the
@@ -19,6 +21,8 @@ All notable changes to Ardur will be documented in this file.
   number. Previously only its first line was skipped and the remaining lines
   were read as settings, contrary to the reference. One-line comments still
   work. Re-run `ardur protect claude-code --profile ...` after upgrading.
+
+### Fixed
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
