@@ -60,17 +60,13 @@ Duration: 1d
 - Run shell commands
 
 ## Forbid Rules
-# Uncomment to activate — syntax:  rule_id: forbid_when <predicate> <value>
-# - block_sensitive: forbid_when target_matches ^/etc/
-# - block_credentials: forbid_when arg_contains password, api_key
+<!-- To activate a rule, remove the comment markers around it. Syntax: rule_id: forbid_when <predicate> <value> -->
+<!-- - block_sensitive: forbid_when target_matches ^/etc/ -->
+<!-- - block_credentials: forbid_when arg_contains password, api_key -->
 
 ## Cedar Policy
-# Uncomment to activate — write Cedar policy language below
-# permit(
-#   principal == User::"agent",
-#   action == Action::"read_file",
-#   resource is Resource
-# ) when { resource.path like "/data/*" };
+<!-- To block the Write tool, remove the comment markers around the next line. Other tools are not affected. -->
+<!-- forbid(principal, action == Action::"Write", resource); -->
 """,
     "personal-firewall": """# Ardur Personal Action Firewall
 Mode: personal firewall
@@ -176,6 +172,15 @@ _SCALAR_KEYS = {
 }
 
 
+_LIST_KEYS = {
+    "allowed tools": "allowed_tools",
+    "allow tools": "allowed_tools",
+    "forbidden tools": "forbidden_tools",
+    "blocked tools": "forbidden_tools",
+    "block tools": "forbidden_tools",
+}
+
+
 @dataclass(frozen=True)
 class ArdurProfile:
     mode: str | None = None
@@ -214,6 +219,15 @@ _PROTECT_HEADINGS = {
     "## Cedar Policy",
     "## Advanced Cedar Policy",
 }
+_KNOWN_SECTIONS = {heading.removeprefix("## ").lower() for heading in _PROTECT_HEADINGS}
+
+
+class ProfileCommentError(ValueError):
+    """A malformed or ambiguous comment outside the Protect section."""
+
+
+class StrayHashError(ProfileCommentError):
+    """Section content follows an unrecognized single-hash line."""
 
 
 class ProtectProfileError(ValueError):
@@ -244,6 +258,12 @@ def resolve_protect_scope(scope: str | Path, *, base: Path | None = None) -> Pat
         raise ProtectScopeError from exc
 
 
+def _comment_endings(line: str, opener_start: int) -> tuple[int, bool]:
+    # In <!--> and <!---> the closer shares dashes with the opener.
+    start = opener_start + 2
+    return line.find("-->", start), line.find("--!>", start) != -1
+
+
 def load_ardur_profile(
     path: str | Path, *, scope: str | Path | None = None
 ) -> ArdurProfile:
@@ -256,19 +276,97 @@ def load_ardur_profile(
         "block": [],
         "allowed_tools": [],
         "forbidden_tools": [],
-        "forbid_rules": [],
     }
+    forbid_rules = []
     protect = []
     cedar_lines: list[str] = []
+    in_cedar_string = False
     section = ""
+    stray_hash_line = None
 
-    lines = source.read_text(encoding="utf-8").splitlines()
+    lines = source.read_text(encoding="utf-8-sig").split("\n")
     for line_number, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if not line or (
-            line.startswith("<!--") and (section != "protect" or line.endswith("-->"))
-        ):
+        error = ProtectProfileError if section == "protect" else ProfileCommentError
+        if raw_line.lstrip().startswith("-->"):
+            raise error(f"Line {line_number}: Unexpected HTML comment ending -->.")
+        prefix, opener, _ = raw_line.partition("<!--")
+        closing, ambiguous = _comment_endings(raw_line, len(prefix))
+        if opener and (not prefix or prefix.isspace()):
+            if prefix not in ("", " ", "  ", "   "):
+                raise error(
+                    f"Line {line_number}: Indent HTML comments with at most three spaces."
+                )
+            if ambiguous:
+                raise error(f"Line {line_number}: Ambiguous HTML comment ending --!>.")
+            if closing == -1:
+                raise error(
+                    f"Line {line_number}: Multi-line HTML comments are not supported. "
+                    "Put each comment on one line."
+                )
+            if raw_line[closing + 3 :].rstrip(" \t"):
+                raise error(f"Line {line_number}: HTML comment must end the line.")
             continue
+
+        line = raw_line.strip()
+        if not line:
+            continue
+        item = _list_item(line)
+        key, colon, value = line.partition(":")
+        setting = _normalize_key(key) if colon and item is None else ""
+
+        cedar = section in {"cedar policy", "advanced cedar policy"}
+        cedar_text = (
+            cedar
+            and item is None
+            and not line.startswith("#")
+            and setting not in _SCALAR_KEYS
+            and setting not in _LIST_KEYS
+        )
+        # Cedar permits literal closers in // comments and multiline strings.
+        cedar_comment = False
+        if cedar_text:
+            for token in re.finditer(r'\\.|"|//', raw_line):
+                if token[0] == "//" and not in_cedar_string:
+                    cedar_comment = True
+                    break
+                if token[0] == '"':
+                    in_cedar_string = not in_cedar_string
+        if (
+            not opener
+            and line.endswith("-->")
+            and not (cedar_text and (in_cedar_string or cedar_comment))
+        ):
+            raise error(
+                f"Line {line_number}: this line ends with '-->' but has no '<!--'. "
+                "Remove the closing marker too, or put the whole comment on one line."
+            )
+        if stray_hash_line is not None and (
+            cedar_text or (not cedar and item is not None)
+        ):
+            raise StrayHashError(
+                f"Line {stray_hash_line}: text after this '#' line would be read as "
+                f"part of the {section} section. Use a '## ' heading for a new "
+                "section, write the note as a one-line <!-- comment -->, or move it."
+            )
+
+        # Only policy text and parsed rule items can contain a literal opener.
+        if cedar_text:
+            cedar_lines.append(raw_line)
+            continue
+        reserved = item is not None and protect_rule_name(item)
+        if (
+            section in {"forbid rules", "compliance rules", "block rules"}
+            and item is not None
+            and not reserved
+            and closing == -1
+            and not ambiguous
+        ):
+            rules = _parse_forbid_rule_items([item])
+            if rules:
+                forbid_rules.extend(rules)
+                continue
+        if opener:
+            raise error(f"Line {line_number}: HTML comment must start the line.")
         if line.startswith("#"):
             # Allow descriptive titles, but never treat a near miss as a section.
             if line != "## Protect" and (
@@ -282,30 +380,26 @@ def load_ardur_profile(
                 raise ProtectProfileError(
                     "Expected an exact section heading or a Protect bullet."
                 )
-            section = _normalize_key(line.lstrip("#").strip())
+            heading = _normalize_key(line.lstrip("#").strip())
+            if line.startswith("##") or heading in _KNOWN_SECTIONS:
+                section = heading
+                stray_hash_line = None
+            elif section in _KNOWN_SECTIONS and stray_hash_line is None:
+                # Report the first line where the old reader stopped reading items.
+                stray_hash_line = line_number
             continue
         if section == "protect":
-            protect.extend(parse_rule(_list_item(line)))
+            protect.extend(parse_rule(item))
             continue
-        if ":" in line and not line.startswith(("-", "*")):
-            key, value = line.split(":", 1)
-            normalized = _normalize_key(key)
-            value = value.strip()
-            if normalized in _SCALAR_KEYS:
-                values[_SCALAR_KEYS[normalized]] = value
-                continue
-            if normalized in {"allowed tools", "allow tools"}:
-                lists["allowed_tools"].extend(_split_inline_list(value))
-                continue
-            if normalized in {"forbidden tools", "blocked tools", "block tools"}:
-                lists["forbidden_tools"].extend(_split_inline_list(value))
-                continue
-        item = _list_item(line)
+        if setting in _SCALAR_KEYS:
+            values[_SCALAR_KEYS[setting]] = value.strip()
+            continue
+        if setting in _LIST_KEYS:
+            lists[_LIST_KEYS[setting]].extend(_split_inline_list(value))
+            continue
         if item is None:
-            if section in {"cedar policy", "advanced cedar policy"}:
-                cedar_lines.append(raw_line)
             continue
-        if protect_rule_name(item):
+        if reserved:
             raise ProtectProfileError(
                 f"Line {line_number}: Protect rules must be under '## Protect'."
             )
@@ -326,10 +420,7 @@ def load_ardur_profile(
             "advanced forbidden tools",
         }:
             lists["forbidden_tools"].append(item)
-        elif section in {"forbid rules", "compliance rules", "block rules"}:
-            lists["forbid_rules"].append(item)
 
-    parsed_forbid_rules = _parse_forbid_rule_items(lists["forbid_rules"])
     cedar_policy = "\n".join(cedar_lines) if cedar_lines else None
 
     root = None
@@ -354,7 +445,7 @@ def load_ardur_profile(
         ),
         max_tool_calls=_int_or_none(values.get("max_tool_calls")),
         max_duration_s=_int_or_none(values.get("max_duration_s")),
-        forbid_rules=parsed_forbid_rules,
+        forbid_rules=forbid_rules,
         cedar_policy=cedar_policy,
     )
 
