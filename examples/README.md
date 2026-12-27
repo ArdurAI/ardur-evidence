@@ -29,6 +29,19 @@ Ardur receipts, and verify the local receipt chain. Future live-provider
 adapters remain opt-in/manual because they require provider SDKs and runtime
 credentials.
 
+## Framework demo options
+
+Use `ARDUR_DEMO_PROFILE` to select `full`, `capability5` or `multiagent-lifecycle`.
+Set `DEMO_PACE=0` to skip pauses. In the full demo, `not demonstrated` means
+the scene lacked the requested tool attempts. It does not count as a failure
+or prove that a policy blocked a call.
+
+On unexpected exceptions the demo reports the scene and exception type, then
+writes file names, line numbers and function names to stderr. Exception
+messages are hidden by default. Set `ARDUR_DEMO_SHOW_EXCEPTION_MESSAGES=1`
+only for private debugging to include the full message on stderr. Messages
+can contain credentials. Leave this off for recordings and shared logs.
+
 ## Running the mission examples (today, no agent required)
 
 ```bash

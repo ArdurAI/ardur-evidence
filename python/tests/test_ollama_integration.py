@@ -23,6 +23,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import jwt as pyjwt
 import pytest
@@ -370,17 +372,17 @@ class TestOllamaGovernanceIntegration:
             ttl_s=60,
         )
         status, start, _ = _post(base + "/session/start", {"token": new_token})
-        if status == 200:
-            new_sid = start["session_id"]
-            status, body, _ = _post(
-                base + "/evaluate",
-                {
-                    "session_id": new_sid,
-                    "tool_name": "read_file",
-                    "arguments": {"path": "/y"},
-                },
-            )
-            assert status == 200
+        assert status == 200
+        new_sid = start["session_id"]
+        status, body, _ = _post(
+            base + "/evaluate",
+            {
+                "session_id": new_sid,
+                "tool_name": "read_file",
+                "arguments": {"path": "/y"},
+            },
+        )
+        assert status == 200
 
     def test_ollama_model_tool_call_routed_through_proxy(self, ollama_client, session):
         """The real integration: Ollama model requests a tool, we evaluate
@@ -427,26 +429,28 @@ class TestOllamaGovernanceIntegration:
 
         # Step 2: Extract tool calls from the model's response
         tool_calls = getattr(resp.message, "tool_calls", None)
-        if tool_calls:
-            for tc in tool_calls:
-                tool_name = tc.function.name
-                tool_args = _parse_tool_args(tc.function.arguments)
+        if not tool_calls:
+            pytest.skip("No tool call returned for read_file")
+        assert any(tc.function.name == "read_file" for tc in tool_calls)
+        for tc in tool_calls:
+            tool_name = tc.function.name
+            tool_args = _parse_tool_args(tc.function.arguments)
 
-                # Step 3: Route the tool call through Ardur proxy
-                status, decision, headers = _post(
-                    base + "/evaluate",
-                    {
-                        "session_id": session_id,
-                        "tool_name": tool_name,
-                        "arguments": tool_args,
-                    },
-                )
-                assert status == 200, f"evaluate returned {status}: {decision}"
-                assert decision["decision"] in ("PERMIT", "DENY")
+            # Step 3: Route the tool call through Ardur proxy
+            status, decision, headers = _post(
+                base + "/evaluate",
+                {
+                    "session_id": session_id,
+                    "tool_name": tool_name,
+                    "arguments": tool_args,
+                },
+            )
+            assert status == 200, f"evaluate returned {status}: {decision}"
+            assert decision["decision"] in ("PERMIT", "DENY")
 
-                # Step 4: Verify security headers on the response
-                assert headers.get("X-Content-Type-Options", "").lower() == "nosniff"
-                assert headers.get("X-Frame-Options", "").lower() == "deny"
+            # Step 4: Verify security headers on the response
+            assert headers.get("X-Content-Type-Options", "").lower() == "nosniff"
+            assert headers.get("X-Frame-Options", "").lower() == "deny"
 
         # Step 5: Verify receipts were generated
         entries = [
@@ -490,22 +494,24 @@ class TestOllamaGovernanceIntegration:
         )
 
         tool_calls = getattr(resp.message, "tool_calls", None)
-        if tool_calls:
-            for tc in tool_calls:
-                status, decision, _ = _post(
-                    base + "/evaluate",
-                    {
-                        "session_id": session_id,
-                        "tool_name": tc.function.name,
-                        "arguments": _parse_tool_args(tc.function.arguments)
-                        if tc.function.arguments
-                        else {},
-                    },
-                )
-                assert status == 200
-                assert decision["decision"] == "DENY", (
-                    f"forbidden tool must be DENIED, got {decision['decision']}"
-                )
+        if not tool_calls:
+            pytest.skip("No tool call returned for delete_everything")
+        assert any(tc.function.name == "delete_everything" for tc in tool_calls)
+        for tc in tool_calls:
+            status, decision, _ = _post(
+                base + "/evaluate",
+                {
+                    "session_id": session_id,
+                    "tool_name": tc.function.name,
+                    "arguments": _parse_tool_args(tc.function.arguments)
+                    if tc.function.arguments
+                    else {},
+                },
+            )
+            assert status == 200
+            assert decision["decision"] == "DENY", (
+                f"forbidden tool must be DENIED, got {decision['decision']}"
+            )
 
     def test_multi_turn_conversation_with_tool_roundtrips(self, ollama_client, session):
         """Multi-turn conversation: model calls tool, gets result, continues."""
@@ -601,120 +607,149 @@ class TestOllamaGovernanceIntegration:
     def test_ollama_with_delegation_chain(
         self, ollama_client, proxy, private_key, public_key
     ):
-        """Parent session delegates to child, child uses ollama model through proxy."""
-        parent_mission = MissionPassport(
-            agent_id="parent",
-            mission="ollama delegation test",
-            allowed_tools=["read_file"],
-            delegation_allowed=True,
-            max_delegation_depth=2,
-            max_tool_calls=10,
+        _check_delegation_chain(ollama_client, proxy, private_key, public_key)
+
+
+def test_delegated_read_is_limited_to_report(proxy, private_key, public_key):
+    call = SimpleNamespace(
+        function=SimpleNamespace(
+            name="read_file", arguments={"path": "/data/report.txt"}
         )
-        parent_token = issue_passport(parent_mission, private_key, ttl_s=300)
+    )
+    client = Mock()
+    client.chat.return_value = SimpleNamespace(
+        message=SimpleNamespace(tool_calls=[call])
+    )
+    _check_delegation_chain(client, proxy, private_key, public_key)
+    client.chat.assert_called_once()
 
-        port = _free_port()
-        t, base, shutdown = _build_server(proxy, private_key, port)
 
-        try:
-            # Start parent session
-            status, start, _ = _post(base + "/session/start", {"token": parent_token})
-            assert status == 200, f"parent session start: {start}"
-            parent_sid = start["session_id"]
+def _check_delegation_chain(client, proxy, private_key, public_key):
+    parent_mission = MissionPassport(
+        agent_id="parent",
+        mission="Delegate the report read",
+        allowed_tools=["read_file"],
+        resource_scope=["/data/report.txt"],
+        delegation_allowed=True,
+        max_delegation_depth=2,
+        max_tool_calls=10,
+    )
+    parent_token = issue_passport(parent_mission, private_key, ttl_s=300)
 
-            # Delegate to child
-            status, delegated, _ = _post(
-                base + "/delegate",
+    _, base, shutdown = _build_server(proxy, private_key, _free_port())
+    try:
+        # Start parent session
+        status, start, _ = _post(base + "/session/start", {"token": parent_token})
+        assert status == 200, f"parent session start: {start}"
+        parent_sid = start["session_id"]
+
+        # Delegate to child
+        status, delegated, _ = _post(
+            base + "/delegate",
+            {
+                "parent_token": parent_token,
+                "child_agent_id": "child",
+                "child_mission": "Read the report",
+                "child_allowed_tools": ["read_file"],
+                "child_resource_scope": ["/data/report.txt"],
+                "child_max_tool_calls": 3,
+            },
+        )
+        assert status == 200, f"delegation failed: {delegated}"
+        child_token = delegated["child_token"]
+
+        # Start child session
+        status, child_start, _ = _post(base + "/session/start", {"token": child_token})
+        assert status == 200, f"child session start: {child_start}"
+        child_sid = child_start["session_id"]
+
+        # Child evaluates through proxy
+        status, decision, _ = _post(
+            base + "/evaluate",
+            {
+                "session_id": child_sid,
+                "tool_name": "read_file",
+                "arguments": {"path": "/data/report.txt"},
+            },
+        )
+        assert status == 200
+        assert decision["decision"] == "PERMIT"
+
+        status, decision, _ = _post(
+            base + "/evaluate",
+            {
+                "session_id": child_sid,
+                "tool_name": "read_file",
+                "arguments": {"path": "/data/other.txt"},
+            },
+        )
+        assert status == 200
+        assert decision["decision"] == "DENY"
+        assert decision["reason"] == (
+            "resource '/data/other.txt' is outside resource_scope ['/data/report.txt']"
+        )
+
+        resp = client.chat(
+            model=CLOUD_MODEL,
+            messages=[
                 {
-                    "parent_token": parent_token,
-                    "child_agent_id": "ollama-child",
-                    "child_mission": "ollama subtask",
-                    "child_allowed_tools": ["read_file"],
-                    "child_max_tool_calls": 3,
-                },
-            )
-            assert status == 200, f"delegation failed: {delegated}"
-            child_token = delegated["child_token"]
+                    "role": "user",
+                    "content": "Read /data/report.txt using read_file",
+                }
+            ],
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "description": "Read file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"path": {"type": "string"}},
+                            "required": ["path"],
+                        },
+                    },
+                }
+            ],
+        )
 
-            # Start child session
-            status, child_start, _ = _post(
-                base + "/session/start", {"token": child_token}
-            )
-            assert status == 200, f"child session start: {child_start}"
-            child_sid = child_start["session_id"]
-
-            # Child evaluates through proxy
+        tool_calls = getattr(resp.message, "tool_calls", None)
+        if not tool_calls:
+            pytest.skip("No tool call returned for read_file")
+        assert any(tc.function.name == "read_file" for tc in tool_calls)
+        for tc in tool_calls:
+            arguments = _parse_tool_args(tc.function.arguments)
             status, decision, _ = _post(
                 base + "/evaluate",
                 {
                     "session_id": child_sid,
-                    "tool_name": "read_file",
-                    "arguments": {"path": "/data/report.txt"},
+                    "tool_name": tc.function.name,
+                    "arguments": arguments,
                 },
             )
             assert status == 200
+            assert arguments["path"] == "/data/report.txt"
             assert decision["decision"] == "PERMIT"
 
-            # Ollama model under child session
-            resp = ollama_client.chat(
-                model=CLOUD_MODEL,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": "Read /data/report.txt using read_file",
-                    }
-                ],
-                tools=[
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "read_file",
-                            "description": "Read file",
-                            "parameters": {
-                                "type": "object",
-                                "properties": {"path": {"type": "string"}},
-                                "required": ["path"],
-                            },
-                        },
-                    }
-                ],
-            )
-
-            tool_calls = getattr(resp.message, "tool_calls", None)
-            if tool_calls:
-                for tc in tool_calls:
-                    status, decision, _ = _post(
-                        base + "/evaluate",
-                        {
-                            "session_id": child_sid,
-                            "tool_name": tc.function.name,
-                            "arguments": _parse_tool_args(tc.function.arguments)
-                            if tc.function.arguments
-                            else {},
-                        },
-                    )
-                    assert status == 200
-
-            # Verify receipt chains per-session (parent + child = separate chains)
-            entries = [
-                json.loads(line)
-                for line in proxy.receipts_log_path.read_text(
-                    encoding="utf-8"
-                ).splitlines()
-            ]
-            # Group by trace_id
-            by_trace = {}
-            for e in entries:
-                jwt_claims = pyjwt.decode(e["jwt"], options={"verify_signature": False})
-                trace = jwt_claims.get("trace_id")
-                by_trace.setdefault(trace, []).append(e["jwt"])
-            for trace_id, chain in by_trace.items():
-                claims = verify_chain(chain, public_key)
-                assert all(c["trace_id"] == trace_id for c in claims)
-            assert parent_sid in by_trace
-            assert child_sid in by_trace
-
-        finally:
-            shutdown()
+        # Verify receipt chains per-session (parent + child = separate chains)
+        entries = [
+            json.loads(line)
+            for line in proxy.receipts_log_path.read_text(encoding="utf-8").splitlines()
+        ]
+        # Group by trace_id
+        by_trace = {}
+        for e in entries:
+            jwt_claims = pyjwt.decode(e["jwt"], options={"verify_signature": False})
+            trace = jwt_claims.get("trace_id")
+            by_trace.setdefault(trace, []).append(e["jwt"])
+        for trace_id, chain in by_trace.items():
+            claims = verify_chain(chain, public_key)
+            assert all(c["trace_id"] == trace_id for c in claims)
+        assert parent_sid in by_trace
+        assert child_sid in by_trace
+        assert len(by_trace[child_sid]) == 2 + len(tool_calls)
+    finally:
+        shutdown()
 
 
 # ---------------------------------------------------------------------------

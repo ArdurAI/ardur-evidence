@@ -4,13 +4,13 @@ Ardur Evidence checks an agent's tool calls against your rules before they run t
 
 ## Install
 
-Requires Python 3.10 or newer. After this release is published to PyPI:
+Requires Python 3.10 or newer. This command installs the released version from PyPI.
 
 ```sh
 pip install ardur
 ```
 
-Until then, from a source checkout: `pip install ./python`.
+For unreleased code, run `pip install ./python` from a source checkout.
 
 ## Quick start: plugin
 

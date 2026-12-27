@@ -32,7 +32,7 @@ VALIDATOR = REPO_ROOT / "scripts" / "validate-python-distribution.py"
 SOURCE_SYNC = REPO_ROOT / "site" / "scripts" / "sync_source_docs.py"
 BUILD_TOOL_PIN = "build==1.5.0"
 PYASN1_SECURITY_FLOOR = "pyasn1>=0.6.4,<0.7"
-PYPI_ACTION_SHA = "cef221092ed1bacb1cc03d23a2d87d1d172e277b"
+PYPI_ACTION_SHA = "7245906fb61fa33a13554f9d5fb856fe61758086"
 EXPECTED_SUMMARY = "Runtime governance and signed evidence for AI agent tool calls"
 PLUGIN_ASSETS = (
     Path(".claude-plugin/plugin.json"),

@@ -48,26 +48,54 @@ func TestLinuxAgentFingerprintResolverUsesPidfdAndProcExe(t *testing.T) {
 }
 
 func TestLinuxAgentFingerprintResolverLabelsDeletedExecutable(t *testing.T) {
-	source, err := os.Open("/bin/sleep")
+	const helperEnv = "ARDUR_TEST_DELETED_EXE_HELPER"
+	const helperName = "native-agent"
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv(helperEnv) == "1" && filepath.Base(executable) == helperName {
+		fmt.Println("ready")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
+
+	// A renamed multi-call binary may exit immediately based on argv[0].
+	// Run a copy of this test instead and keep its stdin open until cleanup.
+	source, err := os.Open("/proc/self/exe")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	path := filepath.Join(t.TempDir(), "native-agent")
+	path := filepath.Join(t.TempDir(), helperName)
 	destination, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(destination, source); err != nil {
+	size, err := io.Copy(destination, source)
+	if err != nil {
 		_ = destination.Close()
 		t.Fatal(err)
 	}
 	if err := destination.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if size > DefaultAgentFingerprintMaxFileBytes {
+		t.Fatalf("test helper %s is %d bytes, exceeds DefaultAgentFingerprintMaxFileBytes limit of %d bytes", helperName, size, DefaultAgentFingerprintMaxFileBytes)
+	}
 	expected := hashFileForLinuxFingerprintTest(t, path)
 
-	command := exec.Command(path, "5")
+	helperCtx, stopHelper := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stopHelper()
+	command := exec.CommandContext(helperCtx, path, "-test.run=^"+t.Name()+"$")
+	command.Env = append(os.Environ(), helperEnv+"=1")
+	if _, err := command.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +103,10 @@ func TestLinuxAgentFingerprintResolverLabelsDeletedExecutable(t *testing.T) {
 		_ = command.Process.Kill()
 		_ = command.Wait()
 	})
+	var ready string
+	if _, err := fmt.Fscanln(stdout, &ready); err != nil || ready != "ready" {
+		t.Fatalf("helper exited or failed to signal readiness (got %q, err %v)", ready, err)
+	}
 	resolver := linuxAgentFingerprintResolver{}
 	target, outcome := resolver.Bind(ProcessEvent{PID: uint32(command.Process.Pid)})
 	if outcome != "" {
@@ -83,6 +115,11 @@ func TestLinuxAgentFingerprintResolverLabelsDeletedExecutable(t *testing.T) {
 	defer target.Close()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
+	}
+	if exited, outcome := linuxAgentFingerprintTargetExited(target.(*linuxAgentFingerprintTarget).pidfd); outcome != "" {
+		t.Fatalf("check helper liveness: %s", outcome)
+	} else if exited {
+		t.Fatal("helper exited before resolving the deleted executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

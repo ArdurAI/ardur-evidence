@@ -11,6 +11,7 @@ signed schema.
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 import base64
 import re
@@ -18,6 +19,7 @@ from collections import OrderedDict
 from collections.abc import Iterator, MutableSet
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import jwt
@@ -924,8 +926,18 @@ def sign_journal_receipt(
     return token
 
 
+@dataclass(frozen=True)
+class _VerificationKey:
+    public_key: ec.EllipticCurvePublicKey
+
+    @cached_property
+    def kid(self) -> str:
+        # Name the caller's key only after a successful decode needs a binding.
+        return receipt_key_id(self.public_key)
+
+
 def _assert_key_id_binds_verifying_key(
-    jwt_str: str, public_key: ec.EllipticCurvePublicKey
+    header: dict[str, Any], key: _VerificationKey
 ) -> None:
     """Fail closed when a present ``kid`` names a different key.
 
@@ -941,16 +953,10 @@ def _assert_key_id_binds_verifying_key(
     not a MUST. Absence is silence, not a contradicted claim.
     """
 
-    try:
-        header = jwt.get_unverified_header(jwt_str)
-    except jwt.PyJWTError as exc:  # pragma: no cover - decode already parsed it
-        raise ReceiptKeyIdMismatchError(
-            f"receipt JWS header could not be read: {exc}"
-        ) from exc
     if "kid" not in header:
         return
     kid = header["kid"]
-    expected = receipt_key_id(public_key)
+    expected = key.kid
     if not isinstance(kid, str) or kid != expected:
         # Both values are public-key fingerprints, so echoing them leaks
         # nothing an evidence holder does not already have, and it is the
@@ -961,6 +967,29 @@ def _assert_key_id_binds_verifying_key(
         )
 
 
+def _compact_json_matches_jcs(value: Any, depth: int = 0) -> bool:
+    """Check the subset where compact sorted JSON has exactly the JCS bytes."""
+    if isinstance(value, str) or value is None:
+        return True
+    if isinstance(value, int):  # Includes booleans, encoded as true and false.
+        return -(2**53) < value < 2**53
+    if depth >= 32:
+        return False
+    if isinstance(value, dict):
+        # ASCII keys sort identically by code point and UTF-16 code unit.
+        for key, item in value.items():
+            if not key.isascii() or not _compact_json_matches_jcs(item, depth + 1):
+                return False
+        return True
+    if isinstance(value, list):
+        for item in value:
+            if not _compact_json_matches_jcs(item, depth + 1):
+                return False
+        return True
+    # In particular, float formatting requires the RFC 8785 implementation.
+    return False
+
+
 def _validate_canonical_payload(jwt_str: str, claims: dict[str, Any]) -> None:
     if claims.get("schema_version") != RECEIPT_SCHEMA_VERSION:
         return
@@ -968,7 +997,12 @@ def _validate_canonical_payload(jwt_str: str, claims: dict[str, Any]) -> None:
         encoded_payload = jwt_str.split(".")[1]
         padding = "=" * (-len(encoded_payload) % 4)
         payload_bytes = base64.urlsafe_b64decode(encoded_payload + padding)
-        expected = canonical_json_bytes(claims)
+        if _compact_json_matches_jcs(claims):
+            expected = json.dumps(
+                claims, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        else:
+            expected = canonical_json_bytes(claims)
     except (IndexError, ValueError, TypeError):
         _schema_violation("JWS payload must be RFC 8785 canonicalizable")
     if payload_bytes != expected:
@@ -1055,9 +1089,55 @@ def verify_receipt(
     ``kid`` is not an error, so receipts predating the header verify
     unchanged.
     """
-    claims = jwt.decode(
+    claims = _verify_signed_receipt(
         jwt_str,
-        public_key,
+        _VerificationKey(public_key),
+        verify_expiry=verify_expiry,
+        iat_future_skew_s=iat_future_skew_s,
+        iat_past_skew_s=iat_past_skew_s,
+        now_fn=now_fn,
+        trusted_issuer_bindings=trusted_issuer_bindings,
+    )
+    invocation_digest = claims["invocation_digest"]
+    if expected_trace_id is not None and claims.get("trace_id") != expected_trace_id:
+        raise jwt.InvalidTokenError("receipt trace_id does not match replay context")
+    if expected_run_nonce is not None and claims.get("run_nonce") != expected_run_nonce:
+        raise jwt.InvalidTokenError("receipt run_nonce does not match replay context")
+    if (
+        expected_invocation_digest is not None
+        and invocation_digest != expected_invocation_digest
+    ):
+        raise jwt.InvalidTokenError(
+            "receipt invocation_digest does not match replay context"
+        )
+    if replay_cache is not None:
+        max_entries = getattr(replay_cache, "max_entries", None)
+        if not isinstance(max_entries, int) or max_entries <= 0:
+            raise TypeError(
+                "replay_cache must be bounded; use BoundedReplayCache or an "
+                "equivalent MutableSet with positive max_entries"
+            )
+        replay_key = f"{claims['trace_id']}:{claims['run_nonce']}:{claims['jti']}"
+        if replay_key in replay_cache:
+            raise jwt.InvalidTokenError("receipt replay detected")
+        replay_cache.add(replay_key)
+    return claims
+
+
+def _verify_signed_receipt(
+    jwt_str: str,
+    key: _VerificationKey,
+    *,
+    verify_expiry: bool,
+    iat_future_skew_s: int | None,
+    iat_past_skew_s: int | None,
+    now_fn: "callable[..., float] | None" = None,
+    trusted_issuer_bindings: dict[str, set[str] | list[str] | tuple[str, ...]]
+    | None = None,
+) -> dict[str, Any]:
+    decoded = jwt.decode_complete(
+        jwt_str,
+        key.public_key,
         algorithms=[ALGORITHM],
         options={
             "require": _PYJWT_REQUIRED_CLAIMS,
@@ -1070,10 +1150,8 @@ def verify_receipt(
             "verify_iat": False,
         },
     )
-    # Header/key binding gate. Runs after jwt.decode so the signature has
-    # already been checked and ``public_key`` is known to be a usable key;
-    # a present-but-wrong kid then fails closed rather than warning.
-    _assert_key_id_binds_verifying_key(jwt_str, public_key)
+    claims = decoded["payload"]
+    _assert_key_id_binds_verifying_key(decoded["header"], key)
     # Bounded-iat skew gate (FIX-6 + round 3 generalization, 2026-04-28).
     # Delegates to the shared helper so receipts and every other JWT
     # verifier (AAT, MD, passport, status list) use the same window.
@@ -1116,28 +1194,6 @@ def verify_receipt(
     for field in ("alg", "canonicalization", "scope", "value"):
         if not invocation_digest.get(field):
             raise jwt.InvalidTokenError(f"invocation_digest.{field} is required")
-    if expected_trace_id is not None and claims.get("trace_id") != expected_trace_id:
-        raise jwt.InvalidTokenError("receipt trace_id does not match replay context")
-    if expected_run_nonce is not None and claims.get("run_nonce") != expected_run_nonce:
-        raise jwt.InvalidTokenError("receipt run_nonce does not match replay context")
-    if (
-        expected_invocation_digest is not None
-        and invocation_digest != expected_invocation_digest
-    ):
-        raise jwt.InvalidTokenError(
-            "receipt invocation_digest does not match replay context"
-        )
-    if replay_cache is not None:
-        max_entries = getattr(replay_cache, "max_entries", None)
-        if not isinstance(max_entries, int) or max_entries <= 0:
-            raise TypeError(
-                "replay_cache must be bounded; use BoundedReplayCache or an "
-                "equivalent MutableSet with positive max_entries"
-            )
-        replay_key = f"{claims['trace_id']}:{claims['run_nonce']}:{claims['jti']}"
-        if replay_key in replay_cache:
-            raise jwt.InvalidTokenError("receipt replay detected")
-        replay_cache.add(replay_key)
     return claims
 
 
@@ -1175,12 +1231,13 @@ def verify_chain(
     """Verify receipt signatures and the receipt-chain hash."""
     tokens = [_receipt_token(item) for item in receipts]
     verified_claims: list[dict[str, Any]] = []
+    key = _VerificationKey(public_key)
     for index, token in enumerate(tokens):
         try:
             verified_claims.append(
-                verify_receipt(
+                _verify_signed_receipt(
                     token,
-                    public_key,
+                    key,
                     verify_expiry=verify_expiry,
                     iat_future_skew_s=iat_future_skew_s,
                     iat_past_skew_s=iat_past_skew_s,

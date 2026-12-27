@@ -2,7 +2,7 @@
 title: "Ardur Transparency Anchor v0.1"
 description: "This document defines the portable transparency sidecar emitted for Ardur"
 source_path: "docs/specs/transparency-anchor-v0.1.md"
-source_sha256: "49e2b8db9b90d30e9528dea25798cbcb5be683ecdb84406fc95afbadf77ad663"
+source_sha256: "a911a5a71a6ba77cebf226ae557b118a53dcbb30f4e91110b911ac6a669be8fc"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["protocol-spec"]
@@ -144,6 +144,23 @@ integrated_time - receipt.iat <= max_registration_delay_s
 The CLI default is 86,400 seconds. Deployments that require stronger
 anti-backdating guarantees should shorten this window and monitor pending queue
 age. A longer window improves outage tolerance but weakens freshness evidence.
+
+**Operational note.** Run `ardur anchor` early enough to allow time for log
+integration. Before submitting each pending bundle, the command refuses it
+if `now - receipt.iat > max_registration_delay_s`. Equality is allowed.
+The queue timestamp plays no part in this check. Without a receipt public
+key the age comes from a structurally checked, unverified receipt.
+
+If `receipt.iat > now + 300` (the verifier's default clock skew in seconds),
+the command holds the bundle with reason `receipt_issued_in_future` and
+reports its negative age and source. Equality is allowed.
+
+Refused and held bundles remain pending while the drain continues. The explicit
+`--allow-stale-receipts` override permits a known excess and marks the
+submission in the report. It cannot override a hold for future issuance
+or a missing, non-integer or otherwise unevaluable `iat`. Neither
+the pre-submission check nor the override changes verification, which uses
+the actual integration time.
 
 ## 7. Failure behavior
 

@@ -48,6 +48,7 @@ BACKEND_REKOR_V1 = "rekor-v1"
 # verified anchor must stay in step with this set.
 ANCHORED_BACKEND_KINDS = frozenset({BACKEND_LOCAL_SIGNED, BACKEND_REKOR_V1})
 DEFAULT_MAX_REGISTRATION_DELAY_S = 86_400
+DEFAULT_ALLOWED_CLOCK_SKEW_S = 300
 DEFAULT_NETWORK_TIMEOUT_S = 10.0
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 MAX_LOG_BYTES = 64 * 1024 * 1024
@@ -85,6 +86,10 @@ class AnchorDrainResult:
     status: str
     path: Path
     error: str | None = None
+    reason: str | None = None
+    receipt_age_s: int | None = None
+    age_source: str | None = None
+    submitted_past_limit: bool = False
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -989,7 +994,7 @@ def verify_anchor_bundle(
     receipt_public_key: ec.EllipticCurvePublicKey,
     log_public_key: Any,
     max_registration_delay_s: int | None = DEFAULT_MAX_REGISTRATION_DELAY_S,
-    allowed_clock_skew_s: int = 300,
+    allowed_clock_skew_s: int = DEFAULT_ALLOWED_CLOCK_SKEW_S,
 ) -> dict[str, Any]:
     """Verify a portable anchor without contacting the transparency service."""
     if max_registration_delay_s is not None and (
@@ -1146,13 +1151,60 @@ def verify_anchor_bundle(
     }
 
 
+def _receipt_age(
+    token: str,
+    public_key: ec.EllipticCurvePublicKey | None,
+    clock: Callable[[], float],
+) -> int:
+    claims = assert_receipt_shaped(token)
+    if public_key is not None:
+        claims = verify_receipt(
+            token,
+            public_key,
+            verify_expiry=False,
+            iat_future_skew_s=None,
+            iat_past_skew_s=None,
+        )
+    iat = claims["iat"]
+    # JSON booleans are integers in Python, but never receipt timestamps.
+    if isinstance(iat, bool) or not isinstance(iat, int) or iat < 0:
+        raise TransparencyError("invalid receipt issuance time")
+    now = clock()
+    if isinstance(now, bool) or not isinstance(now, (float, int)) or now < 0:
+        raise TransparencyError("invalid receipt age clock")
+    return int(now) - iat
+
+
 def drain_anchor_store(
     store_path: str | Path,
     backend: AnchorBackend,
     *,
     receipt_private_key: ec.EllipticCurvePrivateKey | None = None,
+    max_registration_delay_s: int | None = None,
+    clock: Callable[[], float] | None = None,
+    allow_stale_receipts: bool = False,
 ) -> list[AnchorDrainResult]:
-    """Submit pending sidecars and atomically move successful proofs."""
+    """Submit pending sidecars and atomically move successful proofs.
+
+    A limit opts into a per-receipt check before submission. The override
+    permits a known excess only. Integration may happen later than this check.
+    """
+    public_key = None
+    if max_registration_delay_s is not None:
+        if not isinstance(allow_stale_receipts, bool):
+            raise TransparencyError("allow_stale_receipts must be a boolean")
+        if (
+            isinstance(max_registration_delay_s, bool)
+            or not isinstance(max_registration_delay_s, int)
+            or max_registration_delay_s < 0
+        ):
+            raise TransparencyError(
+                "maximum registration delay must be a non-negative integer"
+            )
+        if isinstance(backend, LocalSignedLogBackend):
+            public_key = backend.receipt_public_key
+        elif receipt_private_key is not None:
+            public_key = receipt_private_key.public_key()
     store = Path(store_path).expanduser()
     pending_dir = store / "pending"
     anchored_dir = store / "anchored"
@@ -1161,8 +1213,60 @@ def drain_anchor_store(
     _ensure_private_directory(anchored_dir)
     results: list[AnchorDrainResult] = []
     for pending_path in sorted(pending_dir.glob("*.json")):
+        age = None
+        source = None
+        stale = False
+        submitted_past_limit = False
         try:
             pending = load_anchor_bundle(pending_path)
+            if max_registration_delay_s is not None:
+                _validate_pending_bundle(pending)
+                try:
+                    age = _receipt_age(
+                        pending["receipt_jwt"],
+                        public_key,
+                        clock if clock is not None else time.time,
+                    )
+                except (
+                    jwt.PyJWTError,
+                    ValueError,
+                    TypeError,
+                    OverflowError,
+                    RecursionError,
+                    OSError,
+                ):
+                    results.append(
+                        AnchorDrainResult(
+                            anchor_id=pending["anchor_id"],
+                            status="held",
+                            path=pending_path,
+                            reason="receipt_age_unavailable",
+                        )
+                    )
+                    continue
+                source = (
+                    "signature_verified_receipt"
+                    if public_key is not None
+                    else "unverified_receipt"
+                )
+                future = age < -DEFAULT_ALLOWED_CLOCK_SKEW_S
+                stale = age > max_registration_delay_s
+                if future or (stale and not allow_stale_receipts):
+                    results.append(
+                        AnchorDrainResult(
+                            anchor_id=pending["anchor_id"],
+                            status="held" if future else "refused",
+                            path=pending_path,
+                            reason=(
+                                "receipt_issued_in_future"
+                                if future
+                                else "registration_delay_exceeded"
+                            ),
+                            receipt_age_s=age,
+                            age_source=source,
+                        )
+                    )
+                    continue
             anchored = backend.submit(
                 pending,
                 receipt_private_key=receipt_private_key,
@@ -1174,6 +1278,8 @@ def drain_anchor_store(
                 )
             digest = _validate_anchor_identity(anchored)
             _validate_anchored_metadata(anchored)
+            # A local write failure cannot undo a confirmed log submission.
+            submitted_past_limit = stale
             destination = anchored_dir / f"{digest}.json"
             _atomic_write_json(destination, anchored)
             pending_path.unlink()
@@ -1182,6 +1288,9 @@ def drain_anchor_store(
                     anchor_id=str(anchored.get("anchor_id", "")),
                     status="anchored",
                     path=destination,
+                    receipt_age_s=age,
+                    age_source=source,
+                    submitted_past_limit=submitted_past_limit,
                 )
             )
         except (OSError, TransparencyError) as exc:
@@ -1193,6 +1302,9 @@ def drain_anchor_store(
                     status="pending",
                     path=pending_path,
                     error=type(exc).__name__,
+                    receipt_age_s=age,
+                    age_source=source,
+                    submitted_past_limit=submitted_past_limit,
                 )
             )
     return results

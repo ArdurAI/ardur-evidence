@@ -196,19 +196,20 @@ def test_duplicate_active_request_is_fail_closed_and_conflict_is_rejected(
     tmp_path,
 ) -> None:
     ledger = FileSpendBudgetLedger(tmp_path)
+    quote = _quote()
     first = ledger.reserve(
         policy=_policy(),
         session_id="session-1",
         agent_id="agent-1",
         request=_request("retry-1"),
-        quote=_quote(),
+        quote=quote,
     )
     replay = ledger.reserve(
         policy=_policy(),
         session_id="session-1",
         agent_id="agent-1",
         request=_request("retry-1"),
-        quote=_quote(),
+        quote=quote,
     )
 
     assert first.accepted is True
@@ -222,7 +223,7 @@ def test_duplicate_active_request_is_fail_closed_and_conflict_is_rejected(
             session_id="session-1",
             agent_id="agent-1",
             request=_request("retry-1", output_tokens=11),
-            quote=_quote(),
+            quote=quote,
         )
     assert exc.value.reason_code == "spend_request_conflict"
 

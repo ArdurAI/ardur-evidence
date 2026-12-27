@@ -2,7 +2,7 @@
 title: "Research Notes"
 description: "This public repo shape is based on a scan of strong public AI infrastructure"
 source_path: "RESEARCH.md"
-source_sha256: "1a4c69977b6c18dbf3005e5ea0532e143e8d4e3e64bdf82df81f654e3061a32e"
+source_sha256: "4aff790e45a6873ce264ab90d6646339ba923bf8632efb84b467ffbc98630340"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -80,7 +80,7 @@ The repo includes:
 - the Hugo public evidence-site source
 - selected archival recordings
 
-The remaining work is a tagged packaged distribution, end-to-end proof paths
+The remaining work includes Homebrew and OCI packaging, end-to-end proof paths
 that retire the archival-only media caveat, live-provider OpenAI Agents SDK and
 Google ADK wrapper evidence beyond the current no-key fixtures, and broader
 deployment validation.

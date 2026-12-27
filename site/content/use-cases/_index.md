@@ -35,8 +35,8 @@ the tool runs.
 - {{< repo-link "docs/reference/cli.md" "CLI reference" >}}
 - {{< repo-link "docs/reference/ardur-md-profile.md" "ARDUR.md profile reference" >}}
 
-**Coming soon:** packaged installation so this path does not require a source
-checkout.
+**Install:** `pip install ardur` installs the released package, so this path
+does not require a source checkout.
 
 ## Deny Dangerous Local Tool Calls
 
@@ -140,8 +140,7 @@ These are roadmap items, not current product claims:
   the public integration is present.
 - **Filesystem snapshots:** scoped file-delta evidence to reduce blind spots
   around shell-command and MCP-server side effects.
-- **Packaging:** tagged PyPI, Homebrew, or OCI distribution suitable for users
-  who should not need to clone the repo.
+- **Packaging:** a Homebrew formula and OCI images.
 
 The honest boundary is intentional: Ardur is not a sandbox, does not see
 provider-side reasoning, and does not yet capture every subprocess or

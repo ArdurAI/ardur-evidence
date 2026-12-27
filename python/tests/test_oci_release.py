@@ -25,14 +25,14 @@ SMOKE_SCRIPT = REPO_ROOT / "scripts" / "verify-proxy-image.sh"
 REFERENCE = REPO_ROOT / "docs" / "reference" / "proxy-oci-image.md"
 
 ACTION_SHAS = {
-    "checkout": "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
+    "checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "setup-python": "ece7cb06caefa5fff74198d8649806c4678c61a1",
-    "upload-artifact": "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-    "download-artifact": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
-    "setup-qemu": "96fe6ef7f33517b61c61be40b68a1882f3264fb8",
-    "setup-buildx": "bb05f3f5519dd87d3ba754cc423b652a5edd6d2c",
-    "login": "af1e73f918a031802d376d3c8bbc3fe56130a9b0",
-    "build-push": "53b7df96c91f9c12dcc8a07bcb9ccacbed38856a",
+    "upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "setup-qemu": "99012661954931238ded8c8b007157a8430204e1",
+    "setup-buildx": "f87e5991a6d7451dcb8d9637bfbc97413f497069",
+    "login": "8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+    "build-push": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
     "trivy": "ed142fd0673e97e23eac54620cfb913e5ce36c25",
 }
 SBOM_GENERATOR = (

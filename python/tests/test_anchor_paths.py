@@ -28,6 +28,27 @@ _BASE = [
 ]
 
 
+def test_anchor_json_help_describes_conditional_stderr_summary(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["anchor", "--help"])
+    assert exit_info.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "--json suppress the stderr summary" in help_text
+    assert "refused, held, or submitted past the limit" in help_text
+    assert "stdout is always JSON" in help_text
+
+
+def test_anchor_rejects_negative_registration_delay_before_opening_log(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main([*_BASE, "--max-registration-delay-s", "-1", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == "registration_delay_invalid"
+    assert result["message"] == "--max-registration-delay-s must be zero or greater."
+
+
 @pytest.mark.parametrize(
     ("option", "value", "arg_flag"),
     [

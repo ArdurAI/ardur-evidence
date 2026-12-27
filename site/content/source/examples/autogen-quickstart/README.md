@@ -2,7 +2,7 @@
 title: "AutoGen + Ardur quickstart"
 description: "An AutoGen agent (v0.4+ architecture, `autogen-agentchat`) making tool calls through Ardur's governance proxy. The agent runs under an Ardur-issued mission credential, calls a smal"
 source_path: "examples/autogen-quickstart/README.md"
-source_sha256: "2c2620338334f09bea3465a2a7a9224e4084cf10c79786b3324972a1c0ee0601"
+source_sha256: "d5af9f8bcfbdd75967f860b6ba68dadfd71b8c9c0d5c120aea3277890a22925b"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["integration"]
@@ -85,7 +85,7 @@ docker buildx build \
     --push .
 ```
 
-The image stages the official `ghcr.io/spiffe/spire-agent:1.14.2` binary, installs the AutoGen 0.4 stack, and copies `python/vibap`, the `_shared` helpers, and this directory's `demo.py` into `/app/`. As with the LangChain image: no model identifiers, no API keys are baked in.
+The build copies the CLI binary from the official `spire-agent` image pinned in the [Dockerfile](https://github.com/ArdurAI/ardur-evidence/blob/__ARDUR_SOURCE_REF__/examples/autogen-quickstart/Dockerfile). It installs the AutoGen 0.4 stack and copies `python/vibap`, the `_shared` helpers, and this directory's `demo.py` into `/app/`. As with the LangChain image: no model identifiers, no API keys are baked in.
 
 ### Recorded-asciinema safety note
 

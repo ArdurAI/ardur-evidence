@@ -9,8 +9,7 @@ everything user-facing speaks `ardur`.
 
 ## Install
 
-Public-index availability is tracked in the repository's root `STATUS.md`.
-After it is marked public, install a release on Python 3.10 or newer with:
+This command installs the released version from PyPI on Python 3.10 or newer.
 
 ```bash
 python -m pip install ardur

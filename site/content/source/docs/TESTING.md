@@ -2,7 +2,7 @@
 title: "Testing"
 description: "The public tree includes curated Python and Go runtime code under `python/`"
 source_path: "docs/TESTING.md"
-source_sha256: "fc592e341f182abe5b125aa0f47ef44cc59c5c3502583fc1f7471a253c9404be"
+source_sha256: "8616a33d9e1a40bf7d8eb45b9f67bd74eb647c55d109097b3ba8bf156359bcd4"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -214,6 +214,14 @@ This workflow exists because a misplaced comma in a JSON schema or a stray inden
   one `DENY`, a signed attestation, session end, and authenticated metrics.
   Failure logs are emitted before containers and volumes are removed. The
   aggregate `tests` check requires this job to succeed.
+- **E2E showcase (manual only)**: the `e2e-showcase` job runs
+  `tests/test_e2e_showcase.py` against a real Ollama cloud model. It runs
+  only when this workflow is started by hand in `full` mode (the default
+  for a manual run); it does not run on pushes or pull requests. It needs
+  the `ARDUR_OLLAMA_API_KEY` secret and the `ARDUR_OLLAMA_CLOUD_MODEL`
+  variable, fails at its preflight step when either is missing, and is
+  informational: it is not part of the required `tests` check. It was not
+  run for the 0.3.0 release.
 
 ### What's Not Enforced By CI Today
 

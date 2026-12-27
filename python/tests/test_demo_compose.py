@@ -131,10 +131,23 @@ def test_demo_stack_is_a_required_ci_lifecycle_gate() -> None:
     assert steps["Verify health, PERMIT, DENY, and signed attestation"]["run"] == (
         "./scripts/verify-mvp.sh"
     )
+    identity = steps["Verify proxy JWT-SVID and reject a wrong audience"]
+    assert identity["run"] == (
+        "docker compose exec -T proxy python3 - < scripts/smoke_jwt_svid.py"
+    )
+    for required in (demo, identity):
+        assert "if" not in required
+        assert "continue-on-error" not in required
+    assert (
+        demo["steps"].index(steps["Start the full demo stack and wait for health"])
+        < demo["steps"].index(identity)
+        < demo["steps"].index(steps["Remove demo containers and volumes"])
+    )
     assert steps["Show demo status and logs on failure"]["if"] == "failure()"
-    assert "docker compose logs --no-color" in steps[
-        "Show demo status and logs on failure"
-    ]["run"]
+    assert (
+        "docker compose logs --no-color"
+        in steps["Show demo status and logs on failure"]["run"]
+    )
     assert steps["Remove demo containers and volumes"]["if"] == "always()"
     assert steps["Remove demo containers and volumes"]["run"] == "make demo-down"
 

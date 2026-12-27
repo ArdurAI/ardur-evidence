@@ -68,7 +68,7 @@ docker buildx build \
     --push .
 ```
 
-The image stages the official `ghcr.io/spiffe/spire-agent:1.14.2` binary, installs the AutoGen 0.4 stack, and copies `python/vibap`, the `_shared` helpers, and this directory's `demo.py` into `/app/`. As with the LangChain image: no model identifiers, no API keys are baked in.
+The build copies the CLI binary from the official `spire-agent` image pinned in the [Dockerfile](Dockerfile). It installs the AutoGen 0.4 stack and copies `python/vibap`, the `_shared` helpers, and this directory's `demo.py` into `/app/`. As with the LangChain image: no model identifiers, no API keys are baked in.
 
 ### Recorded-asciinema safety note
 

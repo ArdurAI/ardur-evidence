@@ -20,7 +20,7 @@ media are present.
 {{< status-pill state="progress" label="in progress" >}}
 Live-provider OpenAI Agents SDK and Google ADK wrapper evidence, Codex and
 Claude Desktop integrations, re-runnable proof media against the public runtime,
-imported conformance test vectors, and a tagged packaged release are still being
+imported conformance test vectors, and Homebrew and OCI packaging are still being
 tightened.
 
 Primary source: {{< repo-link "STATUS.md" >}}

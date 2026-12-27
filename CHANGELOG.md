@@ -4,6 +4,51 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-26
+
+### Security
+- `ARDUR.md` used to silently ignore section content below an unrecognized
+  `#` line. This included rules activated as the old `safe-coding` template
+  instructed. A note above the bullets in Allow or Block could leave the
+  mode's default list in effect. Setup now stops and reports the line number
+  of the `#` line when section content follows it. The template now uses
+  one-line HTML comments. If you created a profile from the `safe-coding`
+  template, re-run setup and follow the message.
+  Setup now prints the policy it loaded so you can compare it with your profile.
+  The summary cleans and shortens tool names and warns when the Cedar
+  engine is missing or a Cedar policy cannot be parsed.
+- `ARDUR.md`: a comment spanning several lines is now refused with its line
+  number. Previously only its first line was skipped and the remaining lines
+  were read as settings, contrary to the reference. One-line comments still
+  work. Re-run `ardur protect claude-code --profile ...` after upgrading.
+
+### Fixed
+- `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
+- `ardur anchor` reports receipts older than `--max-registration-delay-s`
+  (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
+  Receipts with unknown age or issued more than 300 seconds ahead are `held`
+  even with the override. JSON `pending` counts all bundles left in the queue,
+  including both new result statuses. (#429)
+
+### Changed
+- `ARDUR.md` parsing is stricter. A profile is refused at setup, with the
+  line number, if it has a comment spanning several lines, a comment on
+  the same line as a setting or list item, or a line starting with `-->`.
+  A trailing `-->` without `<!--` on that line is also refused, except
+  inside a Cedar string or `//` comment.
+  A one-line comment is also refused if it is indented with a tab or four
+  or more spaces, or if text follows it.
+  A leading byte order mark no longer hides the first line. Form feed,
+  vertical tab and similar characters no longer split lines; only line
+  endings do (LF, CRLF or CR). Edit the profile and re-run
+  `ardur protect claude-code --profile ...`.
+- Reduced per-call receipt verification cost in both host adapters. With
+  1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
+  container (five calls per version on identical histories). Each call
+  still verifies the full grant history. Issue #497 remains open.
+- CI: the informational real-model showcase job now runs only on a manual
+  run of the test workflow. It no longer runs on pushes to main.
+
 ## [0.3.0] — 2026-12-23
 
 ### Changed
