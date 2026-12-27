@@ -16,7 +16,7 @@ All notable changes to Ardur will be documented in this file.
   template, re-run setup and follow the message.
   Setup now prints the policy it loaded so you can compare it with your profile.
   The summary cleans and shortens tool names and warns when the Cedar
-  engine is missing or a profile policy cannot be parsed.
+  engine is missing or a Cedar policy cannot be parsed.
 - `ARDUR.md`: a comment spanning several lines is now refused with its line
   number. Previously only its first line was skipped and the remaining lines
   were read as settings, contrary to the reference. One-line comments still

@@ -616,7 +616,7 @@ def test_loaded_policy_uncommented_template_rule(tmp_path, capsys):
     text = _activate(PROFILE_TEMPLATES["safe-coding"], "- block_sensitive:")
     output = _setup_output(tmp_path, capsys, text)
     assert "  forbid rules: 1 (block_sensitive)" in output.splitlines()
-    assert "  call limit: 250, lifetime: 24h" in output.splitlines()
+    assert "  call limit: 250, duration limit: 24h" in output.splitlines()
     assert (
         output.index("active passport:")
         < output.index("Loaded policy:")

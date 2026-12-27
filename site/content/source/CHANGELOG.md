@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "7f9e06dd619ebb527d6e818eb32d5b49fb781a5ea3723f0fb07e98d6a19371c9"
+source_sha256: "cbd4db8f846267a95d2f1fbf1f0c17f3b6fdf6d9a0d190f8cb88cdc42f263f9e"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -33,7 +33,7 @@ All notable changes to Ardur will be documented in this file.
   template, re-run setup and follow the message.
   Setup now prints the policy it loaded so you can compare it with your profile.
   The summary cleans and shortens tool names and warns when the Cedar
-  engine is missing or a profile policy cannot be parsed.
+  engine is missing or a Cedar policy cannot be parsed.
 - `ARDUR.md`: a comment spanning several lines is now refused with its line
   number. Previously only its first line was skipped and the remaining lines
   were read as settings, contrary to the reference. One-line comments still

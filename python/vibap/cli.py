@@ -7098,7 +7098,7 @@ def _print_loaded_policy(policy: dict[str, Any]) -> None:
         )
     print(f"  Cedar policy: {cedar}")
     print(f"  Protect rules: {policy['protect_rule_count']}")
-    print(f"  call limit: {policy['max_tool_calls']}, lifetime: {lifetime}")
+    print(f"  call limit: {policy['max_tool_calls']}, duration limit: {lifetime}")
 
 
 def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
