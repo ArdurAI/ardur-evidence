@@ -4,6 +4,8 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-28
+
 ### Security
 - The hook now refuses built-in tools that Ardur has no description for,
   even when the mission allows every tool or names the tool explicitly.

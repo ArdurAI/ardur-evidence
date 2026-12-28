@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "38138eb2dca38daf4ce6a716e54e676e86526e95fb6ff041992484777baa75e9"
+source_sha256: "e45552f51f29ab65ecaaecc37c8b7e8932b6ea36b140f5289e4619764f566037"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,8 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+## [0.3.2] — 2026-12-28
 
 ### Security
 - The hook now refuses built-in tools that Ardur has no description for,
