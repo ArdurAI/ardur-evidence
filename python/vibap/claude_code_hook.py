@@ -993,7 +993,11 @@ def handle_pre_tool_use(
         fail-closed ``hookSpecificOutput`` deny decision and NO receipt (no
         trace context to chain into).
     """
-    from .claude_code_telemetry import map_tool_call
+    from .claude_code_telemetry import (
+        display_tool_name,
+        has_tool_description,
+        map_tool_call,
+    )
     from .claude_code_children import (
         CHILD_BINDING_FILENAME,
         ClaudeChildBindingError,
@@ -1021,6 +1025,52 @@ def handle_pre_tool_use(
     deny_reason_text: str | None = None
     try:
         with _locked(state):
+            if not has_tool_description(tool_name):
+                # The required receipt classes describe the governance decision.
+                arguments.update(
+                    action_class="observe",
+                    resource_family="governance",
+                    side_effect_class="none",
+                    target="<unknown>",
+                )
+                reason = (
+                    f"tool {display_tool_name(tool_name, quoted=True)} has no Ardur "
+                    "description in this version; update Ardur, or remove the tool "
+                    "from the session"
+                )
+                allowed = parent_claims.get("allowed_tools", [])
+                if (
+                    tool_name != "*"
+                    and isinstance(allowed, list)
+                    and tool_name in allowed
+                ):
+                    reason += " (naming it in the mission is not enough)"
+                event = _build_policy_event(
+                    claims=parent_claims,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    trace_id=trace_id,
+                )
+                session_state = _verified_pretool_session_state_unlocked(
+                    state, private_key.public_key(), parent_claims
+                )
+                event.budget_delta, remaining = _hook_budget_evidence(
+                    passport_claims=parent_claims,
+                    session_state=session_state,
+                    event=event,
+                    permitted=False,
+                )
+                return _emit_pre_tool_deny_unlocked(
+                    state=state,
+                    private_key=private_key,
+                    event=event,
+                    decisions=[],
+                    reason_text=reason,
+                    trace_id=trace_id,
+                    hook_input=hook_input,
+                    budget_remaining=remaining,
+                )
+
             agent_id = str(hook_input.get("agent_id", "") or "")
             session_id = str(hook_input.get("session_id", "") or "")
             operation_id = str(hook_input.get("tool_use_id", "") or "")

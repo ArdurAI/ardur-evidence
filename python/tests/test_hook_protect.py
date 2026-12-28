@@ -872,17 +872,35 @@ def test_invalid_protect_line(tmp_path, line):
         load_ardur_profile(source)
 
 
+@pytest.mark.parametrize("tool", ["PowerShell", "Monitor"])
+def test_undescribed_command_is_denied_without_a_prompt(project, tool):
+    _, call, _, _ = project
+    decision, reason = call(
+        tool, {"command": "cat private/key"}, permission_mode="default"
+    )
+    assert decision == "deny"
+    assert reason == (
+        f"ardur: blocked - tool '{tool}' has no Ardur description in this version; "
+        "update Ardur, or remove the tool from the session"
+    )
+
+
 def test_unknown_and_read_tools(project):
     root, call, activate, _ = project
-    for name in ("mcp__files__read", "NotebookRead", "NewTool", "read_file"):
+    for name in ("mcp__files__read", "NotebookRead"):
         assert call(name, {"path": "src/a"})[0] == "ask"
+    for name in ("NewTool", "read_file"):
+        decision, reason = call(name, {"path": "src/a"})
+        assert decision == "deny"
+        assert f"tool '{name}' has no Ardur description in this version" in reason
     assert call("Read", {"file_path": "private/key"})[0] == "deny"
     assert call("NotebookRead", {"notebook_path": "private/key"})[0] == "deny"
     assert call("Read", {"file_path": ".env"})[0] == "allow"
     activate(["Never read: .env"])
     assert call("Read", {"file_path": str(root / ".env")})[0] == "deny"
     activate(None)
-    assert call("NewTool", {})[0] == "allow"
+    assert call("NewTool", {})[0] == "deny"
+    assert call("mcp__files__read", {})[0] == "allow"
 
 
 @pytest.mark.parametrize(

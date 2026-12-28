@@ -4,6 +4,32 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- The hook now refuses built-in tools that Ardur has no description for,
+  even when the mission allows every tool or names the tool explicitly.
+  This includes `PowerShell` and `Monitor` for now. With a Protect section,
+  the hook refuses these calls where it previously asked for approval.
+  It also refuses misspelt built-in names that it used to treat as external
+  tools. MCP tools are unchanged.
+  Ardur now describes `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`,
+  `TaskCreate`, `TaskGet`, `TaskList` and `TaskUpdate` as having no side effect.
+  Missions now allow these helpers if the only thing blocking them was a
+  limit to actions with no side effect, a zero limit on network reads,
+  a forbid rule matching the old `<mcp>` target (alone or with `invoke`),
+  or a Cedar rule blocking network reads or external tools.
+  A forbid rule on `invoke` alone still blocks them.
+  **Upgrade note.** Restart any long-running Ardur hook helper process after
+  upgrading.
+- Claude Code receipts for `MultiEdit` now record the edited file as the target
+  and classify the call as a filesystem write. Forbid rules, Cedar policies,
+  side-effect allowlists and per-class limits that are written about file writes
+  or file paths now apply to `MultiEdit`; before this fix they did not match it.
+  Rules written about external-tool calls or network reads no longer match it.
+  The older built-in tools `NotebookRead` and `LS` are now described as file reads
+  with their real path, so path rules apply to them; `BashOutput` and `KillShell`
+  are now described as shell actions and `TodoWrite` as an action with no side
+  effect, where before all three were described as network reads.
+
 ### Changed
 - Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
 - The Python issuer now refuses Mission Passport lifetimes over 30 days
