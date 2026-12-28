@@ -5,24 +5,23 @@ import time
 from dataclasses import replace
 from unittest.mock import patch
 
+import jwt
 import pytest
-from biscuit_auth import Biscuit, BlockBuilder, KeyPair
+from biscuit_auth import Biscuit, BiscuitBuilder, BlockBuilder, KeyPair
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from spiffe_doubles import make_mock_svid_bundle, make_mock_trust_bundle
 from test_http import _build_server_thread, _post_with_headers
 from vibap.biscuit_passport import encode_biscuit_b64, issue_biscuit_passport
-from vibap.passport import issue_passport
+from vibap.passport import ALGORITHM, issue_passport, verify_passport
 from vibap.proxy import GovernanceProxy
 
 _HOLDER = "spiffe://example.org/agent/holder"
-_DAY = 86400
+# Backdate only iat after issuance so the credential stays unexpired.
+_OVER_AGE_S = 31 * 86400
 
 
 def _lifetime(case):
-    # Keep the over-age credential unexpired so only the issue-time gate fails.
-    if case == "over-age":
-        return 31 * _DAY, 45 * _DAY
     if case == "expired":
         return 120, 60
     return 0, 600
@@ -62,7 +61,12 @@ def _biscuit_payload(mission, issuer, case):
         now=now - age,
         ttl_s=ttl,
     )
-    if case == "tampered":
+    if case == "over-age":
+        source = Biscuit.from_bytes(raw, issuer.public_key).block_source(0)
+        assert source.count(f"iat({now})") == 1
+        source = source.replace(f"iat({now})", f"iat({now - _OVER_AGE_S})")
+        raw = bytes(BiscuitBuilder(source).build(issuer.private_key).to_bytes())
+    elif case == "tampered":
         assert b"read_file" in raw
         raw = raw.replace(b"read_file", b"read_film", 1)
     elif case == "failed-check":
@@ -160,4 +164,8 @@ def test_invalid_jwt_rejected_without_session(
     age, ttl = _lifetime(case)
     with patch("time.time", return_value=int(time.time()) - age):
         token = issue_passport(example_mission, private_key, ttl_s=ttl)
+    if case == "over-age":
+        claims = verify_passport(token, private_key.public_key())
+        claims["iat"] -= _OVER_AGE_S
+        token = jwt.encode(claims, private_key, algorithm=ALGORITHM)
     _assert_rejected(base + "/session/start", {"token": token}, proxy, caplog)
