@@ -10,8 +10,8 @@ require (
 	github.com/sigstore/sigstore-go v1.3.0
 	github.com/spiffe/go-spiffe/v2 v2.11.0
 	golang.org/x/sys v0.50.0
-	k8s.io/api v0.37.0
-	k8s.io/apimachinery v0.37.0
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.0
 	sigs.k8s.io/controller-runtime v0.25.3
 )
