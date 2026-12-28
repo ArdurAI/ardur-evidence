@@ -89,6 +89,7 @@ def test_local_calls(session, tool, args):
         ("Grep", "path", {"pattern": "a"}),
         ("MultiEdit", "file_path", {"edits": [{"old_string": "a", "new_string": "b"}]}),
         ("NotebookRead", "notebook_path", {}),
+        ("NotebookEdit", "notebook_path", {"new_source": "b"}),
         ("LS", "path", {}),
     ],
 )
@@ -97,16 +98,26 @@ def test_local_calls(session, tool, args):
     [
         ("/a.txt", True),
         (" other/a.txt", False),
+        (" other/a\tb.txt", False),
+        (" other/a\nb.txt", False),
+        (" other/a\\b.txt", False),
+        ("\tother/a.txt", False),
+        (42, False),
         ("/../outside/note", False),
         ("/escape/a.txt", False),
         ("other/a.txt", False),
         (None, False),
     ],
-    ids=["inside", "space", "parent", "symlink", "prefix", "unrelated"],
+    ids=[
+        "inside", "space", "tab", "newline", "backslash", "folder-tab",
+        "non-string", "parent", "symlink", "prefix", "unrelated",
+    ],
 )
 def test_project_path_boundary(session, tmp_path, tool, field, extra, suffix, expected):
     root, allowed = session
-    path = root + suffix if suffix is not None else str(tmp_path / "outside/note")
+    path = root + suffix if isinstance(suffix, str) else suffix
+    if path is None:
+        path = str(tmp_path / "outside/note")
     assert allowed(tool, {field: path, **extra}) is expected
 
 

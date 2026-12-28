@@ -640,7 +640,7 @@ def test_loaded_policy_allow_after_note_overrides_mode(tmp_path, capsys):
 def test_loaded_policy_warns_about_undescribed_names(tmp_path, capsys):
     text = (
         "## Allow\n- Read\n- PowerShell\n- Monitor\n- REPL\n- Bahs\n- multiedit\n"
-        "- mcp__docs__read\n## Block\n- Write\n- Shell\n- BASHH\n- mcp__docs__write\n"
+        "- mcp__docs__read\n## Block\n- Write\n- PowerShell\n- BASHH\n- mcp__docs__write\n"
     )
     lines = _loaded_block(_setup_output(tmp_path, capsys, text)).splitlines()
     assert len(lines) == 8
@@ -649,17 +649,40 @@ def test_loaded_policy_warns_about_undescribed_names(tmp_path, capsys):
         " (Ardur has no description in this version and will refuse every call.)"
     ) in lines
     assert (
-        "  blocked names Ardur does not describe: Shell, BASHH"
-        " (Check the spelling. The intended tool may still be allowed.)"
+        "  blocked names Ardur does not describe: PowerShell, BASHH"
+        " (Ardur refuses these names anyway. If you meant another tool,"
+        " check the spelling. That tool may still be allowed.)"
     ) in lines
     result = json.loads(_setup_output(tmp_path, capsys, text, as_json=True))
     summary = result["loaded_policy"]
     assert summary["undescribed_allowed_tools"] == [
         "PowerShell", "Monitor", "REPL", "Bahs", "multiedit"
     ]
-    assert summary["undescribed_forbidden_tools"] == ["Shell", "BASHH"]
+    assert summary["undescribed_forbidden_tools"] == ["PowerShell", "BASHH"]
     for key in ("allowed_tools", "forbidden_tools"):
         assert summary[key] == result["claims"][key]
+
+
+def test_loaded_policy_warns_about_patterns(tmp_path, capsys):
+    text = (
+        "## Allow\n- *\n- mcp__docs__*\n- Read*\n"
+        "## Block\n- *\n- mcp__github\n- mcp__github__*\n- mcp__docs__write\n"
+    )
+    lines = _loaded_block(_setup_output(tmp_path, capsys, text)).splitlines()
+    assert (
+        "  These Allow entries match no tool name exactly and allow nothing: mcp__docs__*, Read*"
+    ) in lines
+    assert (
+        "  These Block entries match no tool name exactly and block nothing: "
+        "*, mcp__github, mcp__github__*"
+    ) in lines
+    result = json.loads(_setup_output(tmp_path, capsys, text, as_json=True))
+    summary = result["loaded_policy"]
+    assert summary["ineffective_allowed_tools"] == ["mcp__docs__*", "Read*"]
+    assert summary["ineffective_forbidden_tools"] == ["*", "mcp__github", "mcp__github__*"]
+    assert summary["undescribed_allowed_tools"] == ["Read*"]
+    assert summary["allowed_tools"] == ["*"]
+    assert summary["forbidden_tools"] == result["claims"]["forbidden_tools"]
 
 
 @pytest.mark.parametrize("mode", cli.CLAUDE_CODE_PROTECT_MODES)

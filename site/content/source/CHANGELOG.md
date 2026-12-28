@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "e45552f51f29ab65ecaaecc37c8b7e8932b6ea36b140f5289e4619764f566037"
+source_sha256: "aa1d708d493fc35ecb74ec6053ac878fbfdd602a653f3c48c2bd3f3eb866d7ac"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -54,13 +54,18 @@ All notable changes to Ardur will be documented in this file.
   Missions can now allow `LS`, `NotebookRead`, `BashOutput` and `KillShell`
   if only their old description as external tools making network reads
   blocked them. `KillShell` still uses `invoke` and now counts as a state change.
-- For project folder scopes, the Claude Code hook now checks the full path
-  for `MultiEdit`, `NotebookRead` and `LS`. It previously allowed some paths
-  in a sibling folder whose name contained a space.
+- The Claude Code hook now gives `MultiEdit`, `NotebookRead` and `LS` the same
+  project folder check as `Read` and `Edit`. It previously allowed some paths
+  in a neighbouring folder whose name begins with the project folder's name.
+- For project folder scopes, the Claude Code hook now refuses file tool calls
+  when the exact folder check cannot read the supplied path. Paths with an
+  embedded tab, newline or backslash previously went through a looser text scan.
 - `ardur protect claude-code` now warns about names in Allow and Block that
   Ardur does not describe. Calls to those names are refused, but a misspelled
-  Block entry can leave the intended tool allowed. Setup still succeeds and
-  reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
+  Block entry can leave the intended tool allowed. Setup also warns about
+  patterns with `*` in either list, except for `*` alone in Allow, and about
+  MCP server names in Block that omit the tool name. Setup still succeeds
+  and reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
   “every tool Ardur describes”.
 
 ### Changed

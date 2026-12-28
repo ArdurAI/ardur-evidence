@@ -7171,6 +7171,14 @@ def _loaded_policy(claims: dict[str, Any]) -> dict[str, Any]:
 
     for key in ("allowed_tools", "forbidden_tools"):
         tools = claims.get(key, [])
+        blocked = key == "forbidden_tools"
+        ineffective = [
+            t for t in tools
+            if ("*" in t and (blocked or t != "*"))
+            or (blocked and t.startswith("mcp__") and t.count("__") == 1)
+        ]
+        if ineffective:
+            add_names(f"ineffective_{key}", ineffective)
         unknown = [t for t in tools if t != "*" and not has_tool_description(t)]
         if unknown:
             add_names(f"undescribed_{key}", unknown)
@@ -7203,17 +7211,28 @@ def _print_loaded_policy(policy: dict[str, Any]) -> None:
     )
     print("Loaded policy:")
     print(f"  allowed tools: {tools}")
+    if ineffective := policy.get("ineffective_allowed_tools"):
+        print(
+            "  These Allow entries match no tool name exactly and allow nothing: "
+            f"{names(ineffective, policy.get('ineffective_allowed_tools_more', 0))}"
+        )
     if unusable := policy.get("undescribed_allowed_tools"):
         print(
             f"  not usable: {names(unusable, policy.get('undescribed_allowed_tools_more', 0))}"
             " (Ardur has no description in this version and will refuse every call.)"
         )
     print(f"  blocked tools: {names(blocked, policy.get('forbidden_tools_more', 0))}")
+    if ineffective := policy.get("ineffective_forbidden_tools"):
+        print(
+            "  These Block entries match no tool name exactly and block nothing: "
+            f"{names(ineffective, policy.get('ineffective_forbidden_tools_more', 0))}"
+        )
     if unknown := policy.get("undescribed_forbidden_tools"):
         print(
             "  blocked names Ardur does not describe: "
             f"{names(unknown, policy.get('undescribed_forbidden_tools_more', 0))}"
-            " (Check the spelling. The intended tool may still be allowed.)"
+            " (Ardur refuses these names anyway. If you meant another tool,"
+            " check the spelling. That tool may still be allowed.)"
         )
     print(f"  forbid rules: {count}{suffix}")
     if not policy["cedar_policy_present"]:

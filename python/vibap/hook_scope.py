@@ -86,8 +86,12 @@ def expand_path(value: str, *, pattern: bool = False) -> str:
     return home.rstrip("/") + slash + suffix or "/"
 
 
+class _UnreadablePath(ValueError):
+    """The exact check cannot use this path spelling."""
+
+
 def _literal(value: str) -> None:
-    """Leave ambiguous input to the original scanner. Keep the OS spelling."""
+    """Check the path without changing its spelling."""
     from .proxy import _RESOURCE_TOKEN_MAX_LEN, _sanitize_value
 
     if (
@@ -98,12 +102,12 @@ def _literal(value: str) -> None:
         or "://" in value
         or "\\" in value
     ):
-        raise ValueError
+        raise _UnreadablePath
     # The generic scanner still owns encoded traversal and malformed input.
     # Literal parent components are checked in filesystem order below.
     probe = "/".join("parent" if part == ".." else part for part in value.split("/"))
     if _sanitize_value(probe)[1] is not None:
-        raise ValueError
+        raise _UnreadablePath
 
 
 def _resolve(path: Path) -> Path:
@@ -660,6 +664,8 @@ class HookScope:
             return view
         if data is None:
             return arguments
+        if self.adapter == "claude" and key in self.raw and not isinstance(self.raw[key], str):
+            raise OutsideScope
         value = cwd if implicit else self.raw.get(key)
         if not isinstance(value, str):
             return arguments
@@ -674,7 +680,9 @@ class HookScope:
             try:
                 base = _local(expanded, cwd, scope)
             except (OSError, ValueError, RuntimeError) as exc:
-                if expanded != value:
+                if expanded != value or (
+                    self.adapter == "claude" and isinstance(exc, _UnreadablePath)
+                ):
                     raise OutsideScope from exc
                 raise
         if self.adapter == "claude" and name in {"MultiEdit", "NotebookRead", "LS"}:
