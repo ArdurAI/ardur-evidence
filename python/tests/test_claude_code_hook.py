@@ -339,20 +339,133 @@ def test_unknown_refusal_preserves_budget_and_mcp_access(tmp_path, monkeypatch):
     assert allowed["budget_remaining"] == {"tool_calls": 0}
 
 
+def _hook_with_child(tmp_path, monkeypatch, limit=4):
+    from vibap.claude_code_hook import handle_subagent_start
+
+    policy = tmp_path / "child-policies.json"
+    _write_child_policy_registry(
+        policy,
+        agent_type="Explore",
+        allowed_tools=["Read"],
+        resource_scope=[f"{tmp_path}/*"],
+        max_tool_calls=2,
+    )
+    monkeypatch.setenv("ARDUR_CC_CHILD_POLICY_FILE", str(policy))
+    call, receipts = _tool_hook(
+        tmp_path,
+        monkeypatch,
+        mode={"mission": "Delegate reads", "allowed_tools": ["Agent", "Read"]},
+        max_tool_calls=limit,
+        delegation_allowed=True,
+        max_delegation_depth=1,
+    )
+    assert call("Agent", subagent_type="Explore")["continue"] is True
+    child = {
+        "session_id": "personal-firewall-test",
+        "agent_id": "child",
+        "agent_type": "Explore",
+    }
+    handle_subagent_start(
+        {**child, "hook_event_name": "SubagentStart"}, keys_dir=tmp_path
+    )
+    binding = receipts()[-1]["measurements"]["claude_code"]["authority_binding"]
+    assert binding["binding_state"] == "bound"
+    return call, receipts, child
+
+
+@pytest.mark.parametrize("limit", [3, 4])
+def test_unknown_refusal_includes_child_reservation(tmp_path, monkeypatch, limit):
+    from vibap.claude_code_hook import handle_subagent_stop
+
+    call, receipts, child = _hook_with_child(tmp_path, monkeypatch, limit)
+    assert "has no Ardur description" in _deny_reason(call("REPL"))
+    handle_subagent_stop(
+        {**child, "hook_event_name": "SubagentStop"}, keys_dir=tmp_path
+    )
+    assert "has no Ardur description" in _deny_reason(call("REPL"))
+    dispatch, _, live, stop, closed = receipts()
+    assert dispatch["budget_delta"]["reserved_total"] == 2
+    binding = stop["measurements"]["claude_code"]["authority_binding"]
+    assert binding["binding_state"] == "closed"
+    for refused in (live, closed):
+        assert refused["grant_id"] == dispatch["grant_id"]
+        delta = refused["budget_delta"]
+        assert delta["amount"] == 0
+        assert delta["reserved_total"] == 2
+        assert refused["budget_remaining"] == {"tool_calls": limit - 3}
+
+
+def test_unknown_refusal_uses_bound_child_budget(tmp_path, monkeypatch):
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    _, receipts, child = _hook_with_child(tmp_path, monkeypatch)
+    for tool in ("REPL", "Write"):
+        inputs = {"file_path": str(tmp_path / "notes.txt")} if tool == "Write" else {}
+        event = _pre_hook_input(tool_name=tool, tool_input=inputs, suffix=tool)
+        reason = _deny_reason(handle_pre_tool_use({**event, **child}, keys_dir=tmp_path))
+        if tool == "REPL":
+            assert reason == f"ardur: blocked - {_missing_description(tool)}"
+    dispatch, start, refused, ordinary = receipts()
+    binding = start["measurements"]["claude_code"]["authority_binding"]
+    assert refused["actor"] == ordinary["actor"] == "claude-code:Explore"
+    assert refused["grant_id"] == ordinary["grant_id"] == binding["child_grant_id"]
+    assert refused["grant_id"] != dispatch["grant_id"]
+    assert refused["measurements"]["claude_code"]["authority_binding"] == (
+        ordinary["measurements"]["claude_code"]["authority_binding"]
+    )
+    assert refused["budget_remaining"] == ordinary["budget_remaining"]
+    assert refused["budget_remaining"] == {"tool_calls": 2}
+    for field in ("amount", "used_total", "reserved_total"):
+        assert refused["budget_delta"][field] == ordinary["budget_delta"][field] == 0
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty", "malformed", "unknown"])
+def test_unknown_refusal_with_bad_child_binding(tmp_path, monkeypatch, fault):
+    from vibap.claude_code_children import CHILD_BINDING_FILENAME
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    _, receipts, child = _hook_with_child(tmp_path, monkeypatch)
+    (path,) = (tmp_path / "chains").rglob(CHILD_BINDING_FILENAME)
+    if fault == "missing":
+        path.unlink()
+    elif fault == "unknown":
+        state = json.loads(path.read_text())
+        (record,) = state["reservations"].values()
+        record["handle"] = "ardur_child_" + "z" * 43
+        path.write_text(json.dumps(state))
+    else:
+        path.write_text("" if fault == "empty" else "{")
+    event = _pre_hook_input(tool_name="REPL", tool_input={}, suffix="child")
+    output = handle_pre_tool_use({**event, **child}, keys_dir=tmp_path)
+    assert _deny_reason(output) == f"ardur: blocked - {_missing_description('REPL')}"
+    dispatch, _, refused = receipts()
+    assert refused["actor"] == dispatch["actor"]
+    assert refused["grant_id"] == dispatch["grant_id"]
+    assert refused["reason"] == _missing_description("REPL")
+    assert refused["budget_delta"]["amount"] == 0
+
+
 def test_unknown_tool_precedes_child_resolution_and_policy(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
     from vibap import claude_code_children, claude_code_hook
 
     def unexpected(*args, **kwargs):
         pytest.fail("Unexpected child or policy work for an undescribed tool")
 
-    monkeypatch.setattr(claude_code_children, "ClaudeChildRuntime", unexpected)
+    call, receipts, _ = _hook_with_child(tmp_path, monkeypatch)
+    runtime = claude_code_children.ClaudeChildRuntime
+    broken_binding = Mock(side_effect=RuntimeError("child lookup failed"))
+    monkeypatch.setattr(runtime, "resolve_child", broken_binding)
+    monkeypatch.setattr(runtime, "authorize_child_tool", unexpected)
     monkeypatch.setattr(claude_code_hook, "_evaluate_composed_policy", unexpected)
-    call, _ = _tool_hook(tmp_path, monkeypatch)
     assert "has no Ardur description" in _deny_reason(call("Workflow"))
     event = _pre_hook_input(tool_name="Workflow", tool_input={}, suffix="child")
     event["agent_id"] = "child"
     result = claude_code_hook.handle_pre_tool_use(event, keys_dir=tmp_path)
     assert "has no Ardur description" in _deny_reason(result)
+    broken_binding.assert_called_once_with(session_id=event["session_id"], agent_id="child")
+    assert receipts()[-1]["grant_id"] == receipts()[0]["grant_id"]
 
 
 def test_unknown_tool_post_events_record_observations(tmp_path, monkeypatch):

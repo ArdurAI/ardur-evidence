@@ -1045,17 +1045,52 @@ def handle_pre_tool_use(
                     and tool_name in allowed
                 ):
                     reason += " (naming it in the mission is not enough)"
+                # The denial is unconditional. A binding only identifies whose
+                # grant and budget to record, so lookup failures keep the parent.
+                child_claims = None
+                with suppress(Exception):
+                    if (state.trace_dir / CHILD_BINDING_FILENAME).exists():
+                        runtime = ClaudeChildRuntime(
+                            trace_dir=state.trace_dir,
+                            parent_token=parent_token,
+                            parent_claims=parent_claims,
+                            private_key=private_key,
+                        )
+                    if runtime is not None and hook_input.get("agent_id"):
+                        binding = runtime.resolve_child(
+                            session_id=str(hook_input.get("session_id") or ""),
+                            agent_id=str(hook_input["agent_id"]),
+                        )
+                        if binding is not None and binding.handle is not None:
+                            child_claims = runtime.child_policy(binding.handle)
+                claims = child_claims if child_claims is not None else parent_claims
                 event = _build_policy_event(
-                    claims=parent_claims,
+                    claims=claims,
                     tool_name=tool_name,
                     arguments=arguments,
                     trace_id=trace_id,
                 )
                 session_state = _verified_pretool_session_state_unlocked(
-                    state, private_key.public_key(), parent_claims
+                    state, private_key.public_key(), claims
                 )
+                child_metadata = None
+                if child_claims is not None:
+                    child_metadata = _child_authority_metadata(
+                        hook_input,
+                        trace_id=trace_id,
+                        tool_name=tool_name,
+                        binding_state="bound",
+                        policy_fingerprint=binding.policy_fingerprint,
+                    )
+                elif runtime is not None:
+                    session_state = runtime.synchronize_parent_usage(
+                        tool_call_count=int(session_state["tool_call_count"]),
+                        tool_call_count_by_class=dict(
+                            session_state["tool_call_count_by_class"]
+                        ),
+                    )
                 event.budget_delta, remaining = _hook_budget_evidence(
-                    passport_claims=parent_claims,
+                    passport_claims=claims,
                     session_state=session_state,
                     event=event,
                     permitted=False,
@@ -1069,6 +1104,7 @@ def handle_pre_tool_use(
                     trace_id=trace_id,
                     hook_input=hook_input,
                     budget_remaining=remaining,
+                    measurements=child_metadata,
                 )
 
             agent_id = str(hook_input.get("agent_id", "") or "")
