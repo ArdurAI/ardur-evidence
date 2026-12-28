@@ -50,6 +50,7 @@ class TestTaxonomyConstants:
         assert set(SEC_TO_OPS.keys()) == ALL_SIDE_EFFECT_CLASSES
 
     def test_sec_to_ops_values_are_non_empty_frozensets(self) -> None:
+        assert SEC_TO_OPS
         for sec, ops in SEC_TO_OPS.items():
             assert ops, f"{sec} maps to empty op set"
 
@@ -99,7 +100,13 @@ class TestAllowedSideEffectClasses:
 
     def test_all_five_classes_allowed_produces_no_denies(self) -> None:
         plan = lower_to_bpf_policy_plan(
-            allowed_side_effect_classes=["read", "write", "network", "exec", "external_send"]
+            allowed_side_effect_classes=[
+                "read",
+                "write",
+                "network",
+                "exec",
+                "external_send",
+            ]
         )
         assert not any(e.action == ACT_DENY for e in plan.op_policies)
 
@@ -123,9 +130,7 @@ class TestAllowedSideEffectClasses:
         assert plan.denies_op(OP_NET_CONNECT)
 
     def test_no_deny_for_present_class(self) -> None:
-        plan = lower_to_bpf_policy_plan(
-            allowed_side_effect_classes=["exec"]
-        )
+        plan = lower_to_bpf_policy_plan(allowed_side_effect_classes=["exec"])
         # exec is allowed; read/write/network/external_send are denied
         assert not plan.denies_op(OP_EXEC)
 
@@ -150,14 +155,19 @@ class TestAllowedSideEffectClasses:
             allowed_side_effect_classes=["read"],
             enforce_mode=ENFORCE_MODE_ENFORCE,
         )
-        for entry in plan.op_policies:
-            if entry.action == ACT_DENY:
-                assert entry.enforce_mode == ENFORCE_MODE_ENFORCE
+        deny_entries = [entry for entry in plan.op_policies if entry.action == ACT_DENY]
+        assert deny_entries
+        assert {entry.op for entry in deny_entries} == {
+            OP_EXEC,
+            OP_FILE_WRITE,
+            OP_NET_CONNECT,
+            OP_EXTERNAL_SEND,
+        }
+        for entry in deny_entries:
+            assert entry.enforce_mode == ENFORCE_MODE_ENFORCE
 
     def test_plan_has_kernel_enforcement_when_classes_restricted(self) -> None:
-        plan = lower_to_bpf_policy_plan(
-            allowed_side_effect_classes=["read"]
-        )
+        plan = lower_to_bpf_policy_plan(allowed_side_effect_classes=["read"])
         assert plan.has_kernel_enforcement()
 
 
@@ -323,9 +333,7 @@ class TestResourcePoliciesTyped:
 
     def test_url_allowlist_ip_sets_net_connect_to_allowlist(self) -> None:
         plan = lower_to_bpf_policy_plan(
-            resource_policies=[
-                {"type": "url_allowlist", "allow_domains": ["10.0.0.1"]}
-            ]
+            resource_policies=[{"type": "url_allowlist", "allow_domains": ["10.0.0.1"]}]
         )
         assert plan.allowlists_op(OP_NET_CONNECT)
 
@@ -483,7 +491,9 @@ class TestSemanticDimensionsTier2:
     def test_enforce_strict_raises_on_flow_policies(self) -> None:
         with pytest.raises(MissionPolicyNotImplementedError, match="flow_policies"):
             lower_to_bpf_policy_plan(
-                flow_policies=[{"from_class": "pii", "to_class": "sink", "action": "deny"}],
+                flow_policies=[
+                    {"from_class": "pii", "to_class": "sink", "action": "deny"}
+                ],
                 enforce_mode=ENFORCE_MODE_ENFORCE,
             )
 
@@ -555,9 +565,7 @@ class TestBpfPolicyPlanHelpers:
         assert not plan.has_kernel_enforcement()
 
     def test_has_kernel_enforcement_true_with_class_deny(self) -> None:
-        plan = lower_to_bpf_policy_plan(
-            allowed_side_effect_classes=["read"]
-        )
+        plan = lower_to_bpf_policy_plan(allowed_side_effect_classes=["read"])
         assert plan.has_kernel_enforcement()
 
 
@@ -624,7 +632,11 @@ class TestCombinedInputs:
         """All 5 classes allowed + no tool restrictions = no deny entries."""
         plan = lower_to_bpf_policy_plan(
             allowed_side_effect_classes=[
-                "read", "write", "network", "exec", "external_send"
+                "read",
+                "write",
+                "network",
+                "exec",
+                "external_send",
             ]
         )
         assert all(e.action != ACT_DENY for e in plan.op_policies)

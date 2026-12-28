@@ -39,7 +39,10 @@ def _issue_codex_passport(
 
 
 def test_codex_fixture_writes_local_config_and_redacted_shareable_context(tmp_path):
-    from vibap.codex_app_server_fixture import build_local_fixture, build_shareable_context
+    from vibap.codex_app_server_fixture import (
+        build_local_fixture,
+        build_shareable_context,
+    )
 
     fixture = build_local_fixture(
         home=tmp_path / "home",
@@ -114,7 +117,9 @@ def test_codex_fixture_default_does_not_write_callers_global_codex_home(tmp_path
 
     assert completed.returncode == 0, completed.stderr
     assert not (caller_home / ".codex").exists()
-    assert (ardur_home / "codex-app-server-fixture" / ".codex" / "config.json").is_file()
+    assert (
+        ardur_home / "codex-app-server-fixture" / ".codex" / "config.json"
+    ).is_file()
     output = json.loads(completed.stdout)
     assert output["claim_boundary"]["scope"] == "local_fixture_only"
 
@@ -176,7 +181,9 @@ def test_codex_fixture_cli_rejects_file_project_dir_without_partial_writes(tmp_p
     assert project_file.is_file()
 
 
-def test_codex_host_events_emit_allow_deny_unknown_receipts_and_redacted_report(tmp_path, monkeypatch):
+def test_codex_host_events_emit_allow_deny_unknown_receipts_and_redacted_report(
+    tmp_path, monkeypatch
+):
     from vibap.codex_app_server_fixture import build_shareable_report, handle_host_event
 
     keys_dir = tmp_path / "keys"
@@ -252,11 +259,18 @@ def test_codex_host_events_emit_allow_deny_unknown_receipts_and_redacted_report(
     receipt_file = receipt_files[0].resolve(strict=False)
     assert receipt_file.is_relative_to(chain_dir.resolve(strict=False))
     assert receipt_file.parent != chain_dir.resolve(strict=False)
-    receipt_jwts = [line.strip() for line in receipt_files[0].read_text(encoding="utf-8").splitlines() if line.strip()]
+    receipt_jwts = [
+        line.strip()
+        for line in receipt_files[0].read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     assert len(receipt_jwts) == 3
     verify_chain(receipt_jwts, public_key, verify_expiry=False)
 
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     assert [claim["verdict"] for claim in claims] == [
         "compliant",
         "violation",
@@ -269,8 +283,12 @@ def test_codex_host_events_emit_allow_deny_unknown_receipts_and_redacted_report(
     assert codex_meta["host_context"]["config_digest"]["alg"] == "sha-256"
     assert "provider_hidden_actions" in codex_meta["unknown_boundaries"]
     assert claims[2]["public_denial_reason"] == "insufficient_evidence"
-    assert claims[2]["measurements"]["codex_app_server"]["mapping_confidence"] == "unknown"
-    assert "raw-secret-value-that-must-not-be-copied" not in json.dumps(claims, sort_keys=True)
+    assert (
+        claims[2]["measurements"]["codex_app_server"]["mapping_confidence"] == "unknown"
+    )
+    assert "raw-secret-value-that-must-not-be-copied" not in json.dumps(
+        claims, sort_keys=True
+    )
 
     report = build_shareable_report(
         home=home,
@@ -306,7 +324,9 @@ def test_empty_codex_app_server_report_includes_local_next_steps(tmp_path):
         "rerun_receipt_report",
     ]
     rendered_steps = repr(steps)
-    assert "ardur codex-app-server-fixture --project-dir <your-project>" in rendered_steps
+    assert (
+        "ardur codex-app-server-fixture --project-dir <your-project>" in rendered_steps
+    )
     feed_event_step = steps[1]
     assert feed_event_step["command"] == (
         "ardur codex-app-server-event --keys-dir <keys-dir> < <event-json-file>"
@@ -340,7 +360,10 @@ def test_empty_codex_app_server_report_human_output_prints_next_steps(tmp_path, 
     assert "Ardur Codex app-server receipt report: 0 receipts across 0 chains" in output
     assert "Next steps:" in output
     assert "ardur codex-app-server-fixture --project-dir <your-project>" in output
-    assert "ardur codex-app-server-event --keys-dir <keys-dir> < <event-json-file>" in output
+    assert (
+        "ardur codex-app-server-event --keys-dir <keys-dir> < <event-json-file>"
+        in output
+    )
     assert "ardur codex-app-server-report" in output
     next_steps_output = output.split("Next steps:", 1)[1]
     assert str(tmp_path) not in next_steps_output
@@ -381,11 +404,15 @@ def test_codex_shareable_report_summarizes_high_risk_target_text(tmp_path, monke
         },
         {
             "tool_name": "shell",
-            "tool_input": {"command": f"curl https://example.test/?token={leak_sentinel}"},
+            "tool_input": {
+                "command": f"curl https://example.test/?token={leak_sentinel}"
+            },
         },
         {
             "tool_name": "web_fetch",
-            "tool_input": {"url": f"https://example.test/search?access_token={leak_sentinel}&q=docs"},
+            "tool_input": {
+                "url": f"https://example.test/search?access_token={leak_sentinel}&q=docs"
+            },
         },
         {
             "tool_name": "web_search",
@@ -426,13 +453,16 @@ def test_codex_shareable_report_summarizes_high_risk_target_text(tmp_path, monke
 
     assert report["receipt_count"] == len(events)
     assert leak_sentinel not in report_text
+    assert len(report["receipts"]) == len(events)
     for receipt in report["receipts"]:
         assert receipt["target"].startswith("<redacted-target:")
         assert receipt["target_digest"]["alg"] == "sha-256"
         assert leak_sentinel not in json.dumps(receipt, sort_keys=True)
 
 
-def test_codex_shareable_report_redacts_policy_reason_target_echoes(tmp_path, monkeypatch):
+def test_codex_shareable_report_redacts_policy_reason_target_echoes(
+    tmp_path, monkeypatch
+):
     from vibap.codex_app_server_fixture import build_shareable_report, handle_host_event
 
     keys_dir = tmp_path / "keys"
@@ -476,12 +506,15 @@ def test_codex_shareable_report_redacts_policy_reason_target_echoes(tmp_path, mo
     assert receipt["target_digest"]["alg"] == "sha-256"
     assert receipt["reason"].startswith("<redacted-policy-reason:")
     assert receipt["reason_digest"]["alg"] == "sha-256"
+    assert receipt["policy_decisions"]
     for decision in receipt["policy_decisions"]:
         assert decision["reason"].startswith("<redacted-policy-reason:")
         assert decision["reason_digest"]["alg"] == "sha-256"
 
 
-def _run_codex_app_server_event_cli(tmp_path: Path, stdin: str) -> subprocess.CompletedProcess[str]:
+def _run_codex_app_server_event_cli(
+    tmp_path: Path, stdin: str
+) -> subprocess.CompletedProcess[str]:
     repo_root = Path(__file__).resolve().parents[2]
     env = {
         **os.environ,
@@ -581,9 +614,15 @@ def test_codex_app_server_event_cli_reports_missing_passport_with_next_steps(tmp
         "configure_active_mission_passport",
         "rerun_codex_app_server_event",
     ]
-    assert "ardur issue --agent-id <agent-id> --mission <mission> --keys-dir <keys-dir>" in output_text
+    assert (
+        "ardur issue --agent-id <agent-id> --mission <mission> --keys-dir <keys-dir>"
+        in output_text
+    )
     assert "ARDUR_MISSION_PASSPORT=<token-or-token-file>" in output_text
-    assert "ardur codex-app-server-event --keys-dir <keys-dir> < <event-json-file>" in output_text
+    assert (
+        "ardur codex-app-server-event --keys-dir <keys-dir> < <event-json-file>"
+        in output_text
+    )
     assert "Traceback" not in output_text
     assert str(tmp_path) not in output_text
     assert "<ABSOLUTE_PATH:" not in output_text
@@ -616,11 +655,20 @@ def test_codex_app_server_event_cli_uses_exit_code_two_for_blocking_unknown(tmp_
         "cwd": str(project),
         "tool_name": "codex_unmapped_tool",
         "tool_input": {"opaque_target": str(project / "opaque")},
-        "host_context": {"config": {"approval_policy": "never", "sandbox_mode": "workspace-write"}},
+        "host_context": {
+            "config": {"approval_policy": "never", "sandbox_mode": "workspace-write"}
+        },
     }
 
     completed = subprocess.run(
-        [sys.executable, "-m", "vibap.cli", "codex-app-server-event", "--keys-dir", str(keys_dir)],
+        [
+            sys.executable,
+            "-m",
+            "vibap.cli",
+            "codex-app-server-event",
+            "--keys-dir",
+            str(keys_dir),
+        ],
         input=json.dumps(payload),
         text=True,
         capture_output=True,
@@ -637,11 +685,17 @@ def test_codex_app_server_event_cli_uses_exit_code_two_for_blocking_unknown(tmp_
     assert "insufficient evidence" in output["message"].lower()
     receipt_files = list(chain_dir.rglob("receipts.jsonl"))
     assert len(receipt_files) == 1
-    assert receipt_files[0].resolve(strict=False).is_relative_to(chain_dir.resolve(strict=False))
+    assert (
+        receipt_files[0]
+        .resolve(strict=False)
+        .is_relative_to(chain_dir.resolve(strict=False))
+    )
     assert receipt_files[0].parent != chain_dir
 
 
-def test_codex_canonical_event_types_are_mapped_to_receipt_schema(tmp_path, monkeypatch):
+def test_codex_canonical_event_types_are_mapped_to_receipt_schema(
+    tmp_path, monkeypatch
+):
     """Each of the 7 canonical event types maps to Ardur receipt schema fields."""
     from vibap.codex_app_server_fixture import CANONICAL_EVENT_TYPES, handle_host_event
 
@@ -691,7 +745,9 @@ def test_codex_canonical_event_types_are_mapped_to_receipt_schema(tmp_path, monk
             },
             keys_dir=keys_dir,
         )
-        assert output["status"] == "allow", f"canonical event {canonical_type} should allow"
+        assert output["status"] == "allow", (
+            f"canonical event {canonical_type} should allow"
+        )
 
     # Verify receipts carry canonical event type metadata
     receipt_files = list(chain_dir.rglob("receipts.jsonl"))
@@ -704,7 +760,10 @@ def test_codex_canonical_event_types_are_mapped_to_receipt_schema(tmp_path, monk
     assert len(receipt_jwts) == len(expected_types)
     verify_chain(receipt_jwts, public_key, verify_expiry=False)
 
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     seen_types = set()
     for claim in claims:
         codex_meta = claim["measurements"]["codex_app_server"]
@@ -753,7 +812,10 @@ def test_codex_unmapped_canonical_event_type_is_flagged(tmp_path, monkeypatch):
         for line in receipt_files[0].read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     codex_meta = claims[0]["measurements"]["codex_app_server"]
     assert "unmapped_codex_canonical_event_type" in codex_meta["unknown_boundaries"]
 
@@ -802,7 +864,10 @@ def test_codex_writes_approval_mode_is_recognized(tmp_path, monkeypatch):
         for line in receipt_files[0].read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     codex_meta = claims[0]["measurements"]["codex_app_server"]
     assert codex_meta["policy_input"]["approval_policy"] == "writes"
     assert "approval_policy_unrecognized" not in codex_meta["policy_input"]
@@ -852,9 +917,15 @@ def test_codex_unrecognized_approval_policy_is_flagged(tmp_path, monkeypatch):
         for line in receipt_files[0].read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     codex_meta = claims[0]["measurements"]["codex_app_server"]
-    assert codex_meta["policy_input"]["approval_policy_unrecognized"] == "future_unknown_mode"
+    assert (
+        codex_meta["policy_input"]["approval_policy_unrecognized"]
+        == "future_unknown_mode"
+    )
 
 
 def test_codex_extension_owned_tool_source_class_is_recorded(tmp_path, monkeypatch):
@@ -896,7 +967,10 @@ def test_codex_extension_owned_tool_source_class_is_recorded(tmp_path, monkeypat
         for line in receipt_files[0].read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    claims = [pyjwt.decode(token, options={"verify_signature": False}) for token in receipt_jwts]
+    claims = [
+        pyjwt.decode(token, options={"verify_signature": False})
+        for token in receipt_jwts
+    ]
     codex_meta = claims[0]["measurements"]["codex_app_server"]
     assert codex_meta["tool_source_class"] == "extension_owned"
     assert "unmapped_extension_tool" in codex_meta["unknown_boundaries"]
@@ -904,7 +978,10 @@ def test_codex_extension_owned_tool_source_class_is_recorded(tmp_path, monkeypat
 
 def test_codex_claim_boundary_notes_canonical_events_are_host_emitted(tmp_path):
     """The claim boundary documents that canonical events are host-emitted evidence."""
-    from vibap.codex_app_server_fixture import build_local_fixture, build_shareable_context
+    from vibap.codex_app_server_fixture import (
+        build_local_fixture,
+        build_shareable_context,
+    )
 
     fixture = build_local_fixture(
         home=tmp_path / "home",
@@ -921,7 +998,10 @@ def test_codex_claim_boundary_notes_canonical_events_are_host_emitted(tmp_path):
 
     # Shareable context claim boundary
     shareable = build_shareable_context(fixture)
-    assert shareable["claim_boundary"]["canonical_events"] == "host-emitted evidence, not Ardur-originated"
+    assert (
+        shareable["claim_boundary"]["canonical_events"]
+        == "host-emitted evidence, not Ardur-originated"
+    )
 
     # Hook schema includes canonical_event_type and tool_source_class properties
     props = hook_schema["properties"]
