@@ -4,6 +4,9 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
+
 ## [0.3.1] — 2026-12-26
 
 ### Security

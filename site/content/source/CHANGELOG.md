@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "cbd4db8f846267a95d2f1fbf1f0c17f3b6fdf6d9a0d190f8cb88cdc42f263f9e"
+source_sha256: "89429d1234e61ba8a8bfc1cd72c9165b4c5d32d581590516da9200a3ea2d0684"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,9 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Changed
+- Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
 
 ## [0.3.1] — 2026-12-26
 
