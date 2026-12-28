@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "d5d18dcd65b202cc570de642ab54b29ca515f4ba6295a32d75d5db31bddca270"
+source_sha256: "c4bf276b3018bb39a22a1247444c44fcb9cec43a40bc9d31a687e172a90139ca"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -183,6 +183,14 @@ prove shell confinement. Generic proxy calls, including those made through
 `ardur run`, cannot establish a built-in tool schema from a name alone.
 
 ## Protect rules
+
+In Cedar policy text, the profile parser skips complete one-line comments,
+refuses an opener at the start of a line without a closer, and keeps comment
+markers later in a line as text. It refuses a trailing `-->` without
+`<!--` on the same line unless the marker is inside a Cedar string or
+`//` comment. A rendered Markdown view may hide lines
+that Ardur still reads, so do not use HTML comments to disable part of a
+Cedar policy.
 
 The [optional profile rules](/__ardur_internal__/source/docs/reference/ardur-md-profile/#protect) check
 visible inputs before a local tool runs. They rely on the reported working
@@ -462,6 +470,21 @@ with cross-node clock drift) in favor of the explicit window. Archival
 re-verification can pass `future_skew_s=None`/`past_skew_s=None` per
 call. Go uses a tighter 30s default consistent with the SD-JWT-VC
 profile's clock-drift tolerance.
+
+The Python Mission Passport issuer refuses lifetimes over 30 days
+(2,592,000 seconds) because the verifier rejects older passports even
+before expiry. `issue_passport` uses `ttl_s` when supplied and otherwise
+uses `mission.max_duration_s`. Delegation first limits the child lifetime
+to the parent's remaining time, then applies the same ceiling. Earlier
+expiry and mission budgets still apply. Issuing a new passport does not
+change the age checks on historical receipts.
+
+If the AAT grant's remaining lifetime and the Mission Declaration's
+`max_duration_s` both exceed 30 days, the proxy refuses session start
+with the passport lifetime error instead of shortening the lifetime.
+The separate Biscuit issuer has no 30-day ceiling at issuance, but its
+verifier applies the same 30-day window to block issue times by default
+(#528).
 
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 

@@ -1064,6 +1064,21 @@ def derive_mission_id(agent_id: str, mission_text: str) -> str:
     return f"mission:{agent_id}:{digest}"
 
 
+PASSPORT_LIFETIME_LIMIT = (
+    f"{DEFAULT_IAT_PAST_SKEW_S // 86400} days ({DEFAULT_IAT_PAST_SKEW_S} seconds)"
+)
+
+
+def passport_lifetime_error(ttl_s: int, source: str) -> str | None:
+    """Check the selected lifetime, including any parent expiry clamp."""
+    if ttl_s > DEFAULT_IAT_PAST_SKEW_S:
+        return (
+            f"Passport lifetime from {source} cannot exceed {PASSPORT_LIFETIME_LIMIT} "
+            "because the verifier rejects older passports."
+        )
+    return None
+
+
 def issue_passport(
     mission: MissionPassport,
     private_key: ec.EllipticCurvePrivateKey,
@@ -1078,6 +1093,11 @@ def issue_passport(
     ttl = int(ttl_s if ttl_s is not None else mission.max_duration_s)
     if ttl <= 0:
         raise ValueError("ttl_s must be positive")
+    error = passport_lifetime_error(
+        ttl, "ttl_s" if ttl_s is not None else "mission.max_duration_s"
+    )
+    if error:
+        raise ValueError(error)
 
     if jti_override is not None and (
         not isinstance(jti_override, str)
@@ -1651,7 +1671,8 @@ def derive_child_passport(
       - allowed_tools: must be a subset of parent (raises PermissionError on escalation)
       - max_delegation_depth: decrements by 1
       - delegation_allowed: only True if child depth remains > 0
-      - exp (TTL): clamped to parent's remaining lifetime
+      - exp (TTL): clamped to parent's remaining lifetime, then checked by
+        issue_passport against the issuance window even for legacy parents
       - max_tool_calls: ESCROW SEMANTICS (April 15 2026 sprint #1/#17). Child budget is
                         clamped to min(child_max_tool_calls, parent_calls_remaining,
                         parent_budget_ceiling - parent_reserved_for_descendants,

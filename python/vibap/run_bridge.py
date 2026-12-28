@@ -1576,6 +1576,7 @@ def run_governed(
         UNRESTRICTED_RESOURCE_SCOPE_PATTERN,
         generate_keypair,
         issue_passport,
+        passport_lifetime_error,
     )
 
     if not command or not command[0].strip():
@@ -1586,6 +1587,10 @@ def run_governed(
         raise ValueError(
             f"unknown --via mode: {via!r} (choose from {', '.join(VALID_VIA_MODES)})"
         )
+
+    error = passport_lifetime_error(max_duration_s, "max_duration_s")
+    if error:
+        raise ValueError(error)
 
     work_dir = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
     scope_patterns = _resolve_run_resource_scope(

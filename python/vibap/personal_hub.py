@@ -47,6 +47,7 @@ from .passport import (
     key_directory_warnings,
     generate_keypair,
     issue_passport,
+    passport_lifetime_error,
 )
 from .proxy import Decision, GovernanceProxy
 from .metrics import metrics as ardur_metrics
@@ -1175,6 +1176,11 @@ class PersonalHub:
                 or ["none", "internal_write", "external_send", "state_change"]
             ),
         )
+        error = passport_lifetime_error(
+            mission.max_duration_s, "mission.max_duration_s"
+        )
+        if error:
+            raise HubError(error)
         token = issue_passport(mission, self.private_key, ttl_s=mission.max_duration_s)
         session = self.proxy.start_session(token)
         record = {
