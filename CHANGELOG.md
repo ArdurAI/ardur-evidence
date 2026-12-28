@@ -9,12 +9,18 @@ All notable changes to Ardur will be documented in this file.
 - The Python issuer now refuses Mission Passport lifetimes over 30 days
   (2,592,000 seconds) at issue time. The verifier never honoured longer
   lifetimes past day 30. (#528)
+- The allowed Python `spiffe` range now includes 0.4.x (`>=0.2,<0.5`).
 
 ### Fixed
 - `POST /session/start` and `POST /sessions` now return HTTP 401 with
   `invalid_token` for Biscuit verification failures that previously returned
   HTTP 500, matching JWT passport rejections. (#541)
 - The Go Cedar engine rejects malformed entity types in requests, entities and their parents before authorization. (#527)
+- Ardur rejects SPIFFE IDs containing whitespace or control characters
+  across supported Python `spiffe` versions. The `spiffe://` scheme remains
+  case-insensitive. JWT-SVID verification returns the library's normalized
+  SPIFFE ID and escapes non-printable characters in validation errors.
+  Ardur also rejects IDs over 2048 bytes including `spiffe://`, or trust domains over 255 bytes. (#526)
 
 ## [0.3.1] — 2026-12-26
 

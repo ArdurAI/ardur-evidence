@@ -2,7 +2,7 @@
 title: "Ardur — Python Reference Implementation"
 description: "The public Python runtime for Ardur lives here: a runtime governance and evidence layer for AI agents that issues signed mission passports, enforces them at execution time, and rec"
 source_path: "python/README.md"
-source_sha256: "4b2400f49c7f2a67f75e0843b50890b501a7bb2d35c1c70f36037b9cc4c6f9d8"
+source_sha256: "45956789c8235d35382b0567f4346ec8116980267088db66ac311f3d75bcca22"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["runtime-boundary"]
@@ -227,7 +227,10 @@ python/
 └── tests/                  # Curated runtime, adapter, security, and release tests
 ```
 
-A couple of runtime dependencies worth flagging: `biscuit-python==0.4.0` (the Biscuit token format used for delegated capabilities) and `spiffe>=0.2,<0.4` (workload identity). They are ordinary project dependencies, not dev-only extras, because shipped modules import them and the proxy/Hub can use them at runtime. The constraints are deliberate: both libraries have had breaking minor releases, so we hold them until we explicitly retest.
+The proxy and Hub use `biscuit-python==0.4.0` for delegated capabilities and
+`spiffe>=0.2,<0.5` for workload identity. Both are runtime dependencies included
+in a plain install. Both libraries have shipped breaking changes in minor
+releases, so we test each new range before widening it.
 
 ## Typed dangerous-action budgets
 
