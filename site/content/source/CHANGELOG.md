@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "a07d0014c012f2421ec283de7fc78bca1a6773c1e33c1bd32ed09d0586e17e24"
+source_sha256: "57c65aed12d1391c93f171758a647f973911beccc18be6dc9c3d2c2143db7013"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -60,8 +60,8 @@ All notable changes to Ardur will be documented in this file.
 - The Claude Code hook now refuses file tool calls when the exact folder check
   cannot read the path, for example one containing a tab, a newline or a
   backslash. Such paths previously went through a looser text scan. This
-  applies when the limit covers existing folders, as it does when you run
-  `ardur protect` on an existing project.
+  applies when the limit covers only existing folders whose names contain no
+  `*`, `?` or square brackets, as `ardur protect` normally sets up.
 - `ardur protect claude-code` now warns about names in Allow and Block that
   Ardur does not describe. Calls to those names are refused, but a misspelled
   Block entry can leave the intended tool allowed. Setup also warns about
