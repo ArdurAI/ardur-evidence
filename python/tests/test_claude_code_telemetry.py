@@ -6,8 +6,41 @@ import pytest
 
 from vibap.claude_code_telemetry import (
     DECLARED_TELEMETRY_FIELDS,
+    _TOOL_MAPPERS,
+    _mcp_fallback_mapping,
     map_tool_call,
 )
+
+# Keep this inventory independent of the registry so a dropped mapper fails here.
+SESSION_TOOLS = {
+    "AskUserQuestion",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskUpdate",
+}
+BUILTIN_TOOLS = {
+    *SESSION_TOOLS,
+    "Agent",
+    "Bash",
+    "BashOutput",
+    "Edit",
+    "Glob",
+    "Grep",
+    "KillShell",
+    "LS",
+    "MultiEdit",
+    "NotebookEdit",
+    "NotebookRead",
+    "Read",
+    "Task",
+    "TodoWrite",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+}
 
 
 # Sanity: the local tuple must match proxy.py's contract exactly.
@@ -15,6 +48,96 @@ def test_declared_telemetry_fields_match_proxy_contract() -> None:
     from vibap.proxy import DECLARED_TELEMETRY_FIELDS as PROXY_FIELDS
 
     assert DECLARED_TELEMETRY_FIELDS == PROXY_FIELDS
+
+
+def test_protect_mode_builtins_have_explicit_telemetry_mappers() -> None:
+    from vibap.cli import CLAUDE_CODE_PROTECT_MODES
+
+    builtins = {
+        name
+        for mode in CLAUDE_CODE_PROTECT_MODES.values()
+        for field in ("allowed_tools", "forbidden_tools")
+        for name in mode[field]
+        if name != "*" and not name.startswith("mcp__")
+    }
+    assert builtins <= _TOOL_MAPPERS.keys()
+
+
+def test_only_known_builtins_have_explicit_mappers() -> None:
+    assert _TOOL_MAPPERS.keys() == BUILTIN_TOOLS
+    for name in BUILTIN_TOOLS:
+        assert _TOOL_MAPPERS[name] is not _mcp_fallback_mapping
+        arguments = map_tool_call(tool_name=name, tool_input={})
+        assert arguments["resource_family"] != "external_tool", name
+        for field in DECLARED_TELEMETRY_FIELDS:
+            assert arguments[field] not in (None, ""), (name, field)
+
+    fallback = map_tool_call(tool_name="mcp__server__tool", tool_input={})
+    assert fallback["target"] == "<mcp>"
+    assert fallback["action_class"] == "invoke"
+    assert fallback["resource_family"] == "external_tool"
+    assert fallback["side_effect_class"] == "network_read"
+
+
+@pytest.mark.parametrize(
+    "tool,field,path",
+    [
+        ("NotebookRead", "notebook_path", "secrets/notes.ipynb"),
+        ("LS", "path", "secrets/reports"),
+    ],
+)
+def test_path_reads_use_their_own_path_and_read_classes(tool, field, path):
+    arguments = map_tool_call(
+        tool_name=tool, tool_input={field: path, "file_path": "other.txt"}
+    )
+    assert arguments["target"] == path
+    assert arguments["action_class"] == "read"
+    assert arguments["resource_family"] == "filesystem"
+    assert arguments["side_effect_class"] == "none"
+    assert arguments["content_class"] == "user_input"
+    assert arguments["sensitivity"] == "low"
+    assert arguments["budget_delta"] == 1
+
+
+@pytest.mark.parametrize(
+    "tool,tool_input,target,action,family,effect",
+    [
+        ("TodoWrite", {"todos": []}, "todos", "invoke", "agent", "none"),
+        ("BashOutput", {"bash_id": "build"}, "build", "read", "shell", "none"),
+        ("KillShell", {"shell_id": "job"}, "job", "invoke", "shell", "state_change"),
+    ],
+)
+def test_local_tools_describe_their_actual_effect(
+    tool, tool_input, target, action, family, effect
+):
+    arguments = map_tool_call(tool_name=tool, tool_input=tool_input)
+    assert arguments["side_effect_class"] != "network_read"
+    assert arguments["resource_family"] != "external_tool"
+    assert arguments["target"] == target
+    assert arguments["action_class"] == action
+    assert arguments["resource_family"] == family
+    assert arguments["side_effect_class"] == effect
+    if tool == "TodoWrite":
+        assert arguments["content_class"] == "user_input"
+        assert arguments["sensitivity"] == "low"
+        assert arguments["budget_delta"] == 1
+
+
+@pytest.mark.parametrize("tool", sorted(SESSION_TOOLS))
+def test_session_tools_have_fixed_targets_and_no_side_effect(tool):
+    payload = dict.fromkeys(("name", "uri", "target", "questions", "subject"), "text")
+    arguments = map_tool_call(tool_name=tool, tool_input=payload)
+    assert arguments["action_class"] == "invoke"
+    assert arguments["resource_family"] == "agent"
+    assert arguments["side_effect_class"] == "none"
+    assert arguments["target"] == tool.lower()
+    assert map_tool_call(tool_name=tool, tool_input={})["target"] == tool.lower()
+
+
+@pytest.mark.parametrize("tool", ["BashOutput", "KillShell"])
+def test_shell_target_uses_supplied_id_or_unknown(tool):
+    assert map_tool_call(tool_name=tool, tool_input={"id": "job"})["target"] == "job"
+    assert map_tool_call(tool_name=tool, tool_input={})["target"] == "<unknown>"
 
 
 def test_read_tool_maps_to_filesystem_read_low_sensitivity() -> None:
@@ -109,6 +232,25 @@ def test_edit_tool_maps_to_filesystem_write_with_side_effect() -> None:
     assert arguments["instruction_bearing"] is False
     assert arguments["budget_delta"] == 2
     assert arguments["old_string"] == "foo"  # original input preserved
+
+
+def test_multiedit_matches_edit_telemetry_and_preserves_edits() -> None:
+    path = "src/main.py"
+    edits = [
+        {"old_string": "foo", "new_string": "bar"},
+        {"old_string": "baz", "new_string": "qux"},
+    ]
+    edit = map_tool_call(tool_name="Edit", tool_input={"file_path": path, **edits[0]})
+    multi = map_tool_call(
+        tool_name="MultiEdit", tool_input={"file_path": path, "edits": edits}
+    )
+
+    assert multi["tool_name"] == "MultiEdit"
+    assert multi["target"] == path
+    assert multi["edits"] == edits
+    for field in DECLARED_TELEMETRY_FIELDS:
+        if field != "tool_name":
+            assert multi[field] == edit[field], field
 
 
 # ---------------------------------------------------------------------------

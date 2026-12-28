@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "a420bcca2434793bd944ab50655dafea90c252aa997707a5423e02715b16bf8c"
+source_sha256: "57c65aed12d1391c93f171758a647f973911beccc18be6dc9c3d2c2143db7013"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,56 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+## [0.3.2] — 2026-12-28
+
+### Security
+- The hook now refuses built-in tools that Ardur has no description for,
+  even when the mission allows every tool or names the tool explicitly.
+  This includes `PowerShell` and `Monitor` for now. With a Protect section,
+  the hook refuses these calls where it previously asked for approval.
+  It also refuses misspelt built-in names that it used to treat as external
+  tools. MCP tools are unchanged.
+  Ardur now describes `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`,
+  `TaskCreate`, `TaskGet`, `TaskList` and `TaskUpdate` as having no side effect.
+  Missions now allow these helpers and `TodoWrite` if the only thing blocking
+  them was a limit to actions with no side effect, a zero limit on network reads,
+  a forbid rule matching the old `<mcp>` target (alone or with `invoke`),
+  or a Cedar rule blocking network reads or external tools.
+  A forbid rule on `invoke` alone still blocks them.
+  **Upgrade note.** Restart any long-running Ardur hook helper process after
+  upgrading.
+- Claude Code receipts for `MultiEdit` now record the edited file as the target
+  and classify the call as a filesystem write. Forbid rules, Cedar policies,
+  side-effect allowlists and per-class limits that are written about file writes
+  or file paths now apply to `MultiEdit`; before this fix they did not match it.
+  Rules written about external-tool calls or network reads no longer match it.
+  The older built-in tools `NotebookRead` and `LS` are now described as file reads
+  with their real path, so path rules apply to them; `BashOutput` and `KillShell`
+  are now described as shell actions and `TodoWrite` as an action with no side
+  effect, where before all three were described as network reads.
+  A forbid rule on the `invoke` action class alone used to block `MultiEdit`,
+  `LS`, `NotebookRead` and `BashOutput`. It no longer matches them because
+  `MultiEdit` now uses `write` and the other three use `read`.
+  Missions can now allow `LS`, `NotebookRead`, `BashOutput` and `KillShell`
+  if only their old description as external tools making network reads
+  blocked them. `KillShell` still uses `invoke` and now counts as a state change.
+- The Claude Code hook now gives `MultiEdit`, `NotebookRead` and `LS` the same
+  project folder check as `Read` and `Edit`. It previously allowed some paths
+  in a neighbouring folder whose name begins with the project folder's name.
+- The Claude Code hook now refuses file tool calls when the exact folder check
+  cannot read the path, for example one containing a tab, a newline or a
+  backslash. Such paths previously went through a looser text scan. This
+  applies when the limit covers only existing folders whose names contain no
+  `*`, `?` or square brackets, as `ardur protect` normally sets up.
+- `ardur protect claude-code` now warns about names in Allow and Block that
+  Ardur does not describe. Calls to those names are refused, but a misspelled
+  Block entry can leave the intended tool allowed. Setup also warns about
+  patterns with `*` in either list, except for `*` alone in Allow, and about
+  MCP server names in either list that omit the tool name, with or without
+  a trailing `__`. Setup still succeeds
+  and reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
+  “every tool Ardur describes”.
 
 ### Changed
 - Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)

@@ -19,7 +19,10 @@ _FILE_DATA = {
     "Read": (),
     "Write": ("content",),
     "Edit": ("old_string", "new_string"),
+    "MultiEdit": (),
     "NotebookEdit": ("new_source",),
+    "NotebookRead": (),
+    "LS": (),
     "Grep": ("pattern",),
     "Glob": (),
 }
@@ -34,6 +37,15 @@ _HOST_FILES = {
 
 class OutsideScope(Exception):
     """A concrete resource escapes the project's grants."""
+
+    reason = "target resolves outside resource_scope"
+
+
+class _UnreadableFileTarget(OutsideScope):
+    reason = (
+        "Ardur's folder check cannot read this path "
+        "(for example a tab, a newline or a backslash in it)"
+    )
 
 
 # ECMA-262 WhiteSpace and LineTerminator. Python's default strip also
@@ -83,24 +95,31 @@ def expand_path(value: str, *, pattern: bool = False) -> str:
     return home.rstrip("/") + slash + suffix or "/"
 
 
-def _literal(value: str) -> None:
-    """Leave ambiguous input to the original scanner. Keep the OS spelling."""
+class _UnreadablePath(ValueError):
+    """The exact check cannot use this path spelling."""
+
+
+def _literal(value: str, *, claude_file: bool = False) -> None:
+    """Check the path without changing its spelling."""
     from .proxy import _RESOURCE_TOKEN_MAX_LEN, _sanitize_value
 
     if (
         not value
         or len(value) > _RESOURCE_TOKEN_MAX_LEN
-        or not value.isprintable()
+        or (
+            any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in value)
+            if claude_file else not value.isprintable()
+        )
         or value.startswith("//")
         or "://" in value
         or "\\" in value
     ):
-        raise ValueError
+        raise _UnreadablePath
     # The generic scanner still owns encoded traversal and malformed input.
     # Literal parent components are checked in filesystem order below.
     probe = "/".join("parent" if part == ".." else part for part in value.split("/"))
     if _sanitize_value(probe)[1] is not None:
-        raise ValueError
+        raise _UnreadablePath
 
 
 def _resolve(path: Path) -> Path:
@@ -142,14 +161,16 @@ def _resolve(path: Path) -> Path:
     return current
 
 
-def _local(value: str, cwd: str | None, scope: list[str]) -> Path:
+def _local(
+    value: str, cwd: str | None, scope: list[str], *, claude_file: bool = False
+) -> Path:
     """Require the literal, lexical and physical paths under the same grant."""
-    _literal(value)
+    _literal(value, claude_file=claude_file)
     path = Path(value)
     if not path.is_absolute():
         if not cwd or not os.path.isabs(cwd):
             raise ValueError
-        _literal(cwd)
+        _literal(cwd, claude_file=claude_file)
         path = Path(cwd) / path
     lexical = Path(os.path.normpath(path))
     physical = _resolve(path)
@@ -590,9 +611,13 @@ class HookScope:
         view.update(self.raw)
         if self.adapter == "claude":
             data = _FILE_DATA.get(name)
-            key = {"NotebookEdit": "notebook_path", "Grep": "path", "Glob": "path"}.get(
-                name, "file_path"
-            )
+            key = {
+                "NotebookEdit": "notebook_path",
+                "NotebookRead": "notebook_path",
+                "Grep": "path",
+                "Glob": "path",
+                "LS": "path",
+            }.get(name, "file_path")
             shell = name == "Bash"
         elif self.adapter == "gemini":
             # Only exact, mapped built-ins get a projection. Mapping aliases
@@ -653,6 +678,8 @@ class HookScope:
             return view
         if data is None:
             return arguments
+        if self.adapter == "claude" and key in self.raw and not isinstance(self.raw[key], str):
+            raise OutsideScope
         value = cwd if implicit else self.raw.get(key)
         if not isinstance(value, str):
             return arguments
@@ -665,11 +692,17 @@ class HookScope:
             except (OSError, ValueError) as exc:
                 raise OutsideScope from exc
             try:
-                base = _local(expanded, cwd, scope)
+                base = _local(expanded, cwd, scope, claude_file=self.adapter == "claude")
             except (OSError, ValueError, RuntimeError) as exc:
+                if self.adapter == "claude" and isinstance(exc, _UnreadablePath):
+                    raise _UnreadableFileTarget from exc
                 if expanded != value:
                     raise OutsideScope from exc
                 raise
+        if self.adapter == "claude" and name in {"MultiEdit", "NotebookRead", "LS"}:
+            # Add the exact path check without replacing the original scan of
+            # the path spelling or nested inputs such as MultiEdit's edits.
+            return arguments
         if search and not isinstance(self.raw.get("pattern"), str):
             return arguments
         view[key] = str(base)

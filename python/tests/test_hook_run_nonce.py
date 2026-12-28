@@ -623,7 +623,7 @@ def test_narrow_denial_report(tmp_path, monkeypatch, case):
         path = "private-file/password=example-value"
     if case == "canonical":
         path += "x" * (4090 - len(path))
-    tool = "t" * 4080 if case == "tool" else "Read"
+    tool = "mcp__x__" + "t" * 4072 if case == "tool" else "Read"
     result = hook.handle_pre_tool_use(
         {"tool_name": tool, "tool_input": {"file_path": path}}, keys_dir=tmp_path
     )
@@ -660,6 +660,45 @@ def test_narrow_denial_report(tmp_path, monkeypatch, case):
         ][0]
         assert item["reason"].startswith("[ardur:shortened ")
         assert item["policy_outcomes"][0]["reason"] == item["reason"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("t" * 4080, id="4080"),
+        pytest.param("t" * 100_000, id="100000"),
+        pytest.param("A\nB\x1bC\x00D'E\"F", id="controls"),
+    ],
+)
+def test_narrow_description_refusal(tmp_path, monkeypatch, name):
+    hook, _, public = setup_run(tmp_path, monkeypatch, "claude_code_hook")
+    result = hook.handle_pre_tool_use(
+        {"tool_name": name, "tool_input": {}}, keys_dir=tmp_path
+    )
+    assert len(json.dumps(result)) < 512
+    output = result["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    hook_reason = output["permissionDecisionReason"]
+    assert len(hook_reason) < 300
+    assert hook_reason.isprintable()
+    journal = verify_journal(tmp_path, public, 1)
+    claim = verify_receipt(journal.read_text().strip(), public)
+    reason = claim["reason"]
+    assert len(reason) < 300
+    display = (
+        f"'{name[:64]}…' ({len(name)} characters)"
+        if len(name) > 64
+        else "'A?B?C?D?E?F'"
+    )
+    assert reason == (
+        f"tool {display} has no Ardur description in "
+        "this version; update Ardur, or remove the tool from the session"
+    )
+    assert hook_reason == f"ardur: blocked - {reason}"
+    item = verify_offline_path(journal, receipt_public_key=public, chain_only=True)[
+        "timeline"
+    ][0]
+    assert item["reason"] == item["policy_outcomes"][0]["reason"] == reason
 
 
 def _fixture_event(path):
