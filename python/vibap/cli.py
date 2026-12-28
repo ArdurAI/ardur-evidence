@@ -7134,6 +7134,8 @@ def _cedar_policies_parse(sources: list[str]) -> bool | None:
 
 
 def _loaded_policy(claims: dict[str, Any]) -> dict[str, Any]:
+    from .claude_code_telemetry import has_tool_description
+
     policies = claims.get("additional_policies", [])
     rules = [
         rule
@@ -7161,13 +7163,21 @@ def _loaded_policy(claims: dict[str, Any]) -> dict[str, Any]:
     }
     if parses is not None:
         summary["cedar_policy_parses"] = parses
-    for key in ("allowed_tools", "forbidden_tools"):
-        tools = claims.get(key, [])
-        if key == "allowed_tools" and "*" in tools:
-            tools = ["*"]
+
+    def add_names(key: str, tools: list[str]) -> None:
         summary[key] = [_policy_name(tool, mark_cut=True) for tool in tools[:20]]
         if len(tools) > 20:
             summary[f"{key}_more"] = len(tools) - 20
+
+    for key in ("allowed_tools", "forbidden_tools"):
+        tools = claims.get(key, [])
+        unknown = [t for t in tools if t != "*" and not has_tool_description(t)]
+        if unknown:
+            add_names(f"undescribed_{key}", unknown)
+        if key == "allowed_tools" and "*" in tools:
+            summary["wildcard_described_tools_only"] = True
+            tools = ["*"]
+        add_names(key, tools)
     return summary
 
 
@@ -7187,13 +7197,24 @@ def _print_loaded_policy(policy: dict[str, Any]) -> None:
     elif seconds and seconds % 60 == 0:
         lifetime = f"{seconds // 60}m"
     tools = (
-        "every tool"
+        "every tool Ardur describes"
         if "*" in allowed
         else names(allowed, policy.get("allowed_tools_more", 0))
     )
     print("Loaded policy:")
     print(f"  allowed tools: {tools}")
+    if unusable := policy.get("undescribed_allowed_tools"):
+        print(
+            f"  not usable: {names(unusable, policy.get('undescribed_allowed_tools_more', 0))}"
+            " (Ardur has no description in this version and will refuse every call.)"
+        )
     print(f"  blocked tools: {names(blocked, policy.get('forbidden_tools_more', 0))}")
+    if unknown := policy.get("undescribed_forbidden_tools"):
+        print(
+            "  blocked names Ardur does not describe: "
+            f"{names(unknown, policy.get('undescribed_forbidden_tools_more', 0))}"
+            " (Check the spelling. The intended tool may still be allowed.)"
+        )
     print(f"  forbid rules: {count}{suffix}")
     if not policy["cedar_policy_present"]:
         cedar = "no"

@@ -627,8 +627,39 @@ def test_loaded_policy_uncommented_template_rule(tmp_path, capsys):
 def test_loaded_policy_allow_after_note_overrides_mode(tmp_path, capsys):
     text = "## Allow\n<!-- only these tools -->\n- Read files\n- Search files\n"
     output = _setup_output(tmp_path, capsys, text, mode="safe-coding")
-    assert "  allowed tools: Read, Glob, Grep" in output.splitlines()
-    assert "  blocked tools: none" in output.splitlines()
+    assert _loaded_block(output) == (
+        "  allowed tools: Read, Glob, Grep\n"
+        "  blocked tools: none\n"
+        "  forbid rules: 0\n"
+        "  Cedar policy: no\n"
+        "  Protect rules: 0\n"
+        "  call limit: 250, duration limit: 24h"
+    )
+
+
+def test_loaded_policy_warns_about_undescribed_names(tmp_path, capsys):
+    text = (
+        "## Allow\n- Read\n- PowerShell\n- Monitor\n- REPL\n- Bahs\n- multiedit\n"
+        "- mcp__docs__read\n## Block\n- Write\n- Shell\n- BASHH\n- mcp__docs__write\n"
+    )
+    lines = _loaded_block(_setup_output(tmp_path, capsys, text)).splitlines()
+    assert len(lines) == 8
+    assert (
+        "  not usable: PowerShell, Monitor, REPL, Bahs, multiedit"
+        " (Ardur has no description in this version and will refuse every call.)"
+    ) in lines
+    assert (
+        "  blocked names Ardur does not describe: Shell, BASHH"
+        " (Check the spelling. The intended tool may still be allowed.)"
+    ) in lines
+    result = json.loads(_setup_output(tmp_path, capsys, text, as_json=True))
+    summary = result["loaded_policy"]
+    assert summary["undescribed_allowed_tools"] == [
+        "PowerShell", "Monitor", "REPL", "Bahs", "multiedit"
+    ]
+    assert summary["undescribed_forbidden_tools"] == ["Shell", "BASHH"]
+    for key in ("allowed_tools", "forbidden_tools"):
+        assert summary[key] == result["claims"][key]
 
 
 @pytest.mark.parametrize("mode", cli.CLAUDE_CODE_PROTECT_MODES)
@@ -696,10 +727,11 @@ def test_loaded_policy_bounds_tool_names_without_changing_claims(
     monkeypatch.setattr(cli, "load_ardur_profile", lambda path, scope: profile)
     lines = _loaded_block(_setup_output(tmp_path, capsys, "")).splitlines()
     result = json.loads(_setup_output(tmp_path, capsys, "", as_json=True))
-    assert len(lines) == 6
+    assert len(lines) == 8
     for key, label in (("allowed_tools", "allowed"), ("forbidden_tools", "blocked")):
         assert f"  {label} tools: {', '.join(expected)}" in lines
         assert result["loaded_policy"][key] == expected
+        assert result["loaded_policy"][f"undescribed_{key}"] == expected
         assert result["claims"][key] == raw
 
 
@@ -796,10 +828,14 @@ def test_loaded_policy_wildcard_and_long_lists(tmp_path, capsys):
         f"Allowed tools: {', '.join(tools)}, *\nForbidden tools: {', '.join(tools)}\n"
     )
     lines = _setup_output(tmp_path, capsys, text).splitlines()
-    assert "  allowed tools: every tool" in lines
+    assert "  allowed tools: every tool Ardur describes" in lines
     assert f"  blocked tools: {', '.join(tools[:20])} and 3 more" in lines
     report = _setup_output(tmp_path, capsys, text, as_json=True)
     summary = json.loads(report)["loaded_policy"]
     assert summary["allowed_tools"] == ["*"]
+    assert summary["wildcard_described_tools_only"] is True
+    for key in ("undescribed_allowed_tools", "undescribed_forbidden_tools"):
+        assert summary[key] == tools[:20]
+        assert summary[f"{key}_more"] == 3
     assert summary["forbidden_tools"] == tools[:20]
     assert summary["forbidden_tools_more"] == 3

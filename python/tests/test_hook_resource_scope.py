@@ -79,6 +79,54 @@ def test_local_calls(session, tool, args):
     assert allowed(tool, {k: v.replace("ROOT", root) for k, v in args.items()})
 
 
+@pytest.mark.parametrize(
+    ("tool", "field", "extra"),
+    [
+        ("Read", "file_path", {}),
+        ("Edit", "file_path", {"old_string": "a", "new_string": "b"}),
+        ("Write", "file_path", {"content": "b"}),
+        ("Glob", "path", {"pattern": "*.txt"}),
+        ("Grep", "path", {"pattern": "a"}),
+        ("MultiEdit", "file_path", {"edits": [{"old_string": "a", "new_string": "b"}]}),
+        ("NotebookRead", "notebook_path", {}),
+        ("LS", "path", {}),
+    ],
+)
+@pytest.mark.parametrize(
+    ("suffix", "expected"),
+    [
+        ("/a.txt", True),
+        (" other/a.txt", False),
+        ("/../outside/note", False),
+        ("/escape/a.txt", False),
+        ("other/a.txt", False),
+        (None, False),
+    ],
+    ids=["inside", "space", "parent", "symlink", "prefix", "unrelated"],
+)
+def test_project_path_boundary(session, tmp_path, tool, field, extra, suffix, expected):
+    root, allowed = session
+    path = root + suffix if suffix is not None else str(tmp_path / "outside/note")
+    assert allowed(tool, {field: path, **extra}) is expected
+
+
+@pytest.mark.parametrize(
+    ("tool", "field"),
+    [("MultiEdit", "file_path"), ("NotebookRead", "notebook_path"), ("LS", "path")],
+)
+def test_exact_path_keeps_original_scan(session, tool, field):
+    root, allowed = session
+    assert not allowed(tool, {field: f"{root}/sub/../note"})
+
+
+def test_multiedit_still_scans_nested_edits(session, tmp_path):
+    root, allowed = session
+    edit = {"old_string": "a", "new_string": "b"}
+    for field in edit:
+        edits = [edit, {**edit, field: str(tmp_path / "outside/note")}]
+        assert not allowed("MultiEdit", {"file_path": f"{root}/a.txt", "edits": edits})
+
+
 def test_scope_projection_keeps_other_targets(session):
     root, allowed = session
     assert allowed("Write", {"file_path": "missing/../note", "content": URL})

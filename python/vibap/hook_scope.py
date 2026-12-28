@@ -19,7 +19,10 @@ _FILE_DATA = {
     "Read": (),
     "Write": ("content",),
     "Edit": ("old_string", "new_string"),
+    "MultiEdit": (),
     "NotebookEdit": ("new_source",),
+    "NotebookRead": (),
+    "LS": (),
     "Grep": ("pattern",),
     "Glob": (),
 }
@@ -590,9 +593,13 @@ class HookScope:
         view.update(self.raw)
         if self.adapter == "claude":
             data = _FILE_DATA.get(name)
-            key = {"NotebookEdit": "notebook_path", "Grep": "path", "Glob": "path"}.get(
-                name, "file_path"
-            )
+            key = {
+                "NotebookEdit": "notebook_path",
+                "NotebookRead": "notebook_path",
+                "Grep": "path",
+                "Glob": "path",
+                "LS": "path",
+            }.get(name, "file_path")
             shell = name == "Bash"
         elif self.adapter == "gemini":
             # Only exact, mapped built-ins get a projection. Mapping aliases
@@ -670,6 +677,10 @@ class HookScope:
                 if expanded != value:
                     raise OutsideScope from exc
                 raise
+        if self.adapter == "claude" and name in {"MultiEdit", "NotebookRead", "LS"}:
+            # Add the exact path check without replacing the original scan of
+            # the path spelling or nested inputs such as MultiEdit's edits.
+            return arguments
         if search and not isinstance(self.raw.get("pattern"), str):
             return arguments
         view[key] = str(base)

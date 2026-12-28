@@ -13,8 +13,8 @@ All notable changes to Ardur will be documented in this file.
   tools. MCP tools are unchanged.
   Ardur now describes `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`,
   `TaskCreate`, `TaskGet`, `TaskList` and `TaskUpdate` as having no side effect.
-  Missions now allow these helpers if the only thing blocking them was a
-  limit to actions with no side effect, a zero limit on network reads,
+  Missions now allow these helpers and `TodoWrite` if the only thing blocking
+  them was a limit to actions with no side effect, a zero limit on network reads,
   a forbid rule matching the old `<mcp>` target (alone or with `invoke`),
   or a Cedar rule blocking network reads or external tools.
   A forbid rule on `invoke` alone still blocks them.
@@ -29,6 +29,20 @@ All notable changes to Ardur will be documented in this file.
   with their real path, so path rules apply to them; `BashOutput` and `KillShell`
   are now described as shell actions and `TodoWrite` as an action with no side
   effect, where before all three were described as network reads.
+  A forbid rule on the `invoke` action class alone used to block `MultiEdit`,
+  `LS`, `NotebookRead` and `BashOutput`. It no longer matches them because
+  `MultiEdit` now uses `write` and the other three use `read`.
+  Missions can now allow `LS`, `NotebookRead`, `BashOutput` and `KillShell`
+  if only their old description as external tools making network reads
+  blocked them. `KillShell` still uses `invoke` and now counts as a state change.
+- For project folder scopes, the Claude Code hook now checks the full path
+  for `MultiEdit`, `NotebookRead` and `LS`. It previously allowed some paths
+  in a sibling folder whose name contained a space.
+- `ardur protect claude-code` now warns about names in Allow and Block that
+  Ardur does not describe. Calls to those names are refused, but a misspelled
+  Block entry can leave the intended tool allowed. Setup still succeeds and
+  reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
+  “every tool Ardur describes”.
 
 ### Changed
 - Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
