@@ -98,6 +98,12 @@ def test_local_calls(session, tool, args):
     [
         ("/a.txt", True),
         (" other/a.txt", False),
+        ("/Screenshot 2026-12-28 at 1.05.33\u202fPM.png", True),
+        (" other/Screenshot 2026-12-28 at 1.05.33\u202fPM.png", False),
+        ("/work👩\u200d💻.txt", True),
+        (" other/work👩\u200d💻.txt", False),
+        ("/می\u200cروم.txt", True),
+        (" other/می\u200cروم.txt", False),
         (" other/a\tb.txt", False),
         (" other/a\nb.txt", False),
         (" other/a\\b.txt", False),
@@ -109,7 +115,8 @@ def test_local_calls(session, tool, args):
         (None, False),
     ],
     ids=[
-        "inside", "space", "tab", "newline", "backslash", "folder-tab",
+        "inside", "space", "screenshot", "other-screenshot", "zwj", "other-zwj",
+        "zwnj", "other-zwnj", "tab", "newline", "backslash", "folder-tab",
         "non-string", "parent", "symlink", "prefix", "unrelated",
     ],
 )

@@ -680,9 +680,25 @@ def test_loaded_policy_warns_about_patterns(tmp_path, capsys):
     summary = result["loaded_policy"]
     assert summary["ineffective_allowed_tools"] == ["mcp__docs__*", "Read*"]
     assert summary["ineffective_forbidden_tools"] == ["*", "mcp__github", "mcp__github__*"]
-    assert summary["undescribed_allowed_tools"] == ["Read*"]
+    assert "undescribed_allowed_tools" not in summary
     assert summary["allowed_tools"] == ["*"]
     assert summary["forbidden_tools"] == result["claims"]["forbidden_tools"]
+
+
+def test_loaded_policy_warns_once_for_patterns_and_incomplete_mcp_names(tmp_path, capsys):
+    entries = "- Bash(git push:*)\n- mcp__github\n- mcp__github__\n- mcp__github__read\n- Bahs\n"
+    text = f"## Allow\n{entries}## Block\n{entries}"
+    lines = _loaded_block(_setup_output(tmp_path, capsys, text)).splitlines()
+    ineffective = ["Bash(git push:*)", "mcp__github", "mcp__github__"]
+    for label in ("Allow", "Block"):
+        assert (
+            f"  These {label} entries match no tool name exactly and {label.lower()} nothing: "
+            + ", ".join(ineffective)
+        ) in lines
+    summary = json.loads(_setup_output(tmp_path, capsys, text, as_json=True))["loaded_policy"]
+    for key in ("allowed_tools", "forbidden_tools"):
+        assert summary[f"ineffective_{key}"] == ineffective
+        assert summary[f"undescribed_{key}"] == ["Bahs"]
 
 
 @pytest.mark.parametrize("mode", cli.CLAUDE_CODE_PROTECT_MODES)

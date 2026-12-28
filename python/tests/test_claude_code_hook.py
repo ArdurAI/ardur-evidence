@@ -255,6 +255,21 @@ def test_refusal_cleans_tool_name(tmp_path, monkeypatch):
     assert receipts()[0]["reason"] == expected
 
 
+@pytest.mark.parametrize("name", ["a\tb.txt", "a\nb.txt", "a\\b.txt"])
+def test_unreadable_project_path_reason(tmp_path, monkeypatch, name):
+    mode = {"mission": "Read project files", "allowed_tools": ["Read"]}
+    call, receipts = _tool_hook(tmp_path, monkeypatch, mode=mode)
+    reason = (
+        "Ardur's folder check cannot read this path "
+        "(for example a tab, a newline or a backslash in it)"
+    )
+    output = call("Read", file_path=str(tmp_path / name))
+    assert _deny_reason(output) == f"ardur: blocked - {reason}"
+    (claim,) = receipts()
+    assert claim["verdict"] == "violation"
+    assert claim["reason"] == reason
+
+
 def test_refusals_report_governance_observations(tmp_path, monkeypatch):
     from vibap.claude_code_report import build_claude_code_report
     from vibap.posture_index import build_posture_index

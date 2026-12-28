@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "aa1d708d493fc35ecb74ec6053ac878fbfdd602a653f3c48c2bd3f3eb866d7ac"
+source_sha256: "a07d0014c012f2421ec283de7fc78bca1a6773c1e33c1bd32ed09d0586e17e24"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -57,14 +57,17 @@ All notable changes to Ardur will be documented in this file.
 - The Claude Code hook now gives `MultiEdit`, `NotebookRead` and `LS` the same
   project folder check as `Read` and `Edit`. It previously allowed some paths
   in a neighbouring folder whose name begins with the project folder's name.
-- For project folder scopes, the Claude Code hook now refuses file tool calls
-  when the exact folder check cannot read the supplied path. Paths with an
-  embedded tab, newline or backslash previously went through a looser text scan.
+- The Claude Code hook now refuses file tool calls when the exact folder check
+  cannot read the path, for example one containing a tab, a newline or a
+  backslash. Such paths previously went through a looser text scan. This
+  applies when the limit covers existing folders, as it does when you run
+  `ardur protect` on an existing project.
 - `ardur protect claude-code` now warns about names in Allow and Block that
   Ardur does not describe. Calls to those names are refused, but a misspelled
   Block entry can leave the intended tool allowed. Setup also warns about
   patterns with `*` in either list, except for `*` alone in Allow, and about
-  MCP server names in Block that omit the tool name. Setup still succeeds
+  MCP server names in either list that omit the tool name, with or without
+  a trailing `__`. Setup still succeeds
   and reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
   “every tool Ardur describes”.
 

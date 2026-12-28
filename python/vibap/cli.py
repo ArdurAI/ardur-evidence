@@ -7172,14 +7172,17 @@ def _loaded_policy(claims: dict[str, Any]) -> dict[str, Any]:
     for key in ("allowed_tools", "forbidden_tools"):
         tools = claims.get(key, [])
         blocked = key == "forbidden_tools"
-        ineffective = [
-            t for t in tools
-            if ("*" in t and (blocked or t != "*"))
-            or (blocked and t.startswith("mcp__") and t.count("__") == 1)
-        ]
+        ineffective = []
+        unknown = []
+        for tool in tools:
+            if ("*" in tool and (blocked or tool != "*")) or (
+                tool.startswith("mcp__") and not tool.removeprefix("mcp__").partition("__")[2]
+            ):
+                ineffective.append(tool)
+            elif tool != "*" and not has_tool_description(tool):
+                unknown.append(tool)
         if ineffective:
             add_names(f"ineffective_{key}", ineffective)
-        unknown = [t for t in tools if t != "*" and not has_tool_description(t)]
         if unknown:
             add_names(f"undescribed_{key}", unknown)
         if key == "allowed_tools" and "*" in tools:

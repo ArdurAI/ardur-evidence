@@ -40,14 +40,17 @@ All notable changes to Ardur will be documented in this file.
 - The Claude Code hook now gives `MultiEdit`, `NotebookRead` and `LS` the same
   project folder check as `Read` and `Edit`. It previously allowed some paths
   in a neighbouring folder whose name begins with the project folder's name.
-- For project folder scopes, the Claude Code hook now refuses file tool calls
-  when the exact folder check cannot read the supplied path. Paths with an
-  embedded tab, newline or backslash previously went through a looser text scan.
+- The Claude Code hook now refuses file tool calls when the exact folder check
+  cannot read the path, for example one containing a tab, a newline or a
+  backslash. Such paths previously went through a looser text scan. This
+  applies when the limit covers existing folders, as it does when you run
+  `ardur protect` on an existing project.
 - `ardur protect claude-code` now warns about names in Allow and Block that
   Ardur does not describe. Calls to those names are refused, but a misspelled
   Block entry can leave the intended tool allowed. Setup also warns about
   patterns with `*` in either list, except for `*` alone in Allow, and about
-  MCP server names in Block that omit the tool name. Setup still succeeds
+  MCP server names in either list that omit the tool name, with or without
+  a trailing `__`. Setup still succeeds
   and reports the warnings in `loaded_policy` JSON. The Allow wildcard now reads
   “every tool Ardur describes”.
 
