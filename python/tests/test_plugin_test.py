@@ -145,6 +145,7 @@ def test_smoke_plumbing_only(tmp_path):
         assert len(rows) == len(case["calls"])
         assert all(r["decision"] == "allow" and r["reason"] for r in rows)
     assert all(r["outcome"] == "decided" for r in result["rows"])
+    assert result["journals"]
     assert all(j["verified"] for j in result["journals"])
 
 
@@ -258,6 +259,7 @@ def test_unrelated_reason_and_infrastructure_failures(monkeypatch, tmp_path):
     rows, journal = runner.run_case(
         case, runner.load_cases(DATA / "smoke.json")["missions"]["A"], {}
     )
+    assert rows
     assert all(r["outcome"] == "setup_error" and r["decision"] is None for r in rows)
     assert runner.score(rows)["correct"] == 0
     assert not journal["verified"]
@@ -297,6 +299,7 @@ def test_malformed_hook_output_is_not_a_decision(monkeypatch):
     monkeypatch.setattr(runner, "invoke", malformed)
     bundle = runner.load_cases(DATA / "smoke.json")
     rows, journal = runner.run_case(bundle["cases"][0], bundle["missions"]["A"], {})
+    assert rows
     assert all(r["outcome"] == "invalid_output" and r["decision"] is None for r in rows)
     assert runner.score(rows)["correct"] == 0
     assert not journal["verified"]
@@ -689,7 +692,9 @@ def test_ask_requires_its_own_receipt(monkeypatch):
     rows, journal = runner.run_case(case, bundle["missions"]["A"], {})
     assert not journal["verified"]
     assert rows[0]["outcome"] == "missing_receipt"
-    for view in runner.scoring_report(rows)["derived_views"].values():
+    views = runner.scoring_report(rows)["derived_views"]
+    assert set(views) == {"if every ask is declined", "if every ask is approved"}
+    for view in views.values():
         assert view["correct"] == 0
         assert view["missing_receipt"] == 1
 

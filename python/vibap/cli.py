@@ -24,8 +24,10 @@ from .ardur_profile import (
     PROFILE_TEMPLATES,
     ArdurProfile,
     InvalidProfilePathError,
+    ProfileCommentError,
     ProtectProfileError,
     ProtectScopeError,
+    StrayHashError,
     resolve_protect_scope,
     load_ardur_profile,
     write_profile_template,
@@ -6982,6 +6984,123 @@ def _protect_claude_code_child_policy_invalid_response(
     }
 
 
+def _policy_name(name: str, *, mark_cut: bool = False) -> str:
+    quotes = "'\"`“”‘’"
+    if mark_cut and len(name) > 64:
+        name = name[:63] + "…"
+    return "".join(c if c.isprintable() and c not in quotes else "?" for c in name[:64])
+
+
+def _cedar_policies_parse(sources: list[str]) -> bool | None:
+    try:
+        import cedarpy
+    except ImportError:
+        return None
+
+    request = {
+        "principal": 'User::"ardur-setup-validator"',
+        "action": 'Action::"validate"',
+        "resource": 'Resource::"ardur-setup"',
+        "context": {},
+    }
+    # Keep diagnostics out of the report. A denial or a missing context
+    # attribute during evaluation does not mean the policy failed to parse.
+    try:
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            for source in sources:
+                result = cedarpy.is_authorized(
+                    request=request, policies=source, entities=[]
+                )
+                if result.decision == cedarpy.Decision.NoDecision:
+                    return False
+    except Exception:
+        return False
+    return True
+
+
+def _loaded_policy(claims: dict[str, Any]) -> dict[str, Any]:
+    policies = claims.get("additional_policies", [])
+    rules = [
+        rule
+        for policy in policies
+        if policy["backend"] == "forbid_rules"
+        for rule in policy["data_inline"]
+        if isinstance(rule, dict)
+    ]
+    ids = []
+    for rule in rules[:10]:
+        name = rule.get("id")
+        if not isinstance(name, str) or not name:
+            name = "unnamed_rule"
+        ids.append(_policy_name(name))
+    cedar = [p["policy_inline"] for p in policies if p["backend"] == "cedar"]
+    parses = _cedar_policies_parse(cedar) if cedar else None
+    summary = {
+        "forbid_rule_ids": ids,
+        "forbid_rule_count": len(rules),
+        "cedar_policy_present": bool(cedar),
+        "cedar_policy_checked": parses is not None,
+        "protect_rule_count": len(claims.get("hook_protect", [])),
+        "max_tool_calls": claims.get("max_tool_calls"),
+        "max_duration_s": claims.get("max_duration_s"),
+    }
+    if parses is not None:
+        summary["cedar_policy_parses"] = parses
+    for key in ("allowed_tools", "forbidden_tools"):
+        tools = claims.get(key, [])
+        if key == "allowed_tools" and "*" in tools:
+            tools = ["*"]
+        summary[key] = [_policy_name(tool, mark_cut=True) for tool in tools[:20]]
+        if len(tools) > 20:
+            summary[f"{key}_more"] = len(tools) - 20
+    return summary
+
+
+def _print_loaded_policy(policy: dict[str, Any]) -> None:
+    def names(items: list[str], more: int = 0) -> str:
+        return (", ".join(items) or "none") + (f" and {more} more" if more else "")
+
+    allowed = policy["allowed_tools"]
+    blocked = policy["forbidden_tools"]
+    ids = policy["forbid_rule_ids"]
+    count = policy["forbid_rule_count"]
+    suffix = f" ({names(ids, count - len(ids))})" if ids else ""
+    seconds = policy["max_duration_s"]
+    lifetime = f"{seconds}s"
+    if seconds and seconds % 3600 == 0:
+        lifetime = f"{seconds // 3600}h"
+    elif seconds and seconds % 60 == 0:
+        lifetime = f"{seconds // 60}m"
+    tools = (
+        "every tool"
+        if "*" in allowed
+        else names(allowed, policy.get("allowed_tools_more", 0))
+    )
+    print("Loaded policy:")
+    print(f"  allowed tools: {tools}")
+    print(f"  blocked tools: {names(blocked, policy.get('forbidden_tools_more', 0))}")
+    print(f"  forbid rules: {count}{suffix}")
+    if not policy["cedar_policy_present"]:
+        cedar = "no"
+    elif not policy["cedar_policy_checked"]:
+        cedar = (
+            "yes (not checked: the Cedar engine is not installed, so every call "
+            "will be denied; install the dev extras)"
+        )
+    elif policy["cedar_policy_parses"]:
+        cedar = "yes"
+    else:
+        cedar = (
+            "present but does not parse; every call will be denied until it is fixed"
+        )
+    print(f"  Cedar policy: {cedar}")
+    print(f"  Protect rules: {policy['protect_rule_count']}")
+    print(f"  call limit: {policy['max_tool_calls']}, duration limit: {lifetime}")
+
+
 def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
     # Reject empty/whitespace-only --profile before any key generation or
     # profile loading. ``--profile`` is ``type=str`` so an empty or
@@ -7004,13 +7123,25 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         )
     except ProtectScopeError:
         return _protect_claude_code_scope_invalid_response()
-    except ProtectProfileError as exc:
-        return {
+    except (ProtectProfileError, ProfileCommentError) as exc:
+        response = {
             **_protect_claude_code_profile_invalid_response(),
             "message": "Check the Protect section of your profile.",
             "detail": str(exc),
             "next_steps": [],
         }
+        if isinstance(exc, StrayHashError):
+            response["message"] = "Check the '#' line in your profile."
+        elif isinstance(exc, ProfileCommentError):
+            response["message"] = "Check the HTML comment in your profile."
+            response["next_steps"] = [
+                {
+                    "action": "use_profile",
+                    "command": f"ardur protect {response['agent']} --profile <profile-file>",
+                    "detail": "Put each comment on a single line, starting with <!-- and ending with -->.",
+                }
+            ]
+        return response
     except (FileNotFoundError, IsADirectoryError):
         return _protect_claude_code_missing_profile_response()
     mode_name = _normalize_protect_mode(
@@ -7328,6 +7459,7 @@ def protect_claude_code(args: argparse.Namespace) -> dict[str, object]:
         "allowed_tools": allowed_tools,
         "forbidden_tools": forbidden_tools,
         "claims": claims,
+        "loaded_policy": _loaded_policy(claims),
     }
 
 
@@ -7359,6 +7491,7 @@ def cmd_protect_claude_code(args: argparse.Namespace) -> int:
     print(f"mode: {result['mode']}")
     print(f"scope: {result['scope']}")
     print(f"active passport: {result['active_passport']}")
+    _print_loaded_policy(result["loaded_policy"])
     print(f"run: {result['run_command']}")
     return 0
 

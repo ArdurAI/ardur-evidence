@@ -167,6 +167,14 @@ prove shell confinement. Generic proxy calls, including those made through
 
 ## Protect rules
 
+In Cedar policy text, the profile parser skips complete one-line comments,
+refuses an opener at the start of a line without a closer, and keeps comment
+markers later in a line as text. It refuses a trailing `-->` without
+`<!--` on the same line unless the marker is inside a Cedar string or
+`//` comment. A rendered Markdown view may hide lines
+that Ardur still reads, so do not use HTML comments to disable part of a
+Cedar policy.
+
 The [optional profile rules](reference/ardur-md-profile.md#protect) check
 visible inputs before a local tool runs. They rely on the reported working
 directory and filesystem at that instant. Case and Unicode comparisons

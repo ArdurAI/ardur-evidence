@@ -1822,6 +1822,7 @@ def test_long_verified_log_reference(tmp_path):
     digest = hashlib.sha256(origin.encode()).hexdigest()
     assert report["summary"]["anchored_count"] == 3
     assert report["summary"]["receiver_attested_count"] == 2
+    assert len(report["timeline"]) == report["summary"]["anchored_count"]
     for entry in report["timeline"]:
         assert entry["evidence"]["transparency"]["log_id"] == (
             f"[ardur:shortened chars={len(origin)} sha256={digest}]"

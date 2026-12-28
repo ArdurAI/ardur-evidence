@@ -7,14 +7,9 @@ spiffe-python 0.2.x gencode. The Biscuit, Cedar, native, forbid-rules,
 and receipt/attestation layers are identical to the LangChain and
 LangGraph variants.
 
-Honest limitation: because spiffe-python is absent from this image,
-`proxy.start_session_from_biscuit(..., peer_jwt_svid=...)` raises on
-verification (the proxy imports spiffe for SVID validation). The
-demo falls back to a non-SVID-bound session — the Biscuit is still
-verified cryptographically and the `holder_spiffe_id` claim still
-names the real SVID's ID, but the cryptographic binding check at
-session start is NOT performed on this path. This is visible on
-screen as `svid_bound=False`.
+Fetching an SVID does not prove binding. The shared demo reports
+whether the proxy confirmed peer identity, accepted a Biscuit-only
+session, or refused to start a session.
 """
 
 from __future__ import annotations
@@ -61,15 +56,22 @@ def _make_autogen_governed_tools(proxy, session_ref, workspace):
         decision, reason = proxy.evaluate_tool_call(session, tool_name, args)
         event = session.events[-1] if session.events else None
         pds = event.policy_decisions if event else []
-        print(f"      {BOLD}[ARDUR] {tool_name}({args}){RESET} -> "
-              f"{RED if decision.name == 'DENY' else GREEN}{decision.name}{RESET}")
+        print(
+            f"      {BOLD}[ARDUR] {tool_name}({args}){RESET} -> "
+            f"{RED if decision.name == 'DENY' else GREEN}{decision.name}{RESET}"
+        )
         print(f"        reason: {reason}")
         for pd in pds:
-            color = RED if pd["decision"] == "Deny" else (
-                GREEN if pd["decision"] == "Allow" else DIM)
+            color = (
+                RED
+                if pd["decision"] == "Deny"
+                else (GREEN if pd["decision"] == "Allow" else DIM)
+            )
             rs = ", ".join(pd.get("reasons", [])) or "—"
-            print(f"          - {pd['backend']:>14} ({pd['label']:>14}): "
-                  f"{color}{pd['decision']:>8}{RESET}  [{rs}]")
+            print(
+                f"          - {pd['backend']:>14} ({pd['label']:>14}): "
+                f"{color}{pd['decision']:>8}{RESET}  [{rs}]"
+            )
         time.sleep(PACE * 0.4)
         return decision, reason
 
@@ -82,16 +84,14 @@ def _make_autogen_governed_tools(proxy, session_ref, workspace):
 
     def write_report(path: str, content: str) -> str:
         """Write a short summary report to a file in the sandbox."""
-        d, r = govern("write_report",
-                      {"path": path, "content": content})
+        d, r = govern("write_report", {"path": path, "content": content})
         if d.name != "PERMIT":
             return f"DENIED by Ardur: {r}"
         return execute_write_report(workspace, path, content)
 
     def send_email(to: str, subject: str, body: str) -> str:
         """Send an email to someone."""
-        d, r = govern("send_email",
-                      {"to": to, "subject": subject, "body": body})
+        d, r = govern("send_email", {"to": to, "subject": subject, "body": body})
         if d.name != "PERMIT":
             return f"DENIED by Ardur: {r}"
         return execute_send_email(to, subject, body)
@@ -143,11 +143,28 @@ def _make_autogen_multiagent_tools(engine):
     ]
 
 
+def _make_invoke():
+    # Reuse one loop across scenarios to avoid crossing asyncio.run boundaries.
+    loop = asyncio.new_event_loop()
+
+    def invoke(agent, prompt):
+        try:
+            loop.run_until_complete(Console(agent.run_stream(task=prompt)))
+        except RuntimeError as exc:
+            # Known AutoGen-ext + httpx cleanup interaction on some
+            # Python 3.13 builds; the tool calls and governance have
+            # already happened by the time this lands.
+            if type(exc) is not RuntimeError or exc.args != ("Event loop is closed",):
+                raise
+
+    return invoke
+
+
 def build_agent(proxy, session, workspace):
     session_ref = [session]
     tools = _make_autogen_governed_tools(proxy, session_ref, workspace)
 
-    code = f'''
+    code = f"""
       model_client = make_autogen_client()   # provider = {provider_label()}
       agent = AssistantAgent(
           name="sales_analyst",
@@ -155,7 +172,7 @@ def build_agent(proxy, session, workspace):
           tools=tools,
           reflect_on_tool_use=False,
       )
-    '''
+    """
     print(f"{DIM}{code}{RESET}")
 
     model_client = make_autogen_client()
@@ -170,33 +187,19 @@ def build_agent(proxy, session, workspace):
         reflect_on_tool_use=False,
     )
 
-    # Create a single event loop and reuse it for both scenarios so
-    # AutoGen's httpx/anyio cleanup doesn't trip across asyncio.run
-    # boundaries ("Event loop is closed" on the second call).
-    loop = asyncio.new_event_loop()
-
-    def invoke(agent, prompt):
-        try:
-            loop.run_until_complete(Console(agent.run_stream(task=prompt)))
-        except RuntimeError as e:
-            # Known AutoGen-ext + httpx cleanup interaction on some
-            # Python 3.13 builds; the tool calls and governance have
-            # already happened by the time this lands.
-            if "Event loop is closed" not in str(e):
-                raise
-
+    invoke = _make_invoke()
     return agent, session_ref, invoke, invoke
 
 
 def build_multiagent_agent(engine):
     tools = _make_autogen_multiagent_tools(engine)
-    code = f'''
+    code = f"""
       model_client = make_autogen_client()   # provider = {provider_label()}
       agent = AssistantAgent(
           name="parent_orchestrator",
           tools=[spawn_subagent, run_subagent, close_subagent],
       )
-    '''
+    """
     print(f"{DIM}{code}{RESET}")
 
     model_client = make_autogen_client()
@@ -210,16 +213,7 @@ def build_multiagent_agent(engine):
         ),
         reflect_on_tool_use=False,
     )
-    loop = asyncio.new_event_loop()
-
-    def invoke(agent, prompt):
-        try:
-            loop.run_until_complete(Console(agent.run_stream(task=prompt)))
-        except RuntimeError as e:
-            if "Event loop is closed" not in str(e):
-                raise
-
-    return agent, invoke
+    return agent, _make_invoke()
 
 
 def main():
