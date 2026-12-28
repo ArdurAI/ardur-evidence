@@ -23,12 +23,6 @@ from urllib.request import Request
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
-# jsonschema is a runtime dependency (moved from [dev] on 2026-04-28) so that
-# every install can validate Mission Declarations against the v0.1 spec at
-# the network boundary. The schema itself ships as package data under
-# vibap/_specs/ — see _specs/__init__.py.
-import jsonschema
-
 from ._specs import mission_declaration_v01_schema
 from .passport import (
     ALGORITHM,
@@ -362,6 +356,8 @@ def validate_v01_md_schema(claims: dict[str, Any]) -> None:
 
     Raises :class:`MissionBindingError` with reason ``"schema_invalid"``.
     """
+    import jsonschema
+
     try:
         jsonschema.validate(claims, mission_declaration_v01_schema())
     except jsonschema.ValidationError as exc:

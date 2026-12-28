@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "06f29ae980fe5123798a732a5cbb9bb329ab920c895099efd3514f634f087e3d"
+source_sha256: "c4bf276b3018bb39a22a1247444c44fcb9cec43a40bc9d31a687e172a90139ca"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -183,6 +183,14 @@ prove shell confinement. Generic proxy calls, including those made through
 `ardur run`, cannot establish a built-in tool schema from a name alone.
 
 ## Protect rules
+
+In Cedar policy text, the profile parser skips complete one-line comments,
+refuses an opener at the start of a line without a closer, and keeps comment
+markers later in a line as text. It refuses a trailing `-->` without
+`<!--` on the same line unless the marker is inside a Cedar string or
+`//` comment. A rendered Markdown view may hide lines
+that Ardur still reads, so do not use HTML comments to disable part of a
+Cedar policy.
 
 The [optional profile rules](/__ardur_internal__/source/docs/reference/ardur-md-profile/#protect) check
 visible inputs before a local tool runs. They rely on the reported working
