@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "353460633af0157db2553a956a372b1ef4048289635ff02e5da9e757491aa924"
+source_sha256: "e1e3e74045d7ec5007f581126fd3e4e1c9da1b4e0a4cdb3be7534981dbd5845e"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -31,6 +31,7 @@ All notable changes to Ardur will be documented in this file.
 - `POST /session/start` and `POST /sessions` now return HTTP 401 with
   `invalid_token` for Biscuit verification failures that previously returned
   HTTP 500, matching JWT passport rejections. (#541)
+- The Go Cedar engine rejects malformed entity types in requests, entities and their parents before authorization. (#527)
 
 ## [0.3.1] — 2026-12-26
 

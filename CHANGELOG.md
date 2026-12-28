@@ -14,6 +14,7 @@ All notable changes to Ardur will be documented in this file.
 - `POST /session/start` and `POST /sessions` now return HTTP 401 with
   `invalid_token` for Biscuit verification failures that previously returned
   HTTP 500, matching JWT passport rejections. (#541)
+- The Go Cedar engine rejects malformed entity types in requests, entities and their parents before authorization. (#527)
 
 ## [0.3.1] — 2026-12-26
 

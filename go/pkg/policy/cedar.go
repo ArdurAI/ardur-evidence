@@ -89,7 +89,23 @@ func (e *CedarEngine) Evaluate(_ context.Context, compiled *CompiledPolicy, enti
 		return nil, fmt.Errorf("%w: loading compiled policy: %v", ErrEvaluation, err)
 	}
 
-	entityMap := e.buildEntityMap(entities)
+	principal, err := checkedCedarUID(request.Principal)
+	if err != nil {
+		return nil, fmt.Errorf("%w: principal type: %w", ErrInvalidRequest, err)
+	}
+	action, err := checkedCedarUID(request.Action)
+	if err != nil {
+		return nil, fmt.Errorf("%w: action type: %w", ErrInvalidRequest, err)
+	}
+	resource, err := checkedCedarUID(request.Resource)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resource type: %w", ErrInvalidRequest, err)
+	}
+
+	entityMap, err := e.buildEntityMap(entities)
+	if err != nil {
+		return nil, err
+	}
 
 	// Merge with pre-loaded entities (lock already held from top of function)
 	for uid, ent := range e.entities {
@@ -99,9 +115,9 @@ func (e *CedarEngine) Evaluate(_ context.Context, compiled *CompiledPolicy, enti
 	}
 
 	req := cedar.Request{
-		Principal: cedar.NewEntityUID(cedar.EntityType(request.Principal.Type), cedar.String(request.Principal.ID)),
-		Action:    cedar.NewEntityUID(cedar.EntityType(request.Action.Type), cedar.String(request.Action.ID)),
-		Resource:  cedar.NewEntityUID(cedar.EntityType(request.Resource.Type), cedar.String(request.Resource.ID)),
+		Principal: principal,
+		Action:    action,
+		Resource:  resource,
 		Context:   buildCedarRecord(request.Context),
 	}
 
@@ -136,7 +152,11 @@ func (e *CedarEngine) SetEntities(entities []Entity) error {
 		return ErrEngineClosed
 	}
 
-	e.entities = e.buildEntityMap(entities)
+	entityMap, err := e.buildEntityMap(entities)
+	if err != nil {
+		return err
+	}
+	e.entities = entityMap
 	return nil
 }
 
@@ -173,17 +193,31 @@ func (e *CedarEngine) getCachedPolicySet(compiled *CompiledPolicy) (*cedar.Polic
 	return ps, nil
 }
 
+func checkedCedarUID(ref EntityRef) (cedar.EntityUID, error) {
+	typ, err := cedar.NewEntityType(ref.Type)
+	if err != nil {
+		return cedar.EntityUID{}, err
+	}
+	return cedar.NewEntityUID(typ, cedar.String(ref.ID)), nil
+}
+
 // buildEntityMap converts VIBAP Entity types to Cedar EntityMap.
-func (e *CedarEngine) buildEntityMap(entities []Entity) cedar.EntityMap {
+func (e *CedarEngine) buildEntityMap(entities []Entity) (cedar.EntityMap, error) {
 	em := make(cedar.EntityMap, len(entities))
-	for _, ent := range entities {
-		uid := cedar.NewEntityUID(cedar.EntityType(ent.UID.Type), cedar.String(ent.UID.ID))
+	for idx, ent := range entities {
+		uid, err := checkedCedarUID(ent.UID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: entities[%d] entity type: %w", ErrInvalidRequest, idx, err)
+		}
 
 		var parents cedar.EntityUIDSet
 		if len(ent.Parents) > 0 {
 			parentUIDs := make([]cedar.EntityUID, len(ent.Parents))
 			for i, p := range ent.Parents {
-				parentUIDs[i] = cedar.NewEntityUID(cedar.EntityType(p.Type), cedar.String(p.ID))
+				parentUIDs[i], err = checkedCedarUID(p)
+				if err != nil {
+					return nil, fmt.Errorf("%w: entities[%d].parents[%d] parent type: %w", ErrInvalidRequest, idx, i, err)
+				}
 			}
 			parents = cedar.NewEntityUIDSet(parentUIDs...)
 		} else {
@@ -196,7 +230,7 @@ func (e *CedarEngine) buildEntityMap(entities []Entity) cedar.EntityMap {
 			Attributes: buildCedarRecord(ent.Attributes),
 		}
 	}
-	return em
+	return em, nil
 }
 
 // buildCedarRecord converts a Go map to a Cedar Record.
