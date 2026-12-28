@@ -30,7 +30,13 @@ class TestJsonNoOpFlagAccepted:
         if cmd == "attest":
             return [cmd, "--session", "test"] + extra
         if cmd == "anchor":
-            return [cmd, "--receipt-log", "/tmp/test.log", "--backend", "c2sp-local-v1"] + extra
+            return [
+                cmd,
+                "--receipt-log",
+                "/tmp/test.log",
+                "--backend",
+                "c2sp-local-v1",
+            ] + extra
         raise ValueError(f"unknown command: {cmd}")
 
     @pytest.mark.parametrize("cmd", PROTOCOL_COMMANDS)
@@ -76,25 +82,38 @@ class TestJsonNoOpFlagIsNoOp:
         )
         return result.stdout, result.stderr, result.returncode
 
-    def test_issue_json_noop_identical_error(self):
-        """issue --json with invalid args should produce identical error as without --json."""
-        # Use a missing required arg scenario to get structured JSON error
-        without = self._run_cli(["issue", "--agent-id", "x", "--mission", "x", "--keys-dir", "/nonexistent"])
-        with_json = self._run_cli(
-            ["issue", "--agent-id", "x", "--mission", "x", "--keys-dir", "/nonexistent", "--json"]
+    def test_issue_json_noop_identical_error(self, tmp_path):
+        """A regular file cannot serve as a directory, even for a privileged user."""
+        invalid_dir = tmp_path / "file"
+        invalid_dir.touch()
+        args = [
+            "issue",
+            "--agent-id",
+            "x",
+            "--mission",
+            "x",
+            "--keys-dir",
+            str(invalid_dir),
+        ]
+        without = self._run_cli(args)
+        with_json = self._run_cli([*args, "--json"])
+        assert without[2] == with_json[2] == 1
+        assert without[1] == with_json[1]
+        without_json = json.loads(without[0])
+        with_json_obj = json.loads(with_json[0])
+        assert (
+            without_json["error_code"]
+            == with_json_obj["error_code"]
+            == "keys_dir_not_directory"
         )
-        # Both should produce the same error (keys-dir not found)
-        assert without[2] == with_json[2]  # same exit code
-        # Parse both as JSON and compare error_code
-        without_json = json.loads(without[1]) if without[1].strip().startswith("{") else None
-        with_json_obj = json.loads(with_json[1]) if with_json[1].strip().startswith("{") else None
-        if without_json and with_json_obj:
-            assert without_json.get("error_code") == with_json_obj.get("error_code")
+        assert without_json == with_json_obj
 
     def test_attest_json_noop_identical_error(self):
         """attest --json with nonexistent session should produce identical error as without."""
         without = self._run_cli(["attest", "--session", "nonexistent-session-id"])
-        with_json = self._run_cli(["attest", "--session", "nonexistent-session-id", "--json"])
+        with_json = self._run_cli(
+            ["attest", "--session", "nonexistent-session-id", "--json"]
+        )
         assert without[2] == with_json[2]  # same exit code
         # attest writes JSON to stdout; both should produce identical JSON
         assert without[0].strip().startswith("{")
@@ -104,7 +123,13 @@ class TestJsonNoOpFlagIsNoOp:
     def test_anchor_json_noop_identical_error(self):
         """anchor --json with nonexistent log should produce identical error as without."""
         without = self._run_cli(
-            ["anchor", "--receipt-log", "/nonexistent/test.log", "--backend", "c2sp-local-v1"]
+            [
+                "anchor",
+                "--receipt-log",
+                "/nonexistent/test.log",
+                "--backend",
+                "c2sp-local-v1",
+            ]
         )
         with_json = self._run_cli(
             [

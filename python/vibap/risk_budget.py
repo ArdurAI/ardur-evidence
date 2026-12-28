@@ -23,9 +23,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, ValidationError
-
 from .canonical_json import canonical_json_bytes
 
 RISK_BUDGET_VERSION = 1
@@ -225,6 +222,9 @@ class ToolRiskContract:
         input_schema: Mapping[str, Any],
         risk_contract: Mapping[str, Any],
     ) -> "ToolRiskContract":
+        from jsonschema import Draft202012Validator
+        from jsonschema.exceptions import SchemaError
+
         name = _require_string(tool_name, "tool_name")
         schema = _require_object(input_schema, "input_schema")
         contract = _require_object(risk_contract, "risk_contract")
@@ -318,6 +318,9 @@ class ToolRiskContract:
         return value
 
     def extract(self, arguments: Mapping[str, Any]) -> dict[str, int | str]:
+        from jsonschema import Draft202012Validator
+        from jsonschema.exceptions import ValidationError
+
         if not isinstance(arguments, Mapping):
             raise RiskFactError("tool arguments must be a JSON object")
         args = dict(arguments)

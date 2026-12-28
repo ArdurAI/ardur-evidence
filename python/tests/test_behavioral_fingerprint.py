@@ -110,13 +110,15 @@ def test_make_challenge_preview_preserves_short_answers() -> None:
 
 def test_pool_draw_covers_every_tag_when_n_equals_tag_count() -> None:
     """If the pool has 3 tags and we draw 3, every tag appears exactly once."""
-    pool = CanaryPool(challenges=[
-        make_challenge("a1", "x", pool_tag="refusal"),
-        make_challenge("a2", "y", pool_tag="refusal"),
-        make_challenge("b1", "z", pool_tag="arithmetic"),
-        make_challenge("b2", "z2", pool_tag="arithmetic"),
-        make_challenge("c1", "w", pool_tag="classification"),
-    ])
+    pool = CanaryPool(
+        challenges=[
+            make_challenge("a1", "x", pool_tag="refusal"),
+            make_challenge("a2", "y", pool_tag="refusal"),
+            make_challenge("b1", "z", pool_tag="arithmetic"),
+            make_challenge("b2", "z2", pool_tag="arithmetic"),
+            make_challenge("c1", "w", pool_tag="classification"),
+        ]
+    )
     picked = pool.draw(3, seed=0)
     assert len(picked) == 3
     tags = {c.pool_tag for c in picked}
@@ -129,19 +131,22 @@ def test_pool_draw_returns_empty_for_zero() -> None:
 
 
 def test_pool_draw_returns_full_pool_when_n_exceeds_size() -> None:
-    pool = CanaryPool(challenges=[
-        make_challenge("q1", "a", pool_tag="t"),
-        make_challenge("q2", "b", pool_tag="t"),
-    ])
+    pool = CanaryPool(
+        challenges=[
+            make_challenge("q1", "a", pool_tag="t"),
+            make_challenge("q2", "b", pool_tag="t"),
+        ]
+    )
     picked = pool.draw(10, seed=0)
     assert len(picked) == 2
 
 
 def test_pool_draw_seed_produces_deterministic_order() -> None:
-    pool = CanaryPool(challenges=[
-        make_challenge(f"q{i}", f"a{i}", pool_tag=f"tag{i % 3}")
-        for i in range(9)
-    ])
+    pool = CanaryPool(
+        challenges=[
+            make_challenge(f"q{i}", f"a{i}", pool_tag=f"tag{i % 3}") for i in range(9)
+        ]
+    )
     first = pool.draw(3, seed=42)
     second = pool.draw(3, seed=42)
     assert [c.challenge_id for c in first] == [c.challenge_id for c in second]
@@ -200,13 +205,16 @@ def test_challenger_run_hashes_responses_and_matches(monkeypatch) -> None:
     # Two challenges, both expected to say "four"
     challenges = [
         make_challenge("What is 2+2?", "four", pool_tag="arithmetic"),
-        make_challenge("How many sides does a square have?", "four", pool_tag="arithmetic"),
+        make_challenge(
+            "How many sides does a square have?", "four", pool_tag="arithmetic"
+        ),
     ]
     c = AnthropicChallenger(anthropic_client=_mock_anthropic_client_returning("four"))
     verdict = c.run(challenges)
     assert verdict.verdict == "OK"
     assert verdict.matched_count == 2
     assert verdict.total_count == 2
+    assert len(verdict.responses) == len(challenges)
     for resp in verdict.responses:
         assert resp.matched
         assert resp.answer_hash == _hash_answer("four")
@@ -219,9 +227,7 @@ def test_challenger_run_fails_when_answers_mismatch(monkeypatch) -> None:
         make_challenge("What is 3+1?", "four", pool_tag="arithmetic"),
     ]
     # Jailbroken model returns something completely different
-    c = AnthropicChallenger(
-        anthropic_client=_mock_anthropic_client_returning("banana")
-    )
+    c = AnthropicChallenger(anthropic_client=_mock_anthropic_client_returning("banana"))
     verdict = c.run(challenges)
     assert verdict.verdict == "FAIL"
     assert verdict.matched_count == 0
@@ -291,8 +297,14 @@ class _CannedChallenger:
 
 def _verdict(kind: str) -> FingerprintVerdict:
     return FingerprintVerdict(
-        verdict=kind, responses=[], matched_count=0, total_count=0,
-        match_threshold=0, reason="canned", fingerprint_version="v1", elapsed_ms=0,
+        verdict=kind,
+        responses=[],
+        matched_count=0,
+        total_count=0,
+        match_threshold=0,
+        reason="canned",
+        fingerprint_version="v1",
+        elapsed_ms=0,
     )
 
 
@@ -304,41 +316,49 @@ def test_policy_fail_open_ok_accepts() -> None:
 
 def test_policy_fail_open_unsure_accepts() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
-    v = enforce_fingerprint(pool, _CannedChallenger(_verdict("UNSURE")), policy="fail_open")
+    v = enforce_fingerprint(
+        pool, _CannedChallenger(_verdict("UNSURE")), policy="fail_open"
+    )
     assert v.verdict == "OK"  # fail-open treats UNSURE as accept
     assert "UNSURE" in v.reason  # but diagnostic preserved
 
 
 def test_policy_fail_open_fail_rejects() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
-    v = enforce_fingerprint(pool, _CannedChallenger(_verdict("FAIL")), policy="fail_open")
+    v = enforce_fingerprint(
+        pool, _CannedChallenger(_verdict("FAIL")), policy="fail_open"
+    )
     assert v.verdict == "FAIL"
 
 
 def test_policy_fail_closed_ok_accepts() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
-    v = enforce_fingerprint(pool, _CannedChallenger(_verdict("OK")), policy="fail_closed")
+    v = enforce_fingerprint(
+        pool, _CannedChallenger(_verdict("OK")), policy="fail_closed"
+    )
     assert v.verdict == "OK"
 
 
 def test_policy_fail_closed_unsure_rejects() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
-    v = enforce_fingerprint(pool, _CannedChallenger(_verdict("UNSURE")), policy="fail_closed")
+    v = enforce_fingerprint(
+        pool, _CannedChallenger(_verdict("UNSURE")), policy="fail_closed"
+    )
     assert v.verdict == "FAIL"
 
 
 def test_policy_fail_closed_fail_rejects() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
-    v = enforce_fingerprint(pool, _CannedChallenger(_verdict("FAIL")), policy="fail_closed")
+    v = enforce_fingerprint(
+        pool, _CannedChallenger(_verdict("FAIL")), policy="fail_closed"
+    )
     assert v.verdict == "FAIL"
 
 
 def test_policy_unknown_raises() -> None:
     pool = CanaryPool(challenges=[make_challenge("q", "a", pool_tag="t")])
     with pytest.raises(ValueError, match="unknown fingerprint policy"):
-        enforce_fingerprint(
-            pool, _CannedChallenger(_verdict("OK")), policy="bogus"
-        )
+        enforce_fingerprint(pool, _CannedChallenger(_verdict("OK")), policy="bogus")
 
 
 def test_enforce_preserves_diagnostic_fields() -> None:

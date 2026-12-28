@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from typing import NoReturn
 
 import pytest
 
@@ -96,10 +97,11 @@ class _Showcase:
         n = self._counter
         self._results.append((n, name, "FAIL", detail))
 
-    def skip(self, name: str, reason: str = "") -> None:
+    def skip(self, name: str, reason: str) -> NoReturn:
         self._counter += 1
         n = self._counter
         self._results.append((n, name, "SKIP", reason))
+        pytest.skip(reason)
 
     # -- final summary ---------------------------------------------------------
 
@@ -712,14 +714,11 @@ class TestSessionAndPassportLayer:
             },
         ]
         tool_calls = _chat_with_retry(ollama_client, messages, tools)
-        if tool_calls is None:
-            _show.skip(
-                "Allowed Tool PERMIT",
-                "Ollama model did not emit tool_calls after retries",
-            )
-            return
+        if not tool_calls:
+            _show.skip("Allowed Tool PERMIT", "No tool call returned after retries")
 
         tc = tool_calls[0]
+        assert tc.function.name == tools[0]["function"]["name"]
         args = _parse_tool_args(tc.function.arguments)
         status, decision, _ = _post(
             base + "/evaluate",
@@ -764,14 +763,11 @@ class TestSessionAndPassportLayer:
             },
         ]
         tool_calls = _chat_with_retry(ollama_client, messages, tools)
-        if tool_calls is None:
-            _show.skip(
-                "Forbidden Tool DENY",
-                "Ollama model did not emit tool_calls after retries",
-            )
-            return
+        if not tool_calls:
+            _show.skip("Forbidden Tool DENY", "No tool call returned after retries")
 
         tc = tool_calls[0]
+        assert tc.function.name == tools[0]["function"]["name"]
         args = _parse_tool_args(tc.function.arguments)
         status, decision, _ = _post(
             base + "/evaluate",
@@ -1218,13 +1214,12 @@ class TestReceiptLayer:
             {"role": "user", "content": "Read /tmp/receipt_test.csv using read_file."},
         ]
         tool_calls = _chat_with_retry(ollama_client, messages, tools)
-        if tool_calls is None:
-            _show.skip(
-                "Receipt Generation",
-                "Ollama model did not emit tool_calls after retries",
-            )
-            return
+        if not tool_calls:
+            _show.skip("Receipt Generation", "No tool call returned after retries")
 
+        assert any(
+            tc.function.name == tools[0]["function"]["name"] for tc in tool_calls
+        )
         for tc in tool_calls:
             args = _parse_tool_args(tc.function.arguments)
             _post(

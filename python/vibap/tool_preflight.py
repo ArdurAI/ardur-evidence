@@ -12,8 +12,6 @@ from pathlib import Path, PurePath
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from jsonschema import Draft202012Validator, FormatChecker
-
 from ._specs import tool_server_preflight_report_v01_schema
 
 
@@ -1081,6 +1079,8 @@ def _report_verdict(findings: Sequence[Mapping[str, Any]]) -> str:
 
 
 def validate_tool_preflight_report(report: Mapping[str, Any]) -> None:
+    from jsonschema import Draft202012Validator, FormatChecker
+
     schema = tool_server_preflight_report_v01_schema()
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(dict(report))
