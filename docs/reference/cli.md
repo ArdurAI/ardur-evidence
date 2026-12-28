@@ -26,6 +26,12 @@ Source: [`python/vibap/cli.py`](../../python/vibap/cli.py).
 Start the local governance proxy HTTP service. Optionally issue a Mission
 Passport from a JSON mission file and start a session immediately.
 
+The file's `ttl_s` sets the passport lifetime. If omitted, the issuer uses
+`expires_at` minus `issued_at` (or the current time), then falls back to
+`max_duration_s` when neither expiry nor TTL is set. A lifetime over 30 days
+(2,592,000 seconds) returns `passport_lifetime_exceeded` and exits 1 before
+key setup or proxy startup.
+
 ```text
 ardur start [--host HOST] [--port PORT] [--mission FILE]
             [--keys-dir DIR] [--state-dir DIR] [--log-path FILE]
@@ -340,6 +346,17 @@ empty directory if you deliberately start a new identity.
 ### `ardur issue`
 
 Issue an ES256-signed Mission Passport JWT.
+
+The maximum lifetime is **30 days (2,592,000 seconds)**. The verifier
+rejects older passports even if their expiry lies in the future. A passport
+issued for exactly 30 days expires at that boundary.
+
+`--ttl-s` sets the passport lifetime. Without it, the lifetime comes from
+`--max-duration-s` (default 600 seconds). A shorter explicit TTL can
+accompany a longer mission budget. If the selected lifetime exceeds the
+limit, the command exits 1 before key creation and prints
+`passport_lifetime_exceeded` in both `error` and `condition`. The `detail`
+field names the flag and explains the limit.
 
 ```text
 ardur issue --agent-id ID --mission TEXT
@@ -1154,7 +1171,9 @@ ardur run [--home DIR]
 `--allowed-tools` and `--forbidden-tools` are repeatable and each value may be a
 comma-separated list. `--max-tool-calls` sets the governed tool-call budget
 (default `250` when governing), while `--max-duration-s` sets the wall-clock run
-budget. Invalid budget flags (negative `--max-duration-s`, negative
+budget and the passport lifetime. A duration over 30 days (2,592,000 seconds)
+returns `passport_lifetime_exceeded` as JSON on stderr and exits 2 before
+launch. Invalid budget flags (non-positive `--max-duration-s`, negative
 `--max-tool-calls`) are rejected with structured JSON before key generation,
 consistent with `ardur issue`. `--via auto` chooses the adapter automatically,
 `--via claude-code` uses
@@ -1669,8 +1688,8 @@ writing `active_mission.jwt`. JSON output includes `ok: false`,
 and `ardur protect claude-code --scope <your-project>` (omit `--max-duration-s`
 to use the default of 86400, 24 hours); human output prints the same recovery
 guidance. A non-positive budget would silently produce a Mission Passport with a
-non-positive `max_duration_s` claim, which is semantically invalid. Omitting
-`--max-duration-s` entirely uses the default of 86400 and is not rejected.
+non-positive `max_duration_s` claim, which is semantically invalid. With no
+profile duration or `--max-duration-s`, the budget defaults to 86400 seconds.
 
 If `--ttl-s` is supplied with a non-positive value (zero or negative), the
 command exits nonzero without generating keys, configuring Claude Code, or
@@ -1680,11 +1699,14 @@ writing `active_mission.jwt`. JSON output includes `ok: false`,
 such as
 `ardur protect claude-code --scope <your-project> --ttl-s <positive-integer>`
 and `ardur protect claude-code --scope <your-project>` (omit `--ttl-s` to use
-the `--max-duration-s` value as the token TTL); human output prints the same
-recovery guidance. A non-positive TTL would traceback with
-`ValueError: ttl_s must be positive` from `issue_passport()` after keys are
-already generated. Omitting `--ttl-s` entirely uses the `--max-duration-s`
-value as the token TTL and is not rejected.
+the mission budget as the token TTL). Human output prints the same recovery
+guidance.
+
+Without `--ttl-s`, the passport lifetime comes from the profile's `Duration`
+when present, otherwise from `--max-duration-s`. An explicit `--ttl-s`
+overrides both for the passport only. A lifetime over 30 days (2,592,000
+seconds) fails before setup with exit 1 and the JSON condition
+`passport_lifetime_exceeded`.
 
 If `--profile` is supplied but is empty, whitespace-only, or a directory path,
 the command exits nonzero without loading a profile, generating keys, or writing

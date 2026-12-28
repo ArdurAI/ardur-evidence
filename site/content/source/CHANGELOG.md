@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "89429d1234e61ba8a8bfc1cd72c9165b4c5d32d581590516da9200a3ea2d0684"
+source_sha256: "66cf80788341118b3c6cfeaf4b1e8c5c145149418327d4410a02d995c94965e4"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -23,6 +23,9 @@ All notable changes to Ardur will be documented in this file.
 
 ### Changed
 - Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
+- The Python issuer now refuses Mission Passport lifetimes over 30 days
+  (2,592,000 seconds) at issue time. The verifier never honoured longer
+  lifetimes past day 30. (#528)
 
 ## [0.3.1] — 2026-12-26
 
