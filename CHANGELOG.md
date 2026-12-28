@@ -4,12 +4,43 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Deferring `jsonschema` saved 19–39 ms per cold hook call without schema validation in Python 3.10 and 3.13 containers (median paired savings across three entry points, 10 pairs per decision and entry point on each version). (#535)
+- The Python issuer now refuses Mission Passport lifetimes over 30 days
+  (2,592,000 seconds) at issue time. The verifier never honoured longer
+  lifetimes past day 30. (#528)
+- The allowed Python `spiffe` range now includes 0.4.x (`>=0.2,<0.5`).
+
 ### Fixed
+- `POST /session/start` and `POST /sessions` now return HTTP 401 with
+  `invalid_token` for Biscuit verification failures that previously returned
+  HTTP 500, matching JWT passport rejections. (#541)
+- The Go Cedar engine rejects malformed entity types in requests, entities and their parents before authorization. (#527)
 - Ardur rejects SPIFFE IDs containing whitespace or control characters
   across supported Python `spiffe` versions. The `spiffe://` scheme remains
   case-insensitive. JWT-SVID verification returns the library's normalized
   SPIFFE ID and escapes non-printable characters in validation errors.
   Ardur also rejects IDs over 2048 bytes including `spiffe://`, or trust domains over 255 bytes. (#526)
+
+## [0.3.1] — 2026-12-26
+
+### Security
+- `ARDUR.md` used to silently ignore section content below an unrecognized
+  `#` line. This included rules activated as the old `safe-coding` template
+  instructed. A note above the bullets in Allow or Block could leave the
+  mode's default list in effect. Setup now stops and reports the line number
+  of the `#` line when section content follows it. The template now uses
+  one-line HTML comments. If you created a profile from the `safe-coding`
+  template, re-run setup and follow the message.
+  Setup now prints the policy it loaded so you can compare it with your profile.
+  The summary cleans and shortens tool names and warns when the Cedar
+  engine is missing or a Cedar policy cannot be parsed.
+- `ARDUR.md`: a comment spanning several lines is now refused with its line
+  number. Previously only its first line was skipped and the remaining lines
+  were read as settings, contrary to the reference. One-line comments still
+  work. Re-run `ardur protect claude-code --profile ...` after upgrading.
+
+### Fixed
 - `SPIREClient.WatchRotation` returns `ErrClosed` when a pending wait ends after `Close`, even if context cancellation woke it.
 - `ardur anchor` reports receipts older than `--max-registration-delay-s`
   (default 86,400 seconds) as `refused` unless `--allow-stale-receipts` is set.
@@ -18,7 +49,17 @@ All notable changes to Ardur will be documented in this file.
   including both new result statuses. (#429)
 
 ### Changed
-- The allowed Python `spiffe` range now includes 0.4.x (`>=0.2,<0.5`).
+- `ARDUR.md` parsing is stricter. A profile is refused at setup, with the
+  line number, if it has a comment spanning several lines, a comment on
+  the same line as a setting or list item, or a line starting with `-->`.
+  A trailing `-->` without `<!--` on that line is also refused, except
+  inside a Cedar string or `//` comment.
+  A one-line comment is also refused if it is indented with a tab or four
+  or more spaces, or if text follows it.
+  A leading byte order mark no longer hides the first line. Form feed,
+  vertical tab and similar characters no longer split lines; only line
+  endings do (LF, CRLF or CR). Edit the profile and re-run
+  `ardur protect claude-code --profile ...`.
 - Reduced per-call receipt verification cost in both host adapters. With
   1,000 receipts, median call time fell by 41% and 44% in a Python 3.13
   container (five calls per version on identical histories). Each call

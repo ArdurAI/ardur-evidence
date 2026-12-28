@@ -26,7 +26,6 @@ import jwt
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, utils
-from jsonschema import Draft202012Validator, ValidationError
 
 from ._specs import transparency_anchor_v01_schema
 from .canonical_json import canonical_json_bytes
@@ -250,6 +249,8 @@ def load_anchor_bundle(path: str | Path) -> dict[str, Any]:
 
 def validate_anchor_bundle(bundle: Mapping[str, Any]) -> None:
     """Validate the portable envelope before backend or crypto processing."""
+    from jsonschema import Draft202012Validator, ValidationError
+
     try:
         Draft202012Validator(transparency_anchor_v01_schema()).validate(dict(bundle))
     except ValidationError as exc:
