@@ -10,6 +10,11 @@ All notable changes to Ardur will be documented in this file.
   (2,592,000 seconds) at issue time. The verifier never honoured longer
   lifetimes past day 30. (#528)
 
+### Fixed
+- `POST /session/start` and `POST /sessions` now return HTTP 401 with
+  `invalid_token` for Biscuit verification failures that previously returned
+  HTTP 500, matching JWT passport rejections. (#541)
+
 ## [0.3.1] — 2026-12-26
 
 ### Security
