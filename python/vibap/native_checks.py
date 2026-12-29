@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, Mapping
 
-from .hook_scope import HookScope, OutsideScope, listed_mcp
+from .hook_scope import FolderCheckError, HookScope, OutsideScope, listed_mcp
 from .passport import MAX_DELEGATION_DEPTH
 
 
@@ -154,6 +154,8 @@ def _check_resource_scope(
                 protected="hook_protect" in passport_dict,
                 listed=listed,
             )
+        except FolderCheckError as exc:
+            return [exc.reason]
         except OutsideScope as exc:
             outside_reason = exc.reason
         except (OSError, ValueError, RuntimeError):

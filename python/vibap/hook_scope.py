@@ -10,6 +10,8 @@ import stat
 import sys
 import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import islice
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
@@ -39,6 +41,18 @@ class OutsideScope(Exception):
     """A concrete resource escapes the project's grants."""
 
     reason = "target resolves outside resource_scope"
+
+
+class _OutsideFolder(OutsideScope):
+    """The resolved path is outside every local grant."""
+
+
+class FolderCheckError(OutsideScope):
+    reason = "Ardur could not complete the project folder check"
+
+
+class UnsafeSearchPattern(FolderCheckError):
+    reason = "Ardur cannot confine this search pattern to the project folder"
 
 
 class _UnreadableFileTarget(OutsideScope):
@@ -201,7 +215,7 @@ def _local(
         return lexical
     if inside:
         raise ValueError
-    raise OutsideScope
+    raise _OutsideFolder
 
 
 def _search_directory(cwd: str, scope: list[str]) -> Path:
@@ -295,6 +309,41 @@ def _check_walk(root: Path, parts: tuple[str, ...], scope: list[str]) -> None:
         raise ValueError
 
 
+def _check_pattern_form(pattern: str) -> str | None:
+    """Reject ambiguous boundaries and return any escaped literal directory."""
+    from .proxy import _RESOURCE_TOKEN_MAX_LEN
+
+    if len(pattern) > _RESOURCE_TOKEN_MAX_LEN:
+        return None
+    if re.search(r"\[[^]]*/[^]]*\]", pattern):
+        raise UnsafeSearchPattern
+    directory = pattern.rpartition("/")[0]
+    if re.search(r"\\(?![\[\]])", directory) or re.search(r"\\(?![*?\[\]])", pattern):
+        raise UnsafeSearchPattern
+    if "\\" in directory and re.search(r"[*?{}]|(?<!\\)[\[\]]", directory):
+        raise UnsafeSearchPattern
+    if "{" in pattern:
+        leading = re.match(r"^\{([^{}]*)\}/", pattern)
+        if leading and "" in leading[1].split(","):
+            raise UnsafeSearchPattern
+        # Brace alternatives that can introduce a root or a parent cannot
+        # be checked by splitting the unexpanded expression into components.
+        if re.search(r"[{,]\s*(?:/|~|\$HOME|\.\.)", pattern):
+            raise UnsafeSearchPattern
+        # A leading optional dot on a filename cannot change its directory.
+        parts = pattern.split("/")
+        if parts[-1].startswith("{,.}*"):
+            parts[-1] = parts[-1].removeprefix("{,.}")
+        if any(
+            "{" in part and "," in part and re.search(r"(?:^|[{,])\.(?:[,}]|$)", part)
+            for part in parts
+        ):
+            raise UnsafeSearchPattern
+    if "\\" in directory:
+        return directory.replace(r"\[", "[").replace(r"\]", "]")
+    return None
+
+
 def _glob(pattern: str, base: Path, scope: list[str]) -> None:
     """Check the fixed prefix before any wildcard, including absolute selectors."""
     pattern = expand_path(path_input(pattern, "claude"))
@@ -374,6 +423,410 @@ def _missing_parent_paths(
             else:
                 prefix /= part
     return paths if collapsed else None
+
+
+def _stream_command(command: str, protected: bool) -> str:
+    # The generic scanner sees a spaced redirect as an absolute
+    # operand. Project only literal stream devices, preserving
+    # the rest of the command and every other field for scanning.
+    if protected and not any(c in command for c in "\\`$#"):
+        if re.fullmatch(r"\s*(?:diff|cmp)(?:[ \t]+[\w./-]+)+\s*", command):
+            # Project just the literal device. The scanner must
+            # still see the other operand and all option paths.
+            projected = re.sub(
+                r"(?<=\s)/dev/null(?=\s|$)", "stream", command
+            )
+            if projected != command:
+                return projected
+        # Skip quoted text so a literal '>' cannot hide a path.
+        projected = re.sub(
+            r"""'[^']*'|"[^"]*"|([<>][ \t]*)/dev/(?:null|stdout|stderr)(?=$|[ \t;&|<>])""",
+            lambda m: m[1] + "stream"
+            if m[1] and (m[1][0] == ">" or m[0].endswith("/null"))
+            else m[0],
+            command,
+        )
+        if projected != command:
+            return projected
+    return command
+
+
+def _claude_path_key(name: str) -> str:
+    return {
+        "NotebookEdit": "notebook_path",
+        "NotebookRead": "notebook_path",
+        "Grep": "path",
+        "Glob": "path",
+        "LS": "path",
+    }.get(name, "file_path")
+
+
+@dataclass
+class _ClaudeFolders:
+    """Literal grants from the mission, independent of the host working directory."""
+
+    local: list[str]
+    other: list[str]
+    supplemental: bool
+    cwd: str | None
+
+    @cached_property
+    def root_names(self) -> frozenset[str]:
+        """Use the spelling in this call's directory listing, even on case-folding volumes."""
+        try:
+            return frozenset(os.listdir("/"))
+        except OSError:
+            return frozenset()
+
+    @classmethod
+    def from_scope(
+        cls, scope: list[str], cwd: str | None, host_cwd: str | None
+    ) -> _ClaudeFolders:
+        local, other = [], []
+        supplemental = False
+        for grant in scope:
+            if not isinstance(grant, str):
+                supplemental = True
+                continue
+            project = grant in (cwd, f"{cwd}/*")
+            root = grant if grant == cwd else grant.removesuffix("/*") or "/"
+            if not root.startswith("/") or ".." in Path(root).parts or (
+                not project and any(c in root for c in "*?[")
+            ):
+                other.append(grant)
+                supplemental = True
+                continue
+            if not Path(root).is_dir():
+                supplemental = True
+                continue
+            if project and any(c in root for c in "*?["):
+                supplemental = True
+            # A literal last component named * is not a subtree marker.
+            local.append(grant + "/." if grant == cwd and grant.endswith("/*") else grant)
+        return cls(local, other, supplemental, host_cwd)
+
+    def check(self, value: str, cwd: str | None = None) -> Path | None:
+        """Supplement the original scan. A separate pattern still needs that scan."""
+        try:
+            return _local(value, cwd, self.local, claude_file=True)
+        except (OutsideScope, ValueError):
+            # A standalone relative grant can apply without an absolute cwd.
+            # In that case only the original pattern scan can authorize it.
+            if any(fnmatch.fnmatchcase(value, pattern) for pattern in self.other):
+                return None
+            raise
+
+
+# Bound the number of path-like keys and values checked per MCP call.
+_MCP_PATH_WORD_LIMIT = 4096
+_TEXT_WORD = re.compile(r"""'([^']*)'|"([^"]*)"|`([^`]*)`|([^\s'"`<>()]+)""")
+_OPTION_PATH = re.compile(r"^[\w.-]+=(.+)$")
+
+
+def _check_text_paths(word: str, folders: _ClaudeFolders, cwd: str | None) -> None:
+    """Inspect a complete literal operand, including punctuation in its components."""
+    from .proxy import _RESOURCE_TOKEN_MAX_LEN
+
+    if len(word) > _RESOURCE_TOKEN_MAX_LEN or "://" in word:
+        return
+    values = [word]
+    if option := _OPTION_PATH.fullmatch(word):
+        values.append(option[1])
+    elif re.match(r"^-[a-zA-Z]/", word):
+        values.append(word[2:])
+    for value in values:
+        if value.startswith("/"):
+            value = "/" + value.lstrip("/")
+            parts = Path(value).parts
+            if len(parts) < 2 or parts[1] not in folders.root_names:
+                continue
+        elif not cwd or ("/" not in value and value != ".."):
+            continue
+        try:
+            folders.check(value, cwd)
+        except (_OutsideFolder, UnsafeSearchPattern):
+            raise
+        except (OSError, RuntimeError, ValueError, OutsideScope):
+            # An inconclusive operand says nothing about the next one.
+            continue
+
+
+def _path_words(text: str) -> Iterator[str]:
+    """Keep quoted spans intact while finding path-like words in prose."""
+    for match in _TEXT_WORD.finditer(text):
+        word = match[match.lastindex]
+        if "/" not in word and word != ".." and not word.endswith("=.."):
+            continue
+        if match[4] and match.start() and text[match.start() - 1] == "<" and word.count("/") == 1:
+            continue  # Closing markup tag.
+        yield word
+
+
+def _mcp_path_words(args: Mapping[str, Any], cwd: str | None) -> Iterator[str]:
+    """Inspect whole values and mapping keys, regardless of the field name."""
+    from .proxy import _RESOURCE_TOKEN_MAX_LEN
+
+    for value in _mcp_strings(args):
+        value = value.strip()
+        if len(value) > 1 and value[0] in "'\"`" and value[-1] == value[0]:
+            value = value[1:-1]
+        if len(value) > _RESOURCE_TOKEN_MAX_LEN or "\n" in value or "\r" in value:
+            continue
+        if ("/" not in value and value != "..") or re.match(r"^[A-Za-z]:/", value):
+            continue
+        if " " in value:
+            # A later component can be a new file. Only the first component
+            # with a space needs to distinguish this path from prose.
+            option = _OPTION_PATH.fullmatch(value)
+            path = option[1] if option else value
+            end = path.find("/", path.index(" "))
+            prefix = path if end == -1 else path[:end]
+            if not os.path.isabs(prefix):
+                if not cwd or not os.path.isabs(cwd):
+                    continue
+                prefix = os.path.join(cwd, prefix)
+            if not os.path.exists(prefix):
+                continue
+        yield value
+
+
+# Keep quoted and escaped characters opaque while locating shell boundaries.
+_SHELL_PART = re.compile(
+    r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^\s;|&()])\#[^\n]*|\(\(|\)\)|<{2,}|\n"""
+)
+
+
+def _command_words(command: str) -> list[str]:
+    """Tokenize complete input before inspecting any operand."""
+    parts = []
+    start = depth = 0
+    for match in _SHELL_PART.finditer(command):
+        token = match[0]
+        if token == "((":
+            depth += 1
+        elif token == "))":
+            depth = max(0, depth - 1)
+        elif token == "<<" and not depth:
+            command = command[:match.start()]
+            break
+        elif token.startswith("#") or token == "\n":
+            parts.append(command[start:match.start()])
+            if token == "\n":
+                parts.append(" ; ")
+            start = match.end()
+    parts.append(command[start:])
+    lexer = shlex.shlex("".join(parts), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = []
+    for word in lexer:
+        # shlex groups adjacent shell punctuation, including a subshell
+        # boundary followed immediately by a redirect.
+        if re.fullmatch(r"[;&|()<>]+", word) and ("(" in word or ")" in word):
+            words.extend(re.findall(r"[()]|[^()]+", word))
+        else:
+            words.append(word)
+    return words
+
+
+def _search_operands(tool: str, args: list[str]) -> Iterator[str]:
+    """Separate the implicit program or explicit pattern options from input files."""
+    pattern = True
+    options = True
+    words = iter(args)
+    for word in words:
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("-") and word != "-":
+            if word in {"--regexp", "--expression", "--source"}:
+                next(words, None)
+                pattern = False
+            elif word.startswith(("--regexp=", "--expression=", "--source=")):
+                pattern = False
+            elif word in {"--file", "--exclude-from"} or (
+                tool == "rg" and word in {"--pre", "--ignore-file"}
+            ):
+                yield next(words, "")
+                if word == "--file":
+                    pattern = False
+            elif word.startswith(("--file=", "--exclude-from=")) or (
+                tool == "rg" and word.startswith(("--pre=", "--ignore-file="))
+            ):
+                yield word.partition("=")[2]
+                if word.startswith("--file="):
+                    pattern = False
+            elif option := re.match(r"^-[a-zA-Z]*?([ef])", word):
+                operand = word[option.end():] or next(words, "")
+                if option[1] == "f":
+                    yield operand
+                pattern = False
+            elif (tool == "awk" and word in {"-F", "-v"}) or word in {
+                "-A", "-B", "-C", "-m", "-g", "--glob", "--include", "--exclude",
+            }:
+                next(words, None)
+            else:
+                yield word
+        elif pattern:
+            pattern = False
+        else:
+            yield word
+
+
+# These values name remote resources, output text or URL routes.
+_VALUE_OPTIONS = {
+    "aws": {"--name"},
+    "docker": {"--entrypoint", "--tmpfs", "--build-arg", "-w", "--workdir"},
+    "helm": {"--set", "--set-string"},
+    "kubectl": {"--raw"},
+    "npx": {"-g", "-t", "--base"},
+}
+
+
+def _program_paths(tool: str, program: str) -> Iterator[str]:
+    if tool in {"sh", "bash", "zsh", "eval"}:
+        yield from _path_words(program)
+    else:
+        # Recognise literal file arguments, not arbitrary strings such as
+        # routes or individual components passed to a path builder.
+        for match in re.finditer(
+            r"""\b(?:open|Path|chdir|require|sys\.path\.insert)\(\s*(?:\d+,\s*)?(['"])(.*?)\1""",
+            program,
+        ):
+            yield match[2]
+
+
+_PROGRAM_ASSIGNMENTS = ("PATH=", "SHELL=", "EDITOR=", "VISUAL=", "PAGER=", "CC=", "CXX=")
+_SHELL_PREFIXES = {
+    "if", "then", "elif", "else", "fi", "do", "done", "while", "until",
+    "for", "!", "{", "}", "time", "env", "command",
+}
+_SEARCH_ALIASES = {
+    "egrep": "grep", "fgrep": "grep", "zgrep": "grep", "gsed": "sed", "gawk": "awk",
+}
+
+
+def _shell_operands(tool: str, args: list[str]) -> Iterator[str]:
+    if tool == "git" and args[:1] == ["grep"]:
+        tool, args = "grep", args[1:]
+    tool = _SEARCH_ALIASES.get(tool, tool)
+    if tool in {"grep", "rg", "ack", "sed", "awk"}:
+        yield from _search_operands(tool, args)
+        return
+    if tool in {"echo", "printf", "basename", "dirname"}:
+        return
+    if tool in {"test", "["}:
+        comparisons = {"=", "!=", "=="}
+        for index, word in enumerate(args):
+            if index and args[index - 1] in comparisons:
+                continue
+            if index + 1 < len(args) and args[index + 1] in comparisons:
+                continue
+            yield word
+        return
+
+    git_log = tool == "git" and args[:1] == ["log"]
+    symbolic = False
+    options = True
+    words = iter(args)
+    for word in words:
+        if options and word == "--":
+            options = False
+        elif tool in {"export", "make"} and word.startswith(_PROGRAM_ASSIGNMENTS):
+            continue
+        elif tool == "ln" and options and word.startswith("-"):
+            if word == "--symbolic" or re.fullmatch(r"-[a-zA-Z]*s[a-zA-Z]*", word):
+                symbolic = True
+            yield word
+        elif symbolic:
+            # The first operand is interpreted from the link's directory.
+            symbolic = False
+        elif tool in {"docker", "kubectl"} and word == "exec":
+            # The command that follows runs in the target container.
+            return
+        elif options and (
+            word in _VALUE_OPTIONS.get(tool, ())
+            or word in {"--message", "--body", "--title"}
+            or (tool == "git" and word == "-m")
+        ):
+            next(words, None)
+        elif options and word.startswith(("--message=", "--body=", "--title=")):
+            continue
+        elif options and git_log and word in {"--grep", "-G", "-S"}:
+            next(words, None)
+        elif options and git_log and word.startswith(("--grep=", "-G", "-S")):
+            continue
+        elif options and (
+            word in {"-c", "-e"}
+            or (tool in {"sh", "bash", "zsh"} and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word))
+        ):
+            program = next(words, "")
+            if tool != "psql":
+                yield program
+                yield from _program_paths(tool, program)
+        elif tool == "eval":
+            yield from _program_paths(tool, word)
+        else:
+            yield word
+
+
+def _after_cd(cwd: str | None, args: list[str], operator: str) -> str | None:
+    """Only carry a known directory through a successful literal change."""
+    if args == ["."]:
+        return cwd
+    if not cwd or operator != "&&" or len(args) != 1 or os.environ.get("CDPATH"):
+        return None
+    if not re.fullmatch(r"[\w./][\w./ -]*", args[0]):
+        return None
+    path = Path(cwd) / args[0]
+    try:
+        resolved = path.resolve(strict=True)
+        if resolved.is_dir() and resolved == Path(os.path.normpath(path)):
+            return str(resolved)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _check_command_paths(command: str, folders: _ClaudeFolders) -> None:
+    """Check literal operands of each simple command, including redirects."""
+    from .proxy import _RESOURCE_TOKEN_MAX_LEN
+
+    if len(command) > _RESOURCE_TOKEN_MAX_LEN or ("/" not in command and ".." not in command):
+        return
+    words = _command_words(_stream_command(command, protected=True))
+    cwd = folders.cwd
+    saved_dirs = []
+    tool = ""
+    args = []
+    redirect = False
+    for word in [*words, ";"]:
+        if re.fullmatch(r"[;&|()]+", word):
+            for value in _shell_operands(tool, args):
+                _check_text_paths(value, folders, cwd)
+            if tool == "cd":
+                cwd = _after_cd(cwd, args, word)
+            if word == "(":
+                saved_dirs.append(cwd)
+            elif word == ")" and saved_dirs:
+                cwd = saved_dirs.pop()
+            tool = ""
+            args = []
+            redirect = False
+        elif re.fullmatch(r"[&<>]*[<>][&<>]*", word):
+            redirect = True
+        elif redirect:
+            _check_text_paths(word, folders, cwd)
+            redirect = False
+        elif tool:
+            args.append(word)
+        elif word in _SHELL_PREFIXES:
+            continue
+        elif re.match(r"^[a-zA-Z_]\w*=", word):
+            if not word.startswith(_PROGRAM_ASSIGNMENTS + ("BASE_URL=", "PUBLIC_URL=")):
+                _check_text_paths(word, folders, cwd)
+        else:
+            _check_text_paths(word, folders, cwd)
+            tool = word.rsplit("/", 1)[-1]
 
 
 def _shell(command: str, cwd: str | None, scope: list[str]) -> list[Path] | None:
@@ -561,9 +1014,49 @@ class HookScope:
             return arguments
         from .proxy import _check_resource_scope
 
+        mission_cwd = cwd
         if self.host_cwd is not None:
             cwd = self.host_cwd if isinstance(self.host_cwd, str) else None
         cwd = cwd if isinstance(cwd, str) else None
+        if (
+            self.adapter == "claude" and os.name == "posix" and scope
+            and (name in _FILE_DATA or name == "Bash" or name.startswith("mcp__"))
+        ):
+            try:
+                literal_directory = None
+                if name in {"Grep", "Glob"}:
+                    pattern = self.raw.get("pattern" if name == "Glob" else "glob")
+                    if isinstance(pattern, str):
+                        literal_directory = _check_pattern_form(pattern)
+                folders = _ClaudeFolders.from_scope(scope, mission_cwd, cwd)
+                if name.startswith("mcp__") and folders.local:
+                    for word in islice(_mcp_path_words(self.raw, cwd), _MCP_PATH_WORD_LIMIT):
+                        _check_text_paths(word, folders, cwd)
+                if name == "Bash" and folders.local:
+                    command = self.raw.get("command")
+                    if isinstance(command, str):
+                        _check_command_paths(command, folders)
+                if (folders.supplemental or literal_directory) and name in _FILE_DATA:
+                    key = _claude_path_key(name)
+                    value = self.raw.get(key)
+                    if name in ("Glob", "Grep") and not value:
+                        value = cwd
+                    if isinstance(value, str):
+                        literal = expand_path(path_input(value, "claude"))
+                        base = folders.check(literal, cwd)
+                        selector = self.raw.get("pattern" if name == "Glob" else "glob")
+                        if base and literal_directory:
+                            folders.check(expand_path(literal_directory), str(base))
+                        elif base and name in ("Glob", "Grep") and isinstance(selector, str):
+                            _glob(selector, base, folders.local)
+            except (_OutsideFolder, UnsafeSearchPattern):
+                raise
+            except (OSError, RuntimeError, ValueError, OutsideScope):
+                # Incomplete supplemental evidence. Continue through every original
+                # projection, including listed MCP and protected stream handling.
+                pass
+            except (KeyError, TypeError, re.error) as exc:
+                raise FolderCheckError from exc
         if listed:
             # An exact tool grant does not grant any resource authority.
             if not cwd or not os.path.isabs(cwd):
@@ -611,13 +1104,7 @@ class HookScope:
         view.update(self.raw)
         if self.adapter == "claude":
             data = _FILE_DATA.get(name)
-            key = {
-                "NotebookEdit": "notebook_path",
-                "NotebookRead": "notebook_path",
-                "Grep": "path",
-                "Glob": "path",
-                "LS": "path",
-            }.get(name, "file_path")
+            key = _claude_path_key(name)
             shell = name == "Bash"
         elif self.adapter == "gemini":
             # Only exact, mapped built-ins get a projection. Mapping aliases
@@ -649,30 +1136,10 @@ class HookScope:
                 cwd = None
             paths = _shell(command, cwd, scope)
             if paths is None:
-                # The generic scanner sees a spaced redirect as an absolute
-                # operand. Project only literal stream devices, preserving
-                # the rest of the command and every other field for scanning.
-                if protected and not any(c in command for c in "\\`$#"):
-                    if re.fullmatch(r"\s*(?:diff|cmp)(?:[ \t]+[\w./-]+)+\s*", command):
-                        # Project just the literal device. The scanner must
-                        # still see the other operand and all option paths.
-                        projected = re.sub(
-                            r"(?<=\s)/dev/null(?=\s|$)", "stream", command
-                        )
-                        if projected != command:
-                            view["command"] = projected
-                            return view
-                    # Skip quoted text so a literal '>' cannot hide a path.
-                    projected = re.sub(
-                        r"""'[^']*'|"[^"]*"|([<>][ \t]*)/dev/(?:null|stdout|stderr)(?=$|[ \t;&|<>])""",
-                        lambda m: m[1] + "stream"
-                        if m[1] and (m[1][0] == ">" or m[0].endswith("/null"))
-                        else m[0],
-                        command,
-                    )
-                    if projected != command:
-                        view["command"] = projected
-                        return view
+                projected = _stream_command(command, protected)
+                if projected != command:
+                    view["command"] = projected
+                    return view
                 return arguments
             view["command"] = [str(path) for path in paths]
             return view

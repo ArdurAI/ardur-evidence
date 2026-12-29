@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "57c65aed12d1391c93f171758a647f973911beccc18be6dc9c3d2c2143db7013"
+source_sha256: "748cee9daf95dfed71c8165962457369d3e01b40c1f359780b307aa7690a7395"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,19 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+### Security
+- The Claude Code hook now checks more paths in Bash commands and complete
+  path values in MCP input against the project folder. It refuses some
+  ambiguous search patterns whose location it cannot verify, checks the
+  project folder literally and keeps checking folder grants when a mission
+  includes other kinds of resources. These added checks run on POSIX systems.
+  Commands or tool input that name a top-level folder such as /tmp or /home
+  may now be refused.
+  The text check cannot reliably identify paths in here-documents or
+  embedded programs, paths that depend on variables, substitutions or a
+  change of directory, paths mentioned inside longer text, and program
+  settings such as PATH or EDITOR. It does not provide a shell sandbox.
 
 ## [0.3.2] — 2026-12-28
 
