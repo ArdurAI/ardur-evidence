@@ -2,7 +2,7 @@
 title: "Status"
 description: "See [Support levels](docs/support-levels.md) for each part's maintenance label and limits; all parts remain pre-release."
 source_path: "STATUS.md"
-source_sha256: "b0026476342e7e1b3f3323985441e07debdbad97b21ab8e70d11cc105795f50b"
+source_sha256: "4b58725e59f2869522daf4ce442fa8d5f78cf5812e94f3e04a32b462c8a41d67"
 weight: 100
 maturity: ["in-progress", "public-now"]
 claim_types: ["status"]
@@ -229,8 +229,8 @@ complete sensor coverage.
 
 ## Current Posture
 
-The latest tag is `v0.3.1`. The `ardur` 0.3.1 package has been available on
-PyPI since 2026-12-28; `ardur` has been published on PyPI since 0.3.0
+The latest tag is `v0.3.2`. The `ardur` 0.3.2 package has been available on
+PyPI since 2026-12-29; `ardur` has been published on PyPI since 0.3.0
 (2026-12-23). The Homebrew formula and OCI images remain unpublished.
 Companion fixtures remain in active development. Each surface declares its
 readiness level rather than implying a complete production distribution is
