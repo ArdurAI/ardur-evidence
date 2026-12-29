@@ -131,7 +131,7 @@ def _check_resource_scope(
     proxy_module = _proxy_module()
     resource_scope = list(passport_dict.get("resource_scope", []) or [])
     cwd = passport_dict.get("cwd")
-    outside = False
+    outside_reason = None
     if isinstance(hook_scope, HookScope):
         # Bash duplicates the command in its display target. Scan it as a
         # command even on fallback, keeping any caller-supplied target.
@@ -154,8 +154,8 @@ def _check_resource_scope(
                 protected="hook_protect" in passport_dict,
                 listed=listed,
             )
-        except OutsideScope:
-            outside = True
+        except OutsideScope as exc:
+            outside_reason = exc.reason
         except (OSError, ValueError, RuntimeError):
             # Incomplete projection. Keep the original resource decision.
             pass
@@ -172,8 +172,8 @@ def _check_resource_scope(
     ok, reason = proxy_module._check_resource_scope(arguments, resource_scope, cwd=cwd)
     if not ok:
         return [reason]
-    if outside:
-        return ["target resolves outside resource_scope"]
+    if outside_reason:
+        return [outside_reason]
     return []
 
 

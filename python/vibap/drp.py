@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -28,10 +28,12 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
 )
-from jsonschema import Draft202012Validator, ValidationError
 
 from ._specs import ardur_drp_profile_v01_schema
 from .canonical_json import canonical_json_bytes
+
+if TYPE_CHECKING:
+    from jsonschema import ValidationError
 
 
 DRP_SCHEMA_VERSION = "1.0"
@@ -445,6 +447,8 @@ def _validate_constraint(value: Mapping[str, Any], depth: int = 1) -> None:
 
 def validate_drp_receipt(value: Mapping[str, Any]) -> dict[str, Any]:
     """Validate the strict portable shape before cryptographic verification."""
+
+    from jsonschema import Draft202012Validator, ValidationError
 
     receipt = copy.deepcopy(dict(value))
     try:

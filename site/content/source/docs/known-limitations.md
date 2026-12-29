@@ -2,7 +2,7 @@
 title: "Known Limitations"
 description: "This page distinguishes documented product boundaries from implementation bugs."
 source_path: "docs/known-limitations.md"
-source_sha256: "8f43ea8f205197f8dcf921eb8046423e3a381fdf09c2c68e7133d693d86f8dbd"
+source_sha256: "c4bf276b3018bb39a22a1247444c44fcb9cec43a40bc9d31a687e172a90139ca"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["limitation"]
@@ -470,6 +470,21 @@ with cross-node clock drift) in favor of the explicit window. Archival
 re-verification can pass `future_skew_s=None`/`past_skew_s=None` per
 call. Go uses a tighter 30s default consistent with the SD-JWT-VC
 profile's clock-drift tolerance.
+
+The Python Mission Passport issuer refuses lifetimes over 30 days
+(2,592,000 seconds) because the verifier rejects older passports even
+before expiry. `issue_passport` uses `ttl_s` when supplied and otherwise
+uses `mission.max_duration_s`. Delegation first limits the child lifetime
+to the parent's remaining time, then applies the same ceiling. Earlier
+expiry and mission budgets still apply. Issuing a new passport does not
+change the age checks on historical receipts.
+
+If the AAT grant's remaining lifetime and the Mission Declaration's
+`max_duration_s` both exceed 30 days, the proxy refuses session start
+with the passport lifetime error instead of shortening the lifetime.
+The separate Biscuit issuer has no 30-day ceiling at issuance, but its
+verifier applies the same 30-day window to block issue times by default
+(#528).
 
 ## Biscuit JWT-SVID holder binding is server-pinned but still bearer evidence
 

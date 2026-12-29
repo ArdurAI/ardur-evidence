@@ -2,7 +2,7 @@
 title: "Ardur Coverage Map"
 description: "**The single source of truth for what Ardur captures and what it does not.**"
 source_path: "docs/coverage-map.md"
-source_sha256: "5e784e457bbe5572cbecc125cf42e04178467b4330b59a66e3ddf20c730edcbb"
+source_sha256: "17a6e2ac2425cfda37b9c5b8a98f5ff90b0c7a3766fb2d7a3906c491619950a3"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -28,13 +28,24 @@ Last updated: 2026-08-08. Current shipping version: v0.1 (tool-call boundary). T
 
 ## What Ardur captures today (v0.1)
 
+The hook refuses tools without an Ardur description before checking mission rules or asking for approval, except that names starting with `mcp__` keep their existing MCP handling.
+
 | Source | Coverage | Receipt fields |
 |---|---|---|
 | Claude Code `Read` tool | Full — file path, content digest (SHA-256), size, exit code | `tool=Read`, `target=<path>`, `arguments_hash`, `invocation_digest` |
+| `NotebookRead` | Notebook read request with the supplied notebook path | `tool=NotebookRead`, `target=<notebook_path>`, `action_class=read` |
+| `LS` | Directory listing request with the supplied directory path | `tool=LS`, `target=<path>`, `action_class=read` |
 | Claude Code `Edit` / `MultiEdit` tool | Full — path, old/new strings, exit | `tool=Edit\|MultiEdit`, `target=<path>` |
 | Claude Code `Write` tool | Full — path, full content digest | `tool=Write`, `target=<path>`, response digest |
 | Claude Code `Glob` / `Grep` tool | Tool-call boundary — pattern/search args and response digest; host-reported result/count metadata can be truncated or incomplete when count metadata is absent or marked incomplete | `tool=Glob\|Grep`, search args, response digest |
 | Claude Code `Bash` tool | **Command string only** — *not* the subprocess effects (see "What is *not* captured" below) | `tool=Bash`, `target=<command-string>` |
+| `BashOutput` | Request to read shell output, with the shell ID when supplied | `tool=BashOutput`, `resource_family=shell`, `side_effect_class=none` |
+| `KillShell` | Request to stop a shell, with the shell ID when supplied. The request alone does not confirm termination. | `tool=KillShell`, `resource_family=shell`, `side_effect_class=state_change` |
+| `TodoWrite` | Local task list update. The target excludes task text. | `tool=TodoWrite`, `target=todos`, `side_effect_class=none` |
+| `AskUserQuestion` | Session question with a fixed target that excludes the question text. | `target=askuserquestion`, `side_effect_class=none` |
+| `EnterPlanMode` / `ExitPlanMode` | Session planning mode change. | `target=enterplanmode` / `exitplanmode`, `side_effect_class=none` |
+| `TaskCreate` / `TaskUpdate` | Session task list changes with fixed targets that exclude task text. | `target=taskcreate` / `taskupdate`, `side_effect_class=none` |
+| `TaskGet` / `TaskList` | Reads of the session's own tasks. | `target=taskget` / `tasklist`, `side_effect_class=none` |
 | Claude Code `WebFetch` / `WebSearch` | Full — URL, response digest | `tool=WebFetch\|WebSearch`, `target=<url>` |
 | Claude Code `Task` (subagent dispatch) | Full — parent intent, child trace id, prompt | `tool=Task`, plus `SubagentStart` / `SubagentStop` lifecycle receipts |
 | Claude Code MCP tool calls (`mcp__server__tool`) | Full at the call boundary — name, args, response digest. Downstream effects of the MCP server are out of scope. | `tool=mcp__<server>__<name>` |

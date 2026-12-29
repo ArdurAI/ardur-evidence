@@ -117,6 +117,524 @@ def test_direct_hook_enforces_cumulative_signed_tool_call_budget(tmp_path, monke
     )
 
 
+def test_multiedit_receipt_and_edit_share_filesystem_write_limit(tmp_path, monkeypatch):
+    from vibap.claude_code_hook import handle_pre_tool_use
+    from vibap.receipt import verify_chain
+
+    private_key, public_key = generate_keypair(keys_dir=tmp_path)
+    mission = MissionPassport(
+        agent_id="editor",
+        mission="Allow one file edit",
+        allowed_tools=["MultiEdit", "Edit"],
+        resource_scope=["src/*"],
+        max_tool_calls_per_class={"filesystem_write": 1},
+    )
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private_key))
+    chain_dir = tmp_path / "chains"
+    monkeypatch.setenv("ARDUR_CC_HOOK_DIR", str(chain_dir))
+    path = "src/main.py"
+    edit = {"old_string": "foo", "new_string": "bar"}
+    first = handle_pre_tool_use(
+        _pre_hook_input(
+            tool_name="MultiEdit",
+            tool_input={"file_path": path, "edits": [edit]},
+            suffix="multi",
+        ),
+        keys_dir=tmp_path,
+    )
+    (journal,) = chain_dir.rglob("receipts.jsonl")
+    tokens = journal.read_text(encoding="utf-8").splitlines()
+    (claim,) = verify_chain(tokens, public_key)
+    assert claim["target"] == path
+    assert claim["side_effect_class"] == "filesystem_write"
+    assert claim["budget_delta"]["amount"] == 1
+    assert first["continue"] is True
+
+    second = handle_pre_tool_use(
+        _pre_hook_input(
+            tool_name="Edit", tool_input={"file_path": path, **edit}, suffix="single"
+        ),
+        keys_dir=tmp_path,
+    )
+    reason = _deny_reason(second)
+    assert "per-class budget exhausted for 'filesystem_write': 1/1" in reason
+
+
+def _forbid_policy(rule_id: str, **predicates: str) -> dict[str, Any]:
+    rules = [{"id": rule_id, "forbid_when": predicates}]
+    canonical = json.dumps(rules, sort_keys=True, separators=(",", ":"))
+    return {
+        "backend": "forbid_rules",
+        "label": "profile-forbid-rules",
+        "policy_inline": "",
+        "policy_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "data_inline": rules,
+    }
+
+
+def _tool_hook(tmp_path, monkeypatch, *, mode=None, **limits):
+    from vibap.claude_code_hook import handle_pre_tool_use
+    from vibap.receipt import verify_chain
+
+    private_key, public_key = generate_keypair(keys_dir=tmp_path)
+    mission = MissionPassport(
+        agent_id="tester",
+        cwd=str(tmp_path),
+        resource_scope=[str(tmp_path), f"{tmp_path}/*"] if mode else ["**"],
+        **(mode or {"mission": "Check tool descriptions", "allowed_tools": ["*"]}),
+        **limits,
+    )
+    chains = tmp_path / "chains"
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private_key))
+    monkeypatch.setenv("ARDUR_CC_HOOK_DIR", str(chains))
+
+    def call(tool, **inputs):
+        event = _pre_hook_input(tool_name=tool, tool_input=inputs, suffix=tool)
+        event["cwd"] = str(tmp_path)
+        return handle_pre_tool_use(event, keys_dir=tmp_path)
+
+    def receipts():
+        (journal,) = chains.rglob("receipts.jsonl")
+        tokens = journal.read_text(encoding="utf-8").splitlines()
+        return verify_chain(tokens, public_key)
+
+    return call, receipts
+
+
+def test_network_reads_do_not_permit_process_launch(tmp_path, monkeypatch):
+    call, _ = _tool_hook(
+        tmp_path, monkeypatch, allowed_side_effect_classes=["none", "network_read"]
+    )
+    reason = _deny_reason(call("Bash", command="echo test"))
+    assert "side_effect_class 'process_launch' not in allowed" in reason
+
+
+@pytest.mark.parametrize("effects", [["none", "network_read"], ["none"]])
+def test_session_helpers_need_no_network_read(tmp_path, monkeypatch, effects):
+    call, _ = _tool_hook(tmp_path, monkeypatch, allowed_side_effect_classes=effects)
+    for tool in ("AskUserQuestion", "TaskCreate"):
+        assert call(tool)["continue"] is True
+
+
+def _missing_description(tool):
+    return (
+        f"tool '{tool}' has no Ardur description in this version; "
+        "update Ardur, or remove the tool from the session"
+    )
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "Monitor"])
+@pytest.mark.parametrize("effects", [[], ["none", "network_read"]])
+def test_undescribed_commands_are_refused(tmp_path, monkeypatch, tool, effects):
+    call, _ = _tool_hook(tmp_path, monkeypatch, allowed_side_effect_classes=effects)
+    reason = _deny_reason(call(tool, command="cat private/key"))
+    assert reason == f"ardur: blocked - {_missing_description(tool)}"
+
+
+@pytest.mark.parametrize("tool", ["REPL", "Workflow", "CronCreate", "SomeFutureTool"])
+def test_wildcard_refuses_undescribed_tool(tmp_path, monkeypatch, tool):
+    call, _ = _tool_hook(tmp_path, monkeypatch)
+    assert _deny_reason(call(tool)) == f"ardur: blocked - {_missing_description(tool)}"
+
+
+def test_explicit_tool_name_does_not_supply_a_description(tmp_path, monkeypatch):
+    mode = {"mission": "Check tool descriptions", "allowed_tools": ["REPL"]}
+    call, receipts = _tool_hook(tmp_path, monkeypatch, mode=mode)
+    expected = (
+        _missing_description("REPL") + " (naming it in the mission is not enough)"
+    )
+    assert _deny_reason(call("REPL")) == f"ardur: blocked - {expected}"
+    assert receipts()[0]["reason"] == expected
+
+
+def test_refusal_cleans_tool_name(tmp_path, monkeypatch):
+    call, receipts = _tool_hook(tmp_path, monkeypatch)
+    name = "A\nB\x1bC\x00D'E\"F"
+    expected = _missing_description("A?B?C?D?E?F")
+    assert _deny_reason(call(name)) == f"ardur: blocked - {expected}"
+    assert receipts()[0]["reason"] == expected
+
+
+@pytest.mark.parametrize("name", ["a\tb.txt", "a\nb.txt", "a\\b.txt"])
+def test_unreadable_project_path_reason(tmp_path, monkeypatch, name):
+    mode = {"mission": "Read project files", "allowed_tools": ["Read"]}
+    call, receipts = _tool_hook(tmp_path, monkeypatch, mode=mode)
+    reason = (
+        "Ardur's folder check cannot read this path "
+        "(for example a tab, a newline or a backslash in it)"
+    )
+    output = call("Read", file_path=str(tmp_path / name))
+    assert _deny_reason(output) == f"ardur: blocked - {reason}"
+    (claim,) = receipts()
+    assert claim["verdict"] == "violation"
+    assert claim["reason"] == reason
+
+
+def test_refusals_report_governance_observations(tmp_path, monkeypatch):
+    from vibap.claude_code_report import build_claude_code_report
+    from vibap.posture_index import build_posture_index
+
+    mode = {"mission": "Work here", "allowed_tools": ["*"]}
+    call, receipts = _tool_hook(tmp_path, monkeypatch, mode=mode)
+    assert call("Read", file_path="notes.txt")["continue"] is True
+    outside = str(tmp_path.parent / "outside.txt")
+    assert "resource_scope" in _deny_reason(call("Write", file_path=outside))
+    tools = ["PowerShell", "Monitor"]
+    for tool in tools:
+        reason = _deny_reason(call(tool))
+        assert reason == f"ardur: blocked - {_missing_description(tool)}"
+    for tool, claim in zip(tools, receipts()[2:], strict=True):
+        assert claim["tool"] == tool
+        assert claim["verdict"] == "violation"
+        assert claim["target"] == "<unknown>"
+        assert claim["action_class"] == "observe"
+        assert claim["resource_family"] == "governance"
+        assert claim["side_effect_class"] == "none"
+        assert claim["reason"] == _missing_description(tool)
+        assert claim["budget_delta"]["amount"] == 0
+
+    chains = tmp_path / "chains"
+    report = build_claude_code_report(chain_dir=chains, keys_dir=tmp_path)
+    chain = report["chains"][0]
+    for counts in (report["totals"], chain):
+        assert counts["verdicts"] == {"compliant": 1, "violation": 3}
+        assert "invoke" not in counts["action_classes"]
+        assert "network_read" not in counts["side_effect_classes"]
+    for tool, item in zip(tools, chain["actions"][2:], strict=True):
+        assert item["request"]["tool"] == tool
+        assert item["policies"] == [{"backend": "native", "decision": "Deny"}]
+        assert item["explanation"] == "blocked by configured policy (policy_denied)"
+
+    posture = build_posture_index(receipts=chains, keys_dir=tmp_path)
+    assert posture["summary"]["policy_verdict_counts"] == {
+        "allow": 1,
+        "deny": 3,
+        "unknown": 0,
+    }
+
+
+def test_builtin_modes_refuse_undescribed_tool(tmp_path, monkeypatch):
+    from vibap.cli import CLAUDE_CODE_PROTECT_MODES
+
+    for name, mode in CLAUDE_CODE_PROTECT_MODES.items():
+        call, _ = _tool_hook(tmp_path / name, monkeypatch, mode=mode)
+        assert _deny_reason(call("SomeFutureTool", file_path="notes.txt"))
+
+
+def test_unknown_refusal_preserves_budget_and_mcp_access(tmp_path, monkeypatch):
+    call, receipts = _tool_hook(tmp_path, monkeypatch, max_tool_calls=1)
+    assert "has no Ardur description" in _deny_reason(call("REPL"))
+    assert call("mcp__x__y")["continue"] is True
+    assert "budget exceeded" in _deny_reason(call("Read", file_path="notes.txt"))
+    refused, allowed, _ = receipts()
+    assert refused["verdict"] == "violation"
+    assert refused["reason"] == _missing_description("REPL")
+    assert refused["public_denial_reason"] == "policy_denied"
+    assert refused["policy_decisions"] == [
+        {"backend": "native", "decision": "Deny", "reason": refused["reason"]}
+    ]
+    assert refused["budget_delta"]["amount"] == 0
+    assert refused["budget_remaining"] == {"tool_calls": 1}
+    assert allowed["side_effect_class"] == "network_read"
+    assert allowed["budget_remaining"] == {"tool_calls": 0}
+
+
+def _hook_with_child(tmp_path, monkeypatch, limit=4):
+    from vibap.claude_code_hook import handle_subagent_start
+
+    policy = tmp_path / "child-policies.json"
+    _write_child_policy_registry(
+        policy,
+        agent_type="Explore",
+        allowed_tools=["Read"],
+        resource_scope=[f"{tmp_path}/*"],
+        max_tool_calls=2,
+    )
+    monkeypatch.setenv("ARDUR_CC_CHILD_POLICY_FILE", str(policy))
+    call, receipts = _tool_hook(
+        tmp_path,
+        monkeypatch,
+        mode={"mission": "Delegate reads", "allowed_tools": ["Agent", "Read"]},
+        max_tool_calls=limit,
+        delegation_allowed=True,
+        max_delegation_depth=1,
+    )
+    assert call("Agent", subagent_type="Explore")["continue"] is True
+    child = {
+        "session_id": "personal-firewall-test",
+        "agent_id": "child",
+        "agent_type": "Explore",
+    }
+    handle_subagent_start(
+        {**child, "hook_event_name": "SubagentStart"}, keys_dir=tmp_path
+    )
+    binding = receipts()[-1]["measurements"]["claude_code"]["authority_binding"]
+    assert binding["binding_state"] == "bound"
+    return call, receipts, child
+
+
+@pytest.mark.parametrize("limit", [3, 4])
+def test_unknown_refusal_includes_child_reservation(tmp_path, monkeypatch, limit):
+    from vibap.claude_code_hook import handle_subagent_stop
+
+    call, receipts, child = _hook_with_child(tmp_path, monkeypatch, limit)
+    assert "has no Ardur description" in _deny_reason(call("REPL"))
+    handle_subagent_stop(
+        {**child, "hook_event_name": "SubagentStop"}, keys_dir=tmp_path
+    )
+    assert "has no Ardur description" in _deny_reason(call("REPL"))
+    dispatch, _, live, stop, closed = receipts()
+    assert dispatch["budget_delta"]["reserved_total"] == 2
+    binding = stop["measurements"]["claude_code"]["authority_binding"]
+    assert binding["binding_state"] == "closed"
+    for refused in (live, closed):
+        assert refused["grant_id"] == dispatch["grant_id"]
+        delta = refused["budget_delta"]
+        assert delta["amount"] == 0
+        assert delta["reserved_total"] == 2
+        assert refused["budget_remaining"] == {"tool_calls": limit - 3}
+
+
+def test_unknown_refusal_uses_bound_child_budget(tmp_path, monkeypatch):
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    _, receipts, child = _hook_with_child(tmp_path, monkeypatch)
+    for tool in ("REPL", "Write"):
+        inputs = {"file_path": str(tmp_path / "notes.txt")} if tool == "Write" else {}
+        event = _pre_hook_input(tool_name=tool, tool_input=inputs, suffix=tool)
+        reason = _deny_reason(handle_pre_tool_use({**event, **child}, keys_dir=tmp_path))
+        if tool == "REPL":
+            assert reason == f"ardur: blocked - {_missing_description(tool)}"
+    dispatch, start, refused, ordinary = receipts()
+    binding = start["measurements"]["claude_code"]["authority_binding"]
+    assert refused["actor"] == ordinary["actor"] == "claude-code:Explore"
+    assert refused["grant_id"] == ordinary["grant_id"] == binding["child_grant_id"]
+    assert refused["grant_id"] != dispatch["grant_id"]
+    assert refused["measurements"]["claude_code"]["authority_binding"] == (
+        ordinary["measurements"]["claude_code"]["authority_binding"]
+    )
+    assert refused["budget_remaining"] == ordinary["budget_remaining"]
+    assert refused["budget_remaining"] == {"tool_calls": 2}
+    for field in ("amount", "used_total", "reserved_total"):
+        assert refused["budget_delta"][field] == ordinary["budget_delta"][field] == 0
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty", "malformed", "unknown"])
+def test_unknown_refusal_with_bad_child_binding(tmp_path, monkeypatch, fault):
+    from vibap.claude_code_children import CHILD_BINDING_FILENAME
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    _, receipts, child = _hook_with_child(tmp_path, monkeypatch)
+    (path,) = (tmp_path / "chains").rglob(CHILD_BINDING_FILENAME)
+    if fault == "missing":
+        path.unlink()
+    elif fault == "unknown":
+        state = json.loads(path.read_text())
+        (record,) = state["reservations"].values()
+        record["handle"] = "ardur_child_" + "z" * 43
+        path.write_text(json.dumps(state))
+    else:
+        path.write_text("" if fault == "empty" else "{")
+    event = _pre_hook_input(tool_name="REPL", tool_input={}, suffix="child")
+    output = handle_pre_tool_use({**event, **child}, keys_dir=tmp_path)
+    assert _deny_reason(output) == f"ardur: blocked - {_missing_description('REPL')}"
+    dispatch, _, refused = receipts()
+    assert refused["actor"] == dispatch["actor"]
+    assert refused["grant_id"] == dispatch["grant_id"]
+    assert refused["reason"] == _missing_description("REPL")
+    assert refused["budget_delta"]["amount"] == 0
+
+
+def test_unknown_tool_precedes_child_resolution_and_policy(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from vibap import claude_code_children, claude_code_hook
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unexpected child or policy work for an undescribed tool")
+
+    call, receipts, _ = _hook_with_child(tmp_path, monkeypatch)
+    runtime = claude_code_children.ClaudeChildRuntime
+    broken_binding = Mock(side_effect=RuntimeError("child lookup failed"))
+    monkeypatch.setattr(runtime, "resolve_child", broken_binding)
+    monkeypatch.setattr(runtime, "authorize_child_tool", unexpected)
+    monkeypatch.setattr(claude_code_hook, "_evaluate_composed_policy", unexpected)
+    assert "has no Ardur description" in _deny_reason(call("Workflow"))
+    event = _pre_hook_input(tool_name="Workflow", tool_input={}, suffix="child")
+    event["agent_id"] = "child"
+    result = claude_code_hook.handle_pre_tool_use(event, keys_dir=tmp_path)
+    assert "has no Ardur description" in _deny_reason(result)
+    broken_binding.assert_called_once_with(session_id=event["session_id"], agent_id="child")
+    assert receipts()[-1]["grant_id"] == receipts()[0]["grant_id"]
+
+
+def test_unknown_tool_post_events_record_observations(tmp_path, monkeypatch):
+    from vibap.claude_code_hook import (
+        handle_post_tool_use,
+        handle_post_tool_use_failure,
+    )
+
+    _, receipts = _tool_hook(tmp_path, monkeypatch)
+    event = _pre_hook_input(tool_name="REPL", tool_input={}, suffix="post")
+    event.update(hook_event_name="PostToolUse", tool_response={"result": "ok"})
+    assert handle_post_tool_use(event, keys_dir=tmp_path)["continue"] is True
+    event.update(hook_event_name="PostToolUseFailure", error="cancelled")
+    failure = handle_post_tool_use_failure(event, keys_dir=tmp_path)
+    assert failure["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
+    post, failed = receipts()
+    assert post["reason"] == "post-call observation"
+    assert failed["reason"] == "post-call failure observation"
+    assert post["result_hash"] and failed["result_hash"]
+
+
+def _edit_hook(tmp_path, monkeypatch, policy):
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "secrets").mkdir()
+    keys = tmp_path / "keys"
+    private_key, _ = generate_keypair(keys_dir=keys)
+    mission = MissionPassport(
+        agent_id="editor",
+        mission="Edit project files",
+        allowed_tools=["Read", "Edit", "MultiEdit", "Write"],
+        resource_scope=[str(project), f"{project}/*"],
+        cwd=str(project),
+        additional_policies=[policy],
+    )
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private_key))
+    monkeypatch.setenv("ARDUR_CC_HOOK_DIR", str(tmp_path / "chains"))
+
+    def call(tool_name: str, path: str) -> dict[str, Any]:
+        edit = {"old_string": "foo", "new_string": "bar"}
+        changes = {"edits": [edit]} if tool_name == "MultiEdit" else edit
+        return handle_pre_tool_use(
+            _pre_hook_input(
+                tool_name=tool_name,
+                tool_input={"file_path": str(project / path), **changes},
+                suffix=f"{tool_name}-{Path(path).name}",
+            ),
+            keys_dir=keys,
+        )
+
+    return call
+
+
+def test_multiedit_and_edit_respect_target_matches(tmp_path, monkeypatch):
+    policy = _forbid_policy("no_secrets", target_matches="secrets/")
+    call = _edit_hook(tmp_path, monkeypatch, policy)
+
+    for tool in ("Edit", "MultiEdit"):
+        assert "no_secrets" in _deny_reason(call(tool, "secrets/keys.txt"))
+    assert call("MultiEdit", "notes.txt")["continue"] is True
+
+
+def test_multiedit_and_edit_respect_cedar_filesystem_write(tmp_path, monkeypatch):
+    pytest.importorskip("cedarpy")
+    source = (
+        "forbid(principal, action, resource) when "
+        '{ context.side_effect_class == "filesystem_write" };'
+    )
+    policy = {
+        "backend": "cedar",
+        "policy_inline": source,
+        "policy_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+    }
+    call = _edit_hook(tmp_path, monkeypatch, policy)
+
+    for tool in ("Edit", "MultiEdit"):
+        assert "matched:" in _deny_reason(call(tool, "notes.txt"))
+
+
+def test_multiedit_respects_write_action_class(tmp_path, monkeypatch):
+    policy = _forbid_policy("no_writes", action_class="write")
+    call = _edit_hook(tmp_path, monkeypatch, policy)
+
+    assert "no_writes" in _deny_reason(call("MultiEdit", "notes.txt"))
+
+
+@pytest.mark.parametrize(
+    "tool,field,relative_path",
+    [
+        ("NotebookRead", "notebook_path", "notes.ipynb"),
+        ("LS", "path", "reports"),
+    ],
+)
+def test_path_reads_respect_target_matches(
+    tmp_path, monkeypatch, tool, field, relative_path
+):
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    project = tmp_path / "project"
+    (project / "secrets").mkdir(parents=True)
+    private_key, _ = generate_keypair(keys_dir=tmp_path)
+    mission = MissionPassport(
+        agent_id="reader",
+        mission="Read project files",
+        allowed_tools=[tool],
+        resource_scope=[str(project), f"{project}/*"],
+        cwd=str(project),
+        additional_policies=[_forbid_policy("no_secrets", target_matches="secrets/")],
+    )
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private_key))
+    monkeypatch.setenv("ARDUR_CC_HOOK_DIR", str(tmp_path / "chains"))
+
+    def call(directory: Path) -> dict[str, Any]:
+        return handle_pre_tool_use(
+            _pre_hook_input(
+                tool_name=tool,
+                tool_input={field: str(directory / relative_path)},
+                suffix=directory.name,
+            ),
+            keys_dir=tmp_path,
+        )
+
+    denied = call(project / "secrets")
+    assert "hookSpecificOutput" in denied, denied
+    assert "no_secrets" in _deny_reason(denied)
+    assert call(project)["continue"] is True
+
+
+def test_none_only_mission_permits_todowrite_and_denies_write_and_websearch(
+    tmp_path, monkeypatch
+):
+    from vibap.claude_code_hook import handle_pre_tool_use
+
+    private_key, _ = generate_keypair(keys_dir=tmp_path)
+    mission = MissionPassport(
+        agent_id="editor",
+        mission="Update the task list locally",
+        allowed_tools=["TodoWrite", "Write", "WebSearch"],
+        allowed_side_effect_classes=["none"],
+        resource_scope=[str(tmp_path), f"{tmp_path}/*"],
+        cwd=str(tmp_path),
+    )
+    monkeypatch.setenv("ARDUR_MISSION_PASSPORT", issue_passport(mission, private_key))
+    monkeypatch.setenv("ARDUR_CC_HOOK_DIR", str(tmp_path / "chains"))
+    todo = handle_pre_tool_use(
+        _pre_hook_input(tool_name="TodoWrite", tool_input={"todos": []}, suffix="todo"),
+        keys_dir=tmp_path,
+    )
+    assert todo.get("continue") is True, todo
+    write = handle_pre_tool_use(
+        _pre_hook_input(
+            tool_name="Write",
+            tool_input={"file_path": str(tmp_path / "notes.txt"), "content": "notes"},
+            suffix="write",
+        ),
+        keys_dir=tmp_path,
+    )
+    assert "side_effect_class 'filesystem_write' not in allowed" in _deny_reason(write)
+    search = handle_pre_tool_use(
+        _pre_hook_input(
+            tool_name="WebSearch", tool_input={"query": "notes"}, suffix="search"
+        ),
+        keys_dir=tmp_path,
+    )
+    assert "side_effect_class 'network_read' not in allowed" in _deny_reason(search)
+
+
 def test_direct_hook_denies_workspace_symlink_escape_and_signs_violation(
     tmp_path, monkeypatch
 ):

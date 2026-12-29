@@ -73,6 +73,14 @@ def _read_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _notebook_read_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    return _read_mapping({"file_path": tool_input.get("notebook_path")})
+
+
+def _ls_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    return _read_mapping({"file_path": tool_input.get("path")})
+
+
 def _filesystem_write_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
     """Shared mapping for Write and Edit. Both are bounded filesystem
     writes with ``file_path`` as the target.
@@ -129,6 +137,67 @@ def _bash_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
         "instruction_bearing": True,
         "budget_delta": 5,
     }
+
+
+def _shell_target(tool_input: Mapping[str, Any], id_field: str) -> str:
+    return (
+        _safe_str(tool_input.get(id_field)).strip()
+        or _safe_str(tool_input.get("id")).strip()
+        or _UNKNOWN_TARGET
+    )
+
+
+def _bash_output_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "action_class": "read",
+        "target": _shell_target(tool_input, "bash_id"),
+        "resource_family": "shell",
+        "content_class": "user_input",
+        "content_provenance": _PROVENANCE,
+        "side_effect_class": "none",
+        "visibility": _VISIBILITY_FULL,
+        "sensitivity": "low",
+        "instruction_bearing": False,
+        "budget_delta": 1,
+    }
+
+
+def _kill_shell_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "action_class": "invoke",
+        "target": _shell_target(tool_input, "shell_id"),
+        "resource_family": "shell",
+        "content_class": "user_input",
+        "content_provenance": _PROVENANCE,
+        "side_effect_class": "state_change",
+        "visibility": _VISIBILITY_FULL,
+        "sensitivity": "high",
+        "instruction_bearing": False,
+        "budget_delta": 5,
+    }
+
+
+def _todo_write_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    # Missions that restrict side effects must keep the agent's to-do list available. internal_write covers real file writes.
+    return {
+        "action_class": "invoke",
+        "target": "todos",
+        "resource_family": "agent",
+        "content_class": "user_input",
+        "content_provenance": _PROVENANCE,
+        "side_effect_class": "none",
+        "visibility": _VISIBILITY_FULL,
+        "sensitivity": "low",
+        "instruction_bearing": False,
+        "budget_delta": 1,
+    }
+
+
+def _session_mapper(target: str) -> ToolMapper:
+    def mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
+        return {**_todo_write_mapping(tool_input), "target": target}
+
+    return mapping
 
 
 def _agent_dispatch_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
@@ -231,17 +300,45 @@ def _mcp_fallback_mapping(tool_input: Mapping[str, Any]) -> dict[str, Any]:
 
 _TOOL_MAPPERS: dict[str, ToolMapper] = {
     "Read": _read_mapping,
+    "NotebookRead": _notebook_read_mapping,
+    "LS": _ls_mapping,
     "Write": _filesystem_write_mapping,
     "Edit": _filesystem_write_mapping,
+    "MultiEdit": _filesystem_write_mapping,
     "Glob": _filesystem_search_mapping,
     "Grep": _filesystem_search_mapping,
     "Bash": _bash_mapping,
+    "BashOutput": _bash_output_mapping,
+    "KillShell": _kill_shell_mapping,
+    "TodoWrite": _todo_write_mapping,
+    "AskUserQuestion": _session_mapper("askuserquestion"),
+    "EnterPlanMode": _session_mapper("enterplanmode"),
+    "ExitPlanMode": _session_mapper("exitplanmode"),
+    "TaskCreate": _session_mapper("taskcreate"),
+    "TaskGet": _session_mapper("taskget"),
+    "TaskList": _session_mapper("tasklist"),
+    "TaskUpdate": _session_mapper("taskupdate"),
     "Task": _agent_dispatch_mapping,
     "Agent": _agent_dispatch_mapping,
     "WebFetch": _webfetch_mapping,
     "WebSearch": _websearch_mapping,
     "NotebookEdit": _notebook_edit_mapping,
 }
+
+
+def has_tool_description(tool_name: str) -> bool:
+    return tool_name in _TOOL_MAPPERS or tool_name.startswith("mcp__")
+
+
+def display_tool_name(name: str, *, quoted: bool = False) -> str:
+    clean = "".join(
+        c if c.isprintable() and c not in "'\"‘’“”" else "?" for c in name[:64]
+    )
+    if len(name) > 64:
+        clean += "…"
+    if quoted:
+        clean = f"'{clean}'"
+    return f"{clean} ({len(name)} characters)" if len(name) > 64 else clean
 
 
 def map_tool_call(*, tool_name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
