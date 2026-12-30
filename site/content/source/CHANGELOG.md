@@ -2,7 +2,7 @@
 title: "Changelog"
 description: "All notable changes to Ardur will be documented in this file."
 source_path: "CHANGELOG.md"
-source_sha256: "748cee9daf95dfed71c8165962457369d3e01b40c1f359780b307aa7690a7395"
+source_sha256: "bef31e98ab2c1e485b8b142332639048cc4b2ddf2471aeb40832d8d9ba43ef8a"
 weight: 100
 maturity: ["public-now"]
 claim_types: ["documentation"]
@@ -20,6 +20,8 @@ This page is generated from the public repository source file. Edit the source f
 All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
+
+## [0.3.3] — 2026-12-30
 
 ### Security
 - The Claude Code hook now checks more paths in Bash commands and complete
