@@ -1,6 +1,7 @@
 """Claude Code folder decisions at the native policy boundary."""
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -9,8 +10,9 @@ from vibap.hook_scope import HookScope
 from vibap.native_checks import _check_resource_scope
 
 
-def denials(root, tool, args, *, extra=(), protected=False):
-    claims = {"cwd": str(root), "resource_scope": [str(root), f"{root}/*", *extra]}
+def denials(root, tool, args, *, extra=(), protected=False, include_project=True):
+    scope = [str(root), f"{root}/*"] if include_project else []
+    claims = {"cwd": str(root), "resource_scope": [*scope, *extra]}
     if protected:
         claims["hook_protect"] = {}
     arguments = map_tool_call(tool_name=tool, tool_input=args)
@@ -129,6 +131,125 @@ def test_separate_pattern_grant(project):
     assert not denials(project, "Read", {"file_path": path}, extra=[grant])
     assert not denials(project, "Bash", {"command": f"ls {path}"}, extra=[grant])
     assert not denials(project, "mcp__files__read", {"path": path}, extra=[grant])
+
+
+@pytest.fixture(params=["file", "symlink", "hardlink", "missing file", "missing folder", "~", "$HOME"])
+def supplemental_grant(project, request):
+    kind = request.param
+    if kind in ("file", "symlink", "hardlink", "missing file"):
+        file = project.parent / "config.json"
+        neighbour = f"{file}.bak"
+        if kind == "file":
+            file.touch()
+        elif kind in ("symlink", "hardlink"):
+            target = project.parent / "original.json"
+            target.touch()
+            if kind == "symlink":
+                file.symlink_to(target)
+            else:
+                file.hardlink_to(target)
+                neighbour = str(target)
+        grant = path = str(file)
+    elif kind == "missing folder":
+        grant = f"{project.parent}/out/*"
+        path = f"{project.parent}/out/note"
+        neighbour = f"{project.parent}/out2/note"
+    else:
+        grant = f"{kind}/shared/*"
+        path = str(Path.home() / "shared/note")
+        neighbour = str(Path.home() / "shared2/note")
+    return kind, grant, path, neighbour
+
+
+@pytest.mark.parametrize("tool, field", [
+    ("Read", "file_path"), ("Edit", "file_path"), ("Glob", "path"),
+    ("Glob", "pattern"), ("Grep", "glob"), ("Bash", "command"), ("mcp__files__read", "path"),
+])
+def test_supplemental_grant(project, supplemental_grant, tool, field):
+    kind, grant, path, neighbour = supplemental_grant
+
+    def check(value):
+        args = {"pattern": "text"} if tool == "Grep" else {}
+        if tool == "Glob" and field == "path":
+            args["pattern"] = "*"
+        args[field] = f"cat {value}" if tool == "Bash" else value
+        return denials(project, tool, args, extra=[grant])
+
+    # The original scan rejects a wildcard search rooted at an exact file
+    # and checks the parent of a symlink used as a search pattern.
+    if (tool == "Glob" and field == "path" and grant == path) or (
+        field in ("pattern", "glob") and kind == "symlink"
+    ):
+        assert check(path)
+    else:
+        assert not check(path)
+    assert check(neighbour)
+
+
+@pytest.mark.parametrize("tool, field", [
+    ("Read", "file_path"), ("Edit", "file_path"), ("Glob", "path"), ("Grep", "path"),
+])
+def test_supplemental_grant_alone(project, supplemental_grant, tool, field):
+    kind, grant, path, neighbour = supplemental_grant
+
+    def check(value):
+        args = {"pattern": "."} if field == "path" else {}
+        args[field] = value
+        return denials(project, tool, args, extra=[grant], include_project=False)
+
+    # Without a projected base, the original scan checks the combined path:pattern.
+    if field == "path" and kind in ("hardlink", "missing file"):
+        assert check(path)
+    else:
+        assert not check(path)
+    assert check(neighbour)
+
+
+def test_supplemental_search_paths(project, supplemental_grant):
+    from vibap.hook_scope import OutsideScope, _ClaudeFolders
+
+    _, grant, path, neighbour = supplemental_grant
+    cwd = str(project)
+    folders = _ClaudeFolders.from_scope([cwd, f"{cwd}/*", grant], cwd, cwd)
+    # The folder check must pass both forms through to the original scan.
+    folders.check(path, cwd)
+    folders.check_selector(path, project)
+    with pytest.raises(OutsideScope):
+        folders.check(neighbour, cwd)
+    with pytest.raises(OutsideScope):
+        folders.check_selector(neighbour, project)
+
+
+def test_relative_missing_folder_grant(project):
+    grant = f"{project.parent}/out/*"
+    assert not denials(project, "Bash", {"command": "cat '../out/r.txt'"}, extra=[grant])
+    assert denials(project, "Bash", {"command": "cat '../out2/r.txt'"}, extra=[grant])
+
+
+def test_home_operand_outside_project(project):
+    extra = ["~/shared/*", str(project / "docs")]
+
+    def check(command):
+        return denials(project, "Bash", {"command": command}, extra=extra, include_project=False)
+
+    assert not check("cat ~/shared/f.json")
+    assert check("cat ~/shared2/f.json")
+
+
+@pytest.mark.parametrize("prefix", ["~", "$HOME"])
+def test_home_grant_classification(project, prefix, monkeypatch):
+    from vibap import hook_scope
+
+    def unavailable(value, *, pattern):
+        raise hook_scope.OutsideScope
+
+    grant = f"{prefix}/*"
+    cwd = str(project)
+    folders = hook_scope._ClaudeFolders.from_scope([grant], cwd, cwd)
+    assert folders.local == [f"{Path.home()}/*"]
+    monkeypatch.setattr(hook_scope, "expand_path", unavailable)
+    folders = hook_scope._ClaudeFolders.from_scope([grant], cwd, cwd)
+    assert folders.other == [grant]
 
 
 def test_missing_folder_before_project(project):

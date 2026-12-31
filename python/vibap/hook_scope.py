@@ -488,15 +488,23 @@ class _ClaudeFolders:
             if not isinstance(grant, str):
                 supplemental = True
                 continue
+            if home_reference(grant):
+                supplemental = True
+                try:
+                    grant = expand_path(grant, pattern=True)
+                except (OutsideScope, OSError, ValueError):
+                    other.append(grant)
+                    continue
             project = grant in (cwd, f"{cwd}/*")
             root = grant if grant == cwd else grant.removesuffix("/*") or "/"
-            if not root.startswith("/") or ".." in Path(root).parts or (
-                not project and any(c in root for c in "*?[")
+            if (
+                not root.startswith("/")
+                or ".." in Path(root).parts
+                or (not project and any(c in root for c in "*?["))
+                or not Path(root).is_dir()
             ):
+                # Leave matching non-directory grants to the original scan.
                 other.append(grant)
-                supplemental = True
-                continue
-            if not Path(root).is_dir():
                 supplemental = True
                 continue
             if project and any(c in root for c in "*?["):
@@ -505,16 +513,34 @@ class _ClaudeFolders:
             local.append(grant + "/." if grant == cwd and grant.endswith("/*") else grant)
         return cls(local, other, supplemental, host_cwd)
 
+    def _matches_other(self, value: str, cwd: str | None) -> bool:
+        """A match defers to the original scan, which still checks the call."""
+        if not self.other:
+            return False
+        names = {value}
+        if os.path.isabs(value) or (cwd and os.path.isabs(cwd)):
+            names.add(os.path.normpath(os.path.join(cwd or "/", value)))
+        return any(
+            name == grant or fnmatch.fnmatchcase(name, grant)
+            for grant in self.other for name in names
+        )
+
     def check(self, value: str, cwd: str | None = None) -> Path | None:
         """Supplement the original scan. A separate pattern still needs that scan."""
         try:
             return _local(value, cwd, self.local, claude_file=True)
         except (OutsideScope, ValueError):
-            # A standalone relative grant can apply without an absolute cwd.
-            # In that case only the original pattern scan can authorize it.
-            if any(fnmatch.fnmatchcase(value, pattern) for pattern in self.other):
+            if self._matches_other(value, cwd):
                 return None
             raise
+
+    def check_selector(self, selector: str, base: Path) -> None:
+        try:
+            _glob(selector, base, self.local)
+        except _OutsideFolder:
+            value = expand_path(path_input(selector, "claude"))
+            if not self._matches_other(value, str(base)):
+                raise
 
 
 # Bound the number of path-like keys and values checked per MCP call.
@@ -541,6 +567,9 @@ def _check_text_paths(word: str, folders: _ClaudeFolders, cwd: str | None) -> No
             if len(parts) < 2 or parts[1] not in folders.root_names:
                 continue
         elif not cwd or ("/" not in value and value != ".."):
+            continue
+        elif home_reference(value) and ".." not in value.split("/"):
+            # The original scan expands home operands independently of cwd.
             continue
         try:
             folders.check(value, cwd)
@@ -1048,7 +1077,7 @@ class HookScope:
                         if base and literal_directory:
                             folders.check(expand_path(literal_directory), str(base))
                         elif base and name in ("Glob", "Grep") and isinstance(selector, str):
-                            _glob(selector, base, folders.local)
+                            folders.check_selector(selector, base)
             except (_OutsideFolder, UnsafeSearchPattern):
                 raise
             except (OSError, RuntimeError, ValueError, OutsideScope):
