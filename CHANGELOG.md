@@ -4,7 +4,7 @@ All notable changes to Ardur will be documented in this file.
 
 ## [Unreleased]
 
-## [0.3.3] — 2026-12-30
+## [0.3.3] — 2026-12-31
 
 ### Security
 - The Claude Code hook now checks more paths in Bash commands and complete
